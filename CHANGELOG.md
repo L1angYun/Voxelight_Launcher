@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Bookmark saves check for changes from another program again just before replacing the multiplayer list.
 - New servers appear only after their settings are ready. You can still retry an interrupted download.
 - If the launcher cannot verify a server settings change before saving, the rejected settings no longer appear on refresh.
+- You can close Voxelight and leave Minecraft running even after repeated Windows process status errors.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
 - When a model declines an image, Lumen offers to send just the text even if the service returned several answers out of order.

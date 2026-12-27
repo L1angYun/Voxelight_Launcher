@@ -178,3 +178,25 @@ fn an_exit_without_a_stop_request_is_not_requested() {
         fs::remove_dir_all(directory).unwrap();
     });
 }
+
+#[cfg(windows)]
+#[test]
+fn aurora_fallback_waiter_acknowledges_repeated_close_requests() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let (directory, child) = spawn_fixture().await;
+        let (mut actor, _owner) = GameProcess::new(child);
+        actor.wait.errors = 2;
+        let logs = crate::game_output::GameLogs::default();
+        let (output, writer) = logs.start("Aurora", directory.clone(), |_| Ok(()));
+        actor.observe_close(output.probe());
+        let wait = tokio::spawn(actor.wait());
+        assert!(logs.flush());
+        assert!(logs.flush());
+        assert!(!wait.is_finished());
+        fs::write(directory.join("exit"), b"exit").unwrap();
+        wait.await.unwrap();
+        drop(output);
+        writer.await.unwrap();
+        fs::remove_dir_all(directory).unwrap();
+    });
+}

@@ -153,13 +153,14 @@ impl GameChild {
 }
 
 #[cfg(windows)]
-async fn wait_handle(child: &GameChild) -> Option<ExitStatus> {
+async fn wait_handle(child: &GameChild, probe: Option<&crate::game_output::Probe>) -> Option<ExitStatus> {
     use std::os::windows::process::ExitStatusExt;
     use windows::Win32::{
         Foundation::{HANDLE, WAIT_OBJECT_0},
         System::Threading::{GetExitCodeProcess, WaitForSingleObject},
     };
     // A failed query does not prove the process has exited.
+    let mut requested = 0;
     loop {
         if let Some(raw) = child.raw_handle() {
             let handle = HANDLE(raw);
@@ -169,7 +170,15 @@ async fn wait_handle(child: &GameChild) -> Option<ExitStatus> {
                     .map(|_| ExitStatus::from_raw(code));
             }
         }
-        tokio::time::sleep(Duration::from_millis(250)).await;
+        let interval = Duration::from_millis(250);
+        if let Some(probe) = probe {
+            probe.idle(requested);
+            if let Ok(generation) = tokio::time::timeout(interval, close_request(probe, requested)).await {
+                requested = generation;
+            }
+        } else {
+            tokio::time::sleep(interval).await;
+        }
     }
 }
 
@@ -181,6 +190,17 @@ struct ExitWait {
     fail_wait: bool,
 }
 
+async fn close_request(probe: &crate::game_output::Probe, observed: u64) -> u64 {
+    std::future::poll_fn(|cx| {
+        let generation = probe.register(cx);
+        if generation > observed {
+            std::task::Poll::Ready(generation)
+        } else {
+            std::task::Poll::Pending
+        }
+    }).await
+}
+
 impl ExitWait {
     // Re-check the owned child on every close request. A completed child can
     // still have a pending async wait notification on Windows.
@@ -188,14 +208,7 @@ impl ExitWait {
         let Some(probe) = &self.output else { return child.wait().await };
         let mut observed = 0;
         loop {
-            let request = std::future::poll_fn(|cx| {
-                let generation = probe.register(cx);
-                if generation > observed {
-                    std::task::Poll::Ready(generation)
-                } else {
-                    std::task::Poll::Pending
-                }
-            });
+            let request = close_request(probe, observed);
             let generation = {
                 let exited = child.wait();
                 pin_mut!(exited, request);
@@ -216,7 +229,7 @@ impl ExitWait {
         loop {
             #[cfg(windows)]
             if self.errors >= 2 || matches!(child, GameChild::Recovered(_)) {
-                let status = wait_handle(child).await;
+                let status = wait_handle(child, self.output.as_deref()).await;
                 return if self.errors == 0 { status } else { None };
             }
             let result = match child {
