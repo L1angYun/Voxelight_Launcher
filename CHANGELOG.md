@@ -33,7 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Copying shared worlds now stops if a world with the same name has different files. Both saves are kept, so you can choose which to play.
 - Restoring a backup now checks the loader libraries the instance would use and warns you if the parent version no longer provides the right build.
 - Opening a missing version folder no longer creates an empty folder that blocks restore recovery.
-- Refreshing the library during a loader switch no longer puts the old loader back in the instance settings.
+- Refreshing the library during a loader switch now keeps the correct loader settings whether the switch succeeds or rolls back.
 - New named instances appear only when their profile and separate saves and mods folders are ready. An interrupted setup no longer leaves a half-created folder blocking the name.
 - A parent version stays protected during restore or modpack update recovery, even when the instance uses different capitalization for its name.
 - If a resource update was interrupted, recover it before copying the instance or changing its game directory. This keeps the original mods available for recovery.

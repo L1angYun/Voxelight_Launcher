@@ -5991,3 +5991,28 @@ fn aurora_review4_recorded_build_does_not_supply_an_inherited_library() {
         restore_inner(&state, &child.id, &embedded.id).unwrap();
     });
 }
+
+#[test]
+fn aurora_review5_scan_during_failed_loader_commit_preserves_vanilla() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let root = Path::new(&pack.game_folder);
+    write_version(root, &json!({"id":"1.21.1","mainClass":"net.minecraft.client.main.Main","libraries":[]}));
+    write_version(root, &json!({"id":"AuroraFabric","inheritsFrom":"1.21.1","mainClass":"loader.Main",
+        "libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}));
+    let path = root.join("versions/Pack/Pack.json");
+    let original = fs::read(&path).unwrap();
+    let result = apply_instance_loader_update_using(
+        &state, &pack.id, "AuroraFabric", "fabric", "0.16.9",
+        &crate::loader_parents::LoaderParents::default(), || {
+            assert!(state.snapshot().unwrap().pending_loader_switches.contains_key(&pack.id));
+            sync_version_instances(&state).unwrap();
+            state.set_closing(true);
+        },
+    );
+    assert_eq!(result.unwrap_err(), "Launcher is closing");
+    state.set_closing(false);
+    assert_eq!(fs::read(path).unwrap(), original);
+    state.update(|data| { recover_loader_switches(data); Ok(()) }).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert_eq!(current(&state, &pack.id).loader, "vanilla");
+}

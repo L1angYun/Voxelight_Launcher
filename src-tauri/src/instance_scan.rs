@@ -309,6 +309,11 @@ pub(crate) fn scan_folders_once(
                         }
                     }
                 }
+                // A scan can fit entirely between profile publication and the
+                // registration commit. Only the switch may commit that loader.
+                if data.pending_loader_switches.contains_key(&record.id) {
+                    continue;
+                }
                 let vanilla = record.loader == "vanilla";
                 let detected_loader = version.loader.as_str();
                 let detected_version = version.loader_version.as_str();
