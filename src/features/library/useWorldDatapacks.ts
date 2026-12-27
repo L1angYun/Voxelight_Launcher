@@ -14,6 +14,11 @@ export interface WorldDatapack {
   packFormat?: number | null;
 }
 
+// A data pack import can finish while the player is on Downloads.
+// Keep only unseen inspection warnings, scoped to the originating world.
+const pendingWarnings = new Map<string, LauncherError>();
+const openWorlds = new Map<string, (warning: LauncherError) => void>();
+
 export function useWorldDatapacks(versionId: string, instanceId: string | undefined, worldFolder: string | null) {
   const confirm = useConfirm();
   const [datapacks, setDatapacks] = useState<WorldDatapack[]>([]);
@@ -21,6 +26,7 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
   const [error, setError] = useState<LauncherError | null>(null);
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
+  const worldKey = JSON.stringify([versionId, instanceId, worldFolder]);
 
   const refresh = useCallback(async (previousError: LauncherError | null = null) => {
     if (!versionId || !worldFolder || !desktop) return;
@@ -50,11 +56,19 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
     setBusy("");
     setError(null);
     setNotice("");
-    if (versionId && worldFolder && desktop) void refresh();
+    if (!versionId || !worldFolder || !desktop) return;
+    const showWarning = (warning: LauncherError) => void refresh(warning);
+    openWorlds.set(worldKey, showWarning);
+    void refresh(pendingWarnings.get(worldKey));
     return () => {
       ++generation.current;
+      if (openWorlds.get(worldKey) === showWarning) openWorlds.delete(worldKey);
     };
-  }, [refresh, versionId, worldFolder]);
+  }, [refresh, versionId, worldFolder, worldKey]);
+
+  useEffect(() => {
+    if (error && pendingWarnings.get(worldKey) === error) pendingWarnings.delete(worldKey);
+  }, [error, worldKey]);
 
   const importDatapacks = useCallback(async () => {
     if (!versionId || !worldFolder || !desktop || busy) return;
@@ -81,11 +95,15 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
       setNotice("datapacksImported");
       await refresh();
     } catch (cause) {
-      if (request === generation.current) await refresh(normalizeError(cause));
+      const warning = normalizeError(cause);
+      const needsInspection = Array.isArray(warning.params.imported) && warning.params.imported.length > 0;
+      if (needsInspection) pendingWarnings.set(worldKey, warning);
+      if (request === generation.current) await refresh(warning);
+      else if (needsInspection) openWorlds.get(worldKey)?.(warning);
     } finally {
       if (request === generation.current) setBusy("");
     }
-  }, [busy, instanceId, refresh, versionId, worldFolder]);
+  }, [busy, instanceId, refresh, versionId, worldFolder, worldKey]);
 
   const toggleDatapack = useCallback(async (pack: WorldDatapack) => {
     if (!versionId || !worldFolder || !desktop || busy) return;

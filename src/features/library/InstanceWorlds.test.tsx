@@ -432,6 +432,19 @@ describe("instance worlds workspace", () => {
     expect(dialog.textContent).toContain("Data packs must be valid .zip archives containing pack.mcmeta.");
   });
 
+  it("keeps an Aurora cancellation warning when the data pack dialog closes", async () => {
+    await openDataPacks();
+    const pending = deferred();
+    commandMock.mockReturnValueOnce(pending.promise);
+    pickLauncherPathsMock.mockResolvedValue(["D:\\Aurora\\Aurora.zip", "D:\\Aurora\\Night.zip"]);
+    await act(async () => buttons().find(button => button.textContent === "Import data packs")!.click());
+    await act(async () => buttons().find(button => button.textContent === "Close")!.click());
+    expect(container.querySelector("dialog[open]")).toBeNull();
+    await act(async () => pending.reject({ code: "download.cancelled", params: { imported: ["Aurora.zip"] } }));
+    await openDataPacks();
+    expect(container.querySelector("dialog[open]")?.textContent).toContain("Check Aurora.zip before trying again.");
+  });
+
   it("names Aurora packs that need checking after an incomplete import", async () => {
     await openDataPacks();
     commandMock.mockRejectedValueOnce({ code: "datapack.exists", params: { imported: ["Aurora.zip"] } });
