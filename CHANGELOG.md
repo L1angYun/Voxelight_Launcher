@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Installing a modpack or loader no longer shows completion while its dependencies are still being installed.
 - The Downloads window stays responsive while the launcher saves a pause or cancellation to disk.
 - You can start another installation while a finished modpack waits for its icon.
 - Pause and Cancel now work while the launcher checks and copies cached modpack files.

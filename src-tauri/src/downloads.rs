@@ -1369,6 +1369,13 @@ impl DownloadControl {
             }
             let network_bytes = state.live.get(&id)?.network_bytes;
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
+            // These tasks still have a profile or an instance to publish.
+            // Only finish_with_target can mark the enclosing task complete.
+            if progress.stage == "complete"
+                && matches!(job.kind.as_str(), "loader" | "modpack" | "modpack-update" | "instance-create")
+            {
+                return None;
+            }
             // A nested game install shows its amounts and speed under the stage of
             // the enclosing resource task, and cannot finish that task.
             if job.kind == "resource" && job.stage == "resource-loader" && !progress.stage.starts_with("resource-") {

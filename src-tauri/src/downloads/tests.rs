@@ -1675,3 +1675,20 @@ fn aurora_download_commands_leave_journal_waits_to_blocking_workers() {
         assert!(body.contains("spawn_blocking"), "{command}");
     }
 }
+
+#[test]
+fn aurora_nested_installs_cannot_finish_loader_or_pack_progress() {
+    for kind in ["loader", "modpack", "modpack-update"] {
+        let control = DownloadControl::default();
+        let task = control.begin(kind, "Aurora", "Aurora").unwrap();
+        let event = control.record_progress(ProgressEvent {
+            task_id: String::new(), operation: String::new(), version_id: "1.21.1".into(),
+            stage: "complete".into(), completed: 1, total: 1,
+            bytes_completed: 1, bytes_total: 1, message: "Aurora".into(),
+        });
+        assert!(event.is_none(), "{kind}");
+        assert_ne!(job(&control, &task).stage, "complete");
+        control.finish(&task, None);
+        assert_eq!(job(&control, &task).stage, "complete");
+    }
+}
