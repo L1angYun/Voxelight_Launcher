@@ -14,7 +14,7 @@ use tauri::AppHandle;
 pub async fn list_versions(state: Shared<'_>, request_id: Option<String>) -> Result<Value, String> {
     state
         .request_ledger
-        .once(request_id.as_deref(), async {
+        .snapshot(request_id.as_deref(), &state.data_dir, async {
             minecraft::list_versions(&state).await
         })
         .await

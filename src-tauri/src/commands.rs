@@ -9,7 +9,7 @@ use std::sync::Arc;
 pub async fn bootstrap(state: Shared<'_>, request_id: Option<String>) -> Result<Value, String> {
     state
         .request_ledger
-        .once(request_id.as_deref(), async {
+        .snapshot(request_id.as_deref(), &state.data_dir, async {
             bootstrap_inner(state.inner()).await
         })
         .await
