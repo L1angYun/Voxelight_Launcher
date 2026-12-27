@@ -560,6 +560,16 @@ fn credit_playtime(state: &LauncherState, game: &RunningGame, seconds: u64) -> R
     }
     state.update(|data| {
         let Some(instance) = data.instances.iter_mut().find(|i| &i.id == id) else { return Ok(()) };
+        // Folder-based IDs can be reused. A launch predating this instance
+        // belongs to a previous occupant, including records from older builds.
+        if let (Ok(created), Ok(started)) = (
+            chrono::DateTime::parse_from_rfc3339(&instance.created_at),
+            chrono::DateTime::parse_from_rfc3339(&game.started_at),
+        ) {
+            if created > started {
+                return Ok(());
+            }
+        }
         // Commit the receipt with the totals. Cleanup can fail or be interrupted.
         #[cfg(windows)]
         let previous = {

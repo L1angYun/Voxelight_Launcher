@@ -2500,3 +2500,20 @@ fn aurora_checkpoint_leaves_the_registry_available_for_controls() {
         Ok(())
     }));
 }
+
+#[cfg(windows)]
+#[test]
+fn aurora_delayed_playtime_skips_a_recreated_instance() {
+    let (fixture, game, path) = ended_session();
+    let state = &fixture.state;
+    checkpoint_game(&state.data_dir, &game, 2700).unwrap();
+    state.update(|data| {
+        data.instances[0].created_at = chrono::Utc::now().to_rfc3339();
+        Ok(())
+    }).unwrap();
+    assert!(recover_records(state, |_| {}, |_, _, _| unreachable!()));
+    assert!(!path.exists());
+    let saved = state.snapshot().unwrap();
+    assert_eq!(saved.instances[0].total_play_time, 0);
+    assert!(saved.instances[0].play_days.is_empty());
+}
