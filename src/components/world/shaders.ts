@@ -555,10 +555,10 @@ void main() {
   float pitch = max(uDotPitch, 1.);
   vec2 centre = (floor(p / pitch) + .5) * pitch;
   float dotMask = 1. - smoothstep(uDotR - .5, uDotR + .5, length(p - centre));
-  // The page header is the calm band: every dot inside stays at 35% ink. The
-  // fade runs outward from the measured rectangle, so the band edge never
-  // brightens a dot that sits under the heading.
+  // Keep mist under the header, but fade the lattice out completely
+  // by the inside edge of the measured rectangle.
   float quiet = 1.;
+  float dotVisibility = 1.;
   if (uQuietBand.z > uQuietBand.x && uQuietBand.w > uQuietBand.y) {
     float feather = 8.;
     float qx = smoothstep(uQuietBand.x - feather, uQuietBand.x, p.x)
@@ -566,8 +566,9 @@ void main() {
     float qy = smoothstep(uQuietBand.y - feather, uQuietBand.y, p.y)
       * (1. - smoothstep(uQuietBand.w, uQuietBand.w + feather, p.y));
     quiet = mix(1., .35, qx * qy);
+    dotVisibility = 1. - qx * qy;
   }
-  float d = dotMask * .2 * uDots * quiet * smoothstep(0., .2, vUv.y - .38);
+  float d = dotMask * .2 * uDots * dotVisibility * smoothstep(0., .2, vUv.y - .38);
   vec3 premul = c * a;
   if (uMist > 0.) {
     // Fog stands on the horizon in low, broken layers.

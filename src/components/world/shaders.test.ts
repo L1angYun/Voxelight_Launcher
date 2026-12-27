@@ -102,14 +102,16 @@ describe("DL-10 background lattice", () => {
     expect(SKY_FRAGMENT).not.toContain("fract(");
   });
 
-  it("keeps every dot under the measured page header at or below 35 percent ink", () => {
+  it("removes dots behind the Aurora page header without removing mist", () => {
     expect(SKY_FRAGMENT).toContain("uniform vec4 uQuietBand;");
     expect(SKY_FRAGMENT).toMatch(/quiet\s*=\s*mix\(1\.,\s*\.35,\s*qx\s*\*\s*qy\)/);
     // The fade runs outward from the measured rectangle, so the inside edge is
     // already fully quiet (no 50%-at-the-border dot).
     expect(SKY_FRAGMENT).toContain("smoothstep(uQuietBand.x - feather, uQuietBand.x, p.x)");
     expect(SKY_FRAGMENT).toContain("(1. - smoothstep(uQuietBand.z, uQuietBand.z + feather, p.x))");
-    expect(SKY_FRAGMENT).toContain("dotMask * .2 * uDots * quiet");
+    expect(SKY_FRAGMENT).toContain("dotVisibility = 1. - qx * qy;");
+    expect(SKY_FRAGMENT).toContain("dotMask * .2 * uDots * dotVisibility");
+    expect(SKY_FRAGMENT).toContain("uMist * quiet");
   });
 });
 
