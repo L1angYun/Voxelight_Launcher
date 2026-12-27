@@ -491,6 +491,8 @@
     "assistant.recapUnavailable": "No se puede continuar con un resumen. Inicia otra conversación.",
     "assistant.invalidReplay": "El servicio devolvió un intercambio incompleto o inseguro. Inicia otra conversación.",
     "assistant.unsupportedEffort": "El modelo o servicio no admite este ajuste de razonamiento. Elige otro.",
+    "assistant.imageRefused": "El servicio no ha aceptado el mensaje con imágenes. Prueba con otro modelo o envía solo el texto.",
+    "assistant.imageTooLarge": "Las imágenes son demasiado grandes. Envía menos imágenes o usa otras más pequeñas.",
     "assistant.emptyReply": "El modelo devolvió una respuesta vacía.",
     "assistant.textToolCall": "El modelo escribió solicitudes de herramientas en la respuesta. Esas solicitudes no se ejecutaron. Vuelve a intentarlo.",
     "assistant.emptyMessage": "Escribe un mensaje antes de enviar.",

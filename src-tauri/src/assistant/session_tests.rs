@@ -25,7 +25,7 @@ fn begin(id: &str) -> Input {
         session_id: id.into(),
         prompt: "check".into(),
         after_wake: None,
-        use_auto: false, crash_instance: None,
+        use_auto: false, images: vec![], crash_instance: None,
     })
 }
 
@@ -128,7 +128,7 @@ fn wake_retries_fresh_after_invalid_arguments_and_a_pre_tool_failure() {
             session_id,
             prompt: "diagnose".into(),
             after_wake: None,
-            use_auto: false, crash_instance: None,
+            use_auto: false, images: vec![], crash_instance: None,
         });
         block_on(store.run("main", &ctx, input))
     };
@@ -453,7 +453,7 @@ fn aurora_diagnosis_offers_only_an_actionable_unambiguous_wake_followup() {
         let store = Sessions::default();
         let snapshot = profiles::default_snapshot(&ctx.state).unwrap();
         let session_id = store.open_with("main", snapshot, true, false).unwrap();
-        let wake = Input::Wake(Start { session_id, prompt: "diagnose".into(), after_wake: None, use_auto: false, crash_instance: None });
+        let wake = Input::Wake(Start { session_id, prompt: "diagnose".into(), after_wake: None, use_auto: false, images: vec![], crash_instance: None });
         let reply = block_on(store.run("main", &ctx, wake)).unwrap();
         assert!(reply.wake_context_available);
         assert_eq!(reply.reply, "Aurora");
@@ -485,7 +485,7 @@ fn aurora_automatic_crash_check_sees_one_instance_and_eight_read_tools() {
         }).unwrap();
         let store = Sessions::default();
         let session_id = store.open_with("main", profiles::default_snapshot(&ctx.state).unwrap(), true, false).unwrap();
-        let wake = Input::Wake(Start { session_id, prompt: "diagnose".into(), after_wake: None, use_auto: false, crash_instance: crash.map(Into::into) });
+        let wake = Input::Wake(Start { session_id, prompt: "diagnose".into(), after_wake: None, use_auto: false, images: vec![], crash_instance: crash.map(Into::into) });
         block_on(store.run("main", &ctx, wake)).unwrap();
         let requests = mock.requests();
         let offered = requests[0]["tools"].as_array().unwrap().len();
@@ -525,7 +525,7 @@ fn wake_sessions_are_cancellable_isolated_and_publish_one_read_only_turn() {
             session_id: id.to_owned(),
             prompt: "diagnose".into(),
             after_wake: None,
-            use_auto: false, crash_instance: None,
+            use_auto: false, images: vec![], crash_instance: None,
         })
     };
     let run = |input| block_on(store.run("main", &ctx, input));
@@ -822,7 +822,7 @@ fn a_visible_truncated_diagnosis_transfers_once_with_a_cutoff_marker() {
         session_id: wake.clone(),
         prompt: "Diagnose".into(),
         after_wake: None,
-        use_auto: false, crash_instance: None,
+        use_auto: false, images: vec![], crash_instance: None,
     }))
     .unwrap();
     assert_eq!(
@@ -835,7 +835,7 @@ fn a_visible_truncated_diagnosis_transfers_once_with_a_cutoff_marker() {
             session_id: store.open("main", snapshot.clone()).unwrap(),
             prompt: "What was the second cause?".into(),
             after_wake: Some(wake.clone()),
-            use_auto: false, crash_instance: None,
+            use_auto: false, images: vec![], crash_instance: None,
         })
     };
     run(follow()).unwrap();

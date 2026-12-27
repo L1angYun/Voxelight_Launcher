@@ -281,6 +281,8 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | assistant::ASSISTANT_TEXT_TOOL_CALL
             | assistant::ASSISTANT_EMPTY_REPLY
             | "assistant.unsupportedEffort"
+            | "assistant.imageRefused"
+            | "assistant.imageTooLarge"
             | "assistant.invalidReplay"
             | "assistant.invalidSession"
             | "assistant.invalidHandle"

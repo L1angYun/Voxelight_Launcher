@@ -490,6 +490,8 @@
     "assistant.recapUnavailable": "Continuing with a recap is unavailable. Start a new conversation.",
     "assistant.invalidReplay": "The service returned an incomplete or unsafe exchange. Start a fresh conversation.",
     "assistant.unsupportedEffort": "This model or endpoint cannot use the selected thinking setting. Choose another setting.",
+    "assistant.imageRefused": "The service couldn’t accept this message with images. Try another model or send just the text.",
+    "assistant.imageTooLarge": "The images are too large for this request. Try fewer or smaller images.",
     "assistant.emptyReply": "The model returned an empty reply.",
     "assistant.textToolCall": "The model wrote tool requests in its reply. Those requests did not run. Try again.",
     "assistant.emptyMessage": "Enter a message before sending.",

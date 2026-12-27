@@ -7,6 +7,7 @@ mod connection;
 mod controls;
 mod delegation;
 mod diagnostics;
+mod images;
 pub(crate) mod profiles;
 pub(crate) mod session;
 mod replay;

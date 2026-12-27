@@ -33,6 +33,8 @@ const SLOTS: usize = 32 * 1024 * 1024 / SLOT_BYTES;
 pub struct Start {
     session_id: String,
     prompt: String,
+    #[serde(default)]
+    images: Vec<String>,
     after_wake: Option<String>,
     #[serde(default)]
     use_auto: bool,
@@ -467,9 +469,18 @@ impl Sessions {
         &self,
         owner: &str,
         ctx: &ToolContext,
-        input: Input,
+        mut input: Input,
         stream_id: Option<String>,
     ) -> Result<Reply, String> {
+        // Check attachments outside the session lock, before consuming a wake.
+        let images = match &mut input {
+            Input::Start(start) => {
+                super::images::validate(&start.images)?;
+                std::mem::take(&mut start.images)
+            }
+            Input::Wake(start) if !start.images.is_empty() => return Err(INVALID.into()),
+            _ => Vec::new(),
+        };
         let wake = matches!(&input, Input::Wake(_));
         // Kept even when the instance is gone by now: the check then finds nothing, and does not look elsewhere.
         let crash_instance = match &input {
@@ -513,7 +524,7 @@ impl Sessions {
                     if turn.pending.is_some()
                         || !turn.history.is_empty()
                         || !turn.steps.is_empty()
-                        || prompt.trim().is_empty()
+                        || (prompt.trim().is_empty() && images.is_empty())
                         || prompt.chars().count() > llm::MAX_MESSAGE_CHARS
                     {
                         return Err(INVALID.into());
@@ -568,7 +579,7 @@ impl Sessions {
         turn.usage = Default::default();
         let first_step = turn.steps.len();
         let wake_prompt = wake.then(|| request.messages[0].content.trim().to_owned());
-        let result = llm::run_with_stream(&ctx, request, &mut turn, &registry, stream_id).await;
+        let result = llm::run_with_stream(&ctx, request, &mut turn, &registry, stream_id, images).await;
         if let Some(line) = turn.usage.summary() {
             crate::launcher_log::log_optional(ctx.app.as_ref(), &ctx.state, None, "info", line);
         }
@@ -680,3 +691,7 @@ mod compact_tests;
 #[cfg(test)]
 #[path = "delegation_session_tests.rs"]
 mod delegation_tests;
+
+#[cfg(test)]
+#[path = "image_tests.rs"]
+mod image_tests;

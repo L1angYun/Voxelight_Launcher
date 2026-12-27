@@ -594,6 +594,7 @@ fn root_turn_requests_streaming_on_both_routes() {
             &mut turn,
             approval::issued(),
             Some("stream".into()),
+            vec![],
         )).unwrap();
         server.join().unwrap();
         assert_eq!(response.reply, "Aurora ready");

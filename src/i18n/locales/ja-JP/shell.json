@@ -489,6 +489,8 @@
     "assistant.recapUnavailable": "要約からの続行は利用できません。新しい会話を開始してください。",
     "assistant.invalidReplay": "サービスの応答が不完全か、安全ではありません。新しい会話を開始してください。",
     "assistant.unsupportedEffort": "このモデルまたは接続先では選択した思考設定を使えません。別の設定を選択してください。",
+    "assistant.imageRefused": "サービスが画像付きのメッセージを受け付けませんでした。別のモデルを試すか、テキストのみ送信してください。",
+    "assistant.imageTooLarge": "画像が大きすぎます。枚数を減らすか、小さい画像をお試しください。",
     "assistant.emptyReply": "モデルからの回答が空でした。",
     "assistant.textToolCall": "モデルが返信の本文にツールのリクエストを書き込んだため、そのリクエストは実行されませんでした。もう一度お試しください。",
     "assistant.emptyMessage": "送信する前にメッセージを入力してください。",

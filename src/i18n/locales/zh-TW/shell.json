@@ -489,6 +489,8 @@
     "assistant.recapUnavailable": "暫不支援透過摘要繼續，請開始新對話。",
     "assistant.invalidReplay": "服務傳回的對話記錄不完整或不安全，請開始新對話。",
     "assistant.unsupportedEffort": "此模型或位址不支援所選思考模式，請選擇其他模式。",
+    "assistant.imageRefused": "目前的服務無法接收這則含有圖片的訊息。請更換模型或僅傳送文字。",
+    "assistant.imageTooLarge": "圖片太大，請減少數量或改用較小的圖片。",
     "assistant.emptyReply": "模型傳回了空白回覆。",
     "assistant.textToolCall": "模型將工具請求寫進了回覆內文。這些請求並未執行，請重試。",
     "assistant.emptyMessage": "傳送前請輸入訊息內容。",
