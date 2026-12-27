@@ -299,6 +299,7 @@ pub(crate) fn write_archive_using(
         if output.exists() {
             return Err("导出期间出现同名文件，已保留该文件".into());
         }
+        crate::test_points::at(&output, "archive-publish");
         if let Some(state) = control {
             sync_checkpoint(state)?;
         }

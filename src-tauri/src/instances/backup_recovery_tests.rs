@@ -6047,3 +6047,59 @@ fn aurora_review6_installer_preserves_a_parked_childs_loader_parent() {
         install("0.16.9").unwrap();
     });
 }
+
+#[test]
+fn aurora_review7_cancel_after_copy_verification_prevents_publication() {
+    let (_holder, state, pack) = named_pack_fixture();
+    write_version(Path::new(&pack.game_folder), &json!({"id":"1.21.1"}));
+    let state = Arc::new(state);
+    let worker = state.clone();
+    let root = crate::storage::configured_game_root(Path::new(&pack.game_folder)).unwrap();
+    let destination = root.join("versions/Aurora");
+    crate::test_points::hook(&destination, "copy-publish", move || {
+        worker.control.cancel(&worker.control.list()[0].id);
+    });
+    let result = runtime().block_on(crate::instance_creation::copy_instance_inner(
+        &state, &pack.id, Some("Aurora"),
+    ));
+    assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+    assert!(!destination.exists());
+    assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+}
+
+#[test]
+fn aurora_review7_cancel_after_archive_verification_prevents_publication() {
+    let holder = fixture_folder("Aurora");
+    let source = holder.path().join("source");
+    let files = place(&source, b"Aurora");
+    let state = Arc::new(fixture_state(holder.path(), &Instance::default()));
+    let output = holder.path().join("Aurora.zip");
+    blocking(&runtime(), move || {
+        let task = state.control.begin("backup", "test", "Aurora").unwrap();
+        let worker = state.clone();
+        crate::test_points::hook(&output, "archive-publish", move || worker.control.cancel(&task));
+        let result = write_archive_controlled(&source, &output, &files, "manifest.json", b"{}", Some(&state));
+        assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+        assert!(!output.exists());
+    });
+}
+
+#[test]
+fn aurora_review7_cancel_after_first_hash_chunk_stops_before_the_second() {
+    let holder = fixture_folder("Aurora");
+    let path = holder.path().join("Aurora.bin");
+    fs::write(&path, vec![42; 512 * 1024]).unwrap();
+    let state = Arc::new(fixture_state(holder.path(), &Instance::default()));
+    blocking(&runtime(), move || {
+        let task = state.control.begin("backup", "test", "Aurora").unwrap();
+        let worker = state.clone();
+        let again = path.clone();
+        crate::test_points::hook(&path, "hash-chunk", move || {
+            worker.control.cancel(&task);
+            crate::test_points::hook(&again, "hash-chunk", || panic!("hashed another chunk"));
+        });
+        let result = crate::storage::sha256_with_checkpoint(&path, state.control.blocking_checkpoint());
+        crate::test_points::HOOKS.lock().unwrap().retain(|(file, _, _)| file != &path);
+        assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+    });
+}

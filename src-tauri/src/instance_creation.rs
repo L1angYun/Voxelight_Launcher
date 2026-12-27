@@ -609,6 +609,7 @@ pub(crate) fn copy_version_folder(
         return Err("实例文件夹名已存在，请换一个名称".into());
     }
     crate::instance_guards::require_version_available(state, root, name)?;
+    crate::test_points::at(&destination, "copy-publish");
     crate::file_inventory::sync_checkpoint(state)?;
     staging
         .publish(&destination)
