@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent } from "react";
+import { pauseWrites } from "./exitWrites";
 import { getLauncherWindow } from "../lib/window";
 
 export function closeStage(name: "settings" | "decision" | "cancel") {
@@ -7,6 +8,7 @@ export function closeStage(name: "settings" | "decision" | "cancel") {
 }
 
 export function freezeForExit() {
+  const resume = pauseWrites();
   // Modal dialogs escape inherited inertness. A pending crash report
   // can open one even after the native close has been approved.
   const frozen = new Set<Element>();
@@ -26,6 +28,7 @@ export function freezeForExit() {
   const stopShortcut = (event: KeyboardEvent) => event.stopImmediatePropagation();
   window.addEventListener("keydown", stopShortcut, true);
   return () => {
+    resume();
     window.removeEventListener("keydown", stopShortcut, true);
     dialogs.disconnect();
     frozen.forEach((element) => element.removeAttribute("inert"));

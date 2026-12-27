@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { freezeForExit } from "../../app/useWindowClose";
 import * as markdown from "../../components/ui/MarkdownText";
 import { act, createElement, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -357,6 +358,28 @@ describe("Aurora image messages", () => {
     await askTyped("  Aurora\n\n");
     expect(field().value).toBe("  Aurora\n\n");
     expect(calls()[0].prompt).toBe("Aurora");
+  });
+
+  it.each(["reply", "refusal"])("holds an Aurora image %s until the exit handoff fails", async outcome => {
+    await renderDialog();
+    let finish!: () => void;
+    commandMock.mockResolvedValueOnce("chat").mockImplementationOnce(() => new Promise((resolve, reject) => {
+      finish = () => outcome === "reply"
+        ? resolve({ ...sessionMeta, reply: "Aurora answer", pendingApprovals: [], traces: [] })
+        : reject(new LauncherError("assistant.imageRefused"));
+    }));
+    await paste("Aurora");
+    await act(async () => sendButton().click());
+    const restore = freezeForExit();
+    try {
+      await act(async () => finish());
+      expect(document.body.textContent).not.toContain("Aurora answer");
+      expect(document.querySelector(".vx-assistant-message--user")).not.toBeNull();
+    } finally {
+      await act(async () => restore());
+    }
+    if (outcome === "reply") expect(document.body.textContent).toContain("Aurora answer");
+    else expect(draft()).toHaveLength(1);
   });
 
   it("cancels an Aurora image turn and ignores a late refusal after Clear", async () => {

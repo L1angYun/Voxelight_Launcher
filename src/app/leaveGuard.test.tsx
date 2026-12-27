@@ -501,6 +501,25 @@ describe("leave guard", () => {
     expect(confirm).toHaveBeenCalledOnce();
   });
 
+  it("defers a late Aurora history effect until native close is blocked", async () => {
+    close.enabled = true;
+    close.finish.mockClear();
+    const tx = { objectStore: () => ({ put: vi.fn() }), oncomplete() {} };
+    const transaction = vi.fn(() => tx);
+    const db = { transaction } as unknown as IDBDatabase;
+    const rows = historyRows(1, [{ role: "user", images: [{ id: 1, url: "Aurora" }] }]);
+    await render(<LeaveGuardProvider />);
+    await act(async () => { close.listen.mock.calls.at(-1)![0](); });
+    expect(close.finish).toHaveBeenCalledOnce();
+    const saved = saveRows(db, 1, rows, []);
+    const early = transaction.mock.calls.length;
+    await act(async () => close.blocked());
+    expect(transaction).toHaveBeenCalledOnce();
+    tx.oncomplete();
+    await saved;
+    expect(early).toBe(0);
+  });
+
   it("prevents edits after Aurora approves closing and restores interaction on cancellation", async () => {
     close.enabled = true;
     close.finish.mockClear();

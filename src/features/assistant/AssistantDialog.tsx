@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useId, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent } from "react";
+import { exitHandoff } from "../../app/exitWrites";
 import { createPortal } from "react-dom";
 import { useMotionTier } from "../../design/useMotionTier";
 import { MOTION } from "../../design/motion";
@@ -904,6 +905,7 @@ function AssistantConversation({
           afterWake, useAuto: action.useAuto,
         }, preview);
       }
+      while (exitHandoff()) await exitHandoff();
       if (mountedRef.current && generation === generationRef.current) markSubmission();
       // The reply's traces are the record; progress of this turn ends here.
       watch?.reconcile(response);
@@ -919,6 +921,7 @@ function AssistantConversation({
         refreshNeededRef.current = true;
         await refreshChanges();
       }
+      while (exitHandoff()) await exitHandoff();
       if (!mountedRef.current || generation !== generationRef.current) return;
       const failure = normalizeError(cause);
       // Only known pre-tool failures can repeat a prompt. A lost IPC reply

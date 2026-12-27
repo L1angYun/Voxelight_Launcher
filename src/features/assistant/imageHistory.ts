@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { useEffect, useLayoutEffect, useState } from "react";
-import { pendingWrites as pendingHistoryWrites, trackWrite } from "../../app/exitWrites";
+import { exitHandoff, pendingWrites as pendingHistoryWrites, trackWrite } from "../../app/exitWrites";
 import { useLeaveGuard } from "../../app/leaveGuard";
 import type { DraftImage } from "./useImageDraft";
 import { MAX_IMAGE_BYTES, MAX_IMAGES } from "./useImageDraft";
@@ -132,7 +132,10 @@ function commitRows(db: IDBDatabase, thread: number, rows: RecordRow[], previous
 type Writer = { committed?: RecordRow[]; tail?: Promise<void> };
 const connections = new WeakMap<IDBDatabase, Map<number, Writer>>();
 
-export function saveRows(db: IDBDatabase, thread: number, rows: RecordRow[], initial?: RecordRow[]) {
+export function saveRows(db: IDBDatabase, thread: number, rows: RecordRow[], initial?: RecordRow[]): Promise<void> {
+  // A render scheduled before approval can still commit during native exit.
+  const paused = exitHandoff();
+  if (paused) return paused.then(() => saveRows(db, thread, rows, initial));
   let writers = connections.get(db);
   if (!writers) connections.set(db, writers = new Map());
   const writer = writers.get(thread) ?? { committed: initial };
