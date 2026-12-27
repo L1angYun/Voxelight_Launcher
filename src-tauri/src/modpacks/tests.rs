@@ -3942,3 +3942,15 @@ fn pack_cache_sweep_removes_the_oldest_above_the_size_cap() {
     assert!(paths[2].is_file() && paths[3].is_file(), "the newer entries stay under the cap");
     cleanup(&root);
 }
+
+#[test]
+fn aurora_import_avoids_loader_destinations() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let root = Path::new(&config.game_directory);
+    for name in ["fabric-loader-0.16.9-1.21.1", "1.20.4-OptiFine_HD_U_I7"] {
+        let folder = import_folder_name(&state, &config, root, name, "1.20.4").unwrap();
+        assert!(!crate::instance_profiles::installer_shaped_folder_name(&folder), "{folder}");
+    }
+}

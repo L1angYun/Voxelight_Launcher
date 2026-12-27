@@ -264,6 +264,17 @@ pub(crate) fn write_profile(state: &LauncherState, root: &Path, profile: &Value)
                 return Ok(id.into());
             }
             repaired = Some(existing);
+        } else {
+            // Named children have an ownership entry even when the user has
+            // edited their profile. An installer must not repurpose one.
+            let data = state.snapshot()?;
+            if data.owned_profiles.contains_key(&crate::loader_switch::owned_profile_key(&destination))
+                && data.instances.iter().any(|record| {
+                    crate::models::matches_version_folder(record, &root.to_string_lossy(), id)
+                })
+            {
+                return Err(format!("{}{id}", crate::errors::PROFILE_CONFLICT_PREFIX));
+            }
         }
         crate::instance_profiles::keep_profile_backup(
             &state.data_dir,

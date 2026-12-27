@@ -328,11 +328,17 @@ fn import_folder_name(
     fallback: &str,
 ) -> Result<String, String> {
     // An unfinished restore or pack update keeps its parked folder's name.
-    let name = crate::instance_profiles::unique_version_folder_name_unless(root, desired, fallback, |name| {
+    let reserved = |name: &str| {
         crate::instance_guards::require_version_available(state, root, name).is_err_and(|error| {
             matches!(error.as_str(), crate::errors::RESTORE_PENDING | crate::errors::CONVERSION_PENDING)
         })
-    });
+    };
+    let allocate = |label: &str| crate::instance_profiles::unique_version_folder_name_unless(root, label, fallback, reserved);
+    let mut name = allocate(desired);
+    // A numeric suffix still looks like a Fabric or Quilt installer id.
+    if crate::instance_profiles::installer_shaped_folder_name(&name) {
+        name = allocate(&format!("Pack-{name}"));
+    }
     crate::instance_profiles::require_non_official_folder_name(state, config, &name)?;
     crate::instance_guards::require_version_available(state, root, &name)?;
     Ok(name)

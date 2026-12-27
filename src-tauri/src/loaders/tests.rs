@@ -2418,3 +2418,33 @@ fn l2_a_replaced_loader_profile_is_kept_in_the_data_folder_not_in_versions() {
     assert_eq!(kept.len(), 2, "each replaced profile is kept once");
     assert!(kept.iter().any(|bytes| bytes.as_slice() == theirs), "the other launcher's profile survives");
 }
+
+#[test]
+fn aurora_loader_preserves_a_registered_pack_profile() {
+    let holder = crate::staging::StagingDirectory::create(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/loader-tests").join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let state = loader_state(holder.path(), crate::storage::test_client());
+    let root = holder.path().join("game");
+    let id = "fabric-loader-0.16.9-1.21.1";
+    let folder = root.join("versions").join(id);
+    fs::create_dir_all(&folder).unwrap();
+    crate::instance_profiles::write_instance_profile_at(
+        &state, &root, &folder, id, "1.20.4", "1.20.4", "vanilla",
+    ).unwrap();
+    let pack = crate::instance_scan::build_version_instance(
+        "Aurora", id, &folder, &root.to_string_lossy(), "vanilla", "",
+    ).unwrap();
+    crate::instance_scan::register_version_instance(&state, pack).unwrap();
+    let path = folder.join(format!("{id}.json"));
+    let before = fs::read(&path).unwrap();
+    let profile = json!({
+        "id": id, "inheritsFrom": "1.21.1",
+        "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+        "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.9"}],
+        "launcherMetadata": {"loader": "fabric", "loaderVersion": "0.16.9"}
+    });
+    let result = write_profile(&state, &root, &profile);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(result.unwrap_err().starts_with(crate::errors::PROFILE_CONFLICT_PREFIX));
+}
