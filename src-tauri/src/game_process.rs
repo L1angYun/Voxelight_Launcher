@@ -175,12 +175,43 @@ async fn wait_handle(child: &GameChild) -> Option<ExitStatus> {
 
 #[derive(Default)]
 struct ExitWait {
+    output: Option<Arc<crate::game_output::Probe>>,
     errors: u8,
     #[cfg(test)]
     fail_wait: bool,
 }
 
 impl ExitWait {
+    // Re-check the owned child on every close request. A completed child can
+    // still have a pending async wait notification on Windows.
+    async fn spawned(&self, child: &mut Child) -> io::Result<ExitStatus> {
+        let Some(probe) = &self.output else { return child.wait().await };
+        let mut observed = 0;
+        loop {
+            let request = std::future::poll_fn(|cx| {
+                let generation = probe.register(cx);
+                if generation > observed {
+                    std::task::Poll::Ready(generation)
+                } else {
+                    std::task::Poll::Pending
+                }
+            });
+            let generation = {
+                let exited = child.wait();
+                pin_mut!(exited, request);
+                match futures_util::future::select(exited, request).await {
+                    Either::Left((result, _)) => return result,
+                    Either::Right((generation, _)) => generation,
+                }
+            };
+            if let Some(status) = child.try_wait()? {
+                return Ok(status);
+            }
+            probe.idle(generation);
+            observed = generation;
+        }
+    }
+
     async fn wait(&mut self, child: &mut GameChild) -> Option<ExitStatus> {
         loop {
             #[cfg(windows)]
@@ -194,10 +225,10 @@ impl ExitWait {
                     if self.fail_wait {
                         Err(io::Error::other("simulated wait failure"))
                     } else {
-                        process.wait().await
+                        self.spawned(process).await
                     }
                     #[cfg(not(test))]
-                    process.wait().await
+                    self.spawned(process).await
                 }
                 #[cfg(windows)]
                 GameChild::Recovered(_) => unreachable!(),
@@ -263,6 +294,10 @@ impl GameProcess {
                 completion: observe_completion,
             },
         )
+    }
+
+    pub(crate) fn observe_close(&mut self, probe: Arc<crate::game_output::Probe>) {
+        self.wait.output = Some(probe);
     }
 
     pub async fn wait(self) -> GameExit {

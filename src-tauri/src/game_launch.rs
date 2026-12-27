@@ -1002,11 +1002,11 @@ pub(crate) async fn launch_prepared(
     let graphics_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let java_output = Arc::new(crate::java_output::JavaOutput::default());
     let window = app.clone();
-    let (output, writer) = state.games.output.start(&game_id, state.data_dir.join("logs"), move |batch| {
+    let (output, writer) = state.games.output.start_with_ack(&game_id, state.data_dir.join("logs"), move |batch| {
         use tauri::Emitter;
         window.emit("launcher://log", batch).map_err(|e| e.to_string())
     });
-    let (running, closed) = tokio::sync::watch::channel(());
+    let (running, closed) = tokio::sync::watch::channel(None);
     let code_page = crate::process_output::ansi_code_page();
     let mut readers = Vec::new();
     let mut read_pipe = |pipe: Box<dyn tokio::io::AsyncRead + Unpin + Send>, level: &'static str| {
@@ -1016,14 +1016,16 @@ pub(crate) async fn launch_prepared(
         let java_output = java_output.clone();
         let output = output.clone();
         let closed = closed.clone();
+        let probe = output.probe();
         readers.push(tauri::async_runtime::spawn(async move {
             let mut stream = crate::java_output::Stream::default();
-            let mut lines = BufReader::new(game_pipe(pipe, closed, Duration::from_secs(2)));
+            let mut lines = BufReader::new(game_pipe(pipe, closed, Duration::from_secs(2), Some(probe)));
             loop {
                 let line = match crate::lwjgl::next_game_line(&mut lines, patch.as_deref(), code_page).await {
                     Ok(Some(line)) => line,
                     Ok(None) => break,
                     Err(error) => {
+                        output.incomplete();
                         output.push("warn", &format!("Could not read game output: {error}"));
                         break;
                     }
@@ -1047,52 +1049,73 @@ pub(crate) async fn launch_prepared(
     if let Some(stderr) = child.stderr.take() {
         read_pipe(Box::new(stderr), "warn");
     }
-    let Some(pid) = child.id() else {
-        if child.wait().await.is_ok() {
-            launch_scratch.finished();
-        }
-        return Err("Java 进程未提供 PID".into());
-    };
-    // Let the game take the foreground while the launcher is in front, and
-    // raise its first visible window once if it still opened behind.
-    crate::game_window::allow_game_foreground(pid);
-    crate::game_window::watch_game_window(pid);
     let previous_log = files.latest.clone();
-    let known: Vec<String> = state.snapshot()?.instances.iter().map(|row| row.id.clone()).collect();
-    crate::java_output::clear(&state.data_dir, instance.as_ref().map(|row| row.id.as_str()), &known);
-    let (game, child) = crate::processes::record_game(
-        Some(&app), &state, &game_id, child, pid, &id, instance, &game_dir, &root,
-        patch.as_ref().map(|value| value.info.clone()), files, launch_time,
-    ).await.inspect_err(|_| launch_scratch.finished())?;
-    if let Some(message) = skipped {
-        log_optional(Some(&app), &state, Some(&game_id), "info", message);
-    }
-    if graphics_retry {
-        log_optional(Some(&app), &state, Some(&game_id), "info", "graphicsLibraryRace: 游戏加载图形库时退出，已自动重新启动一次");
-    }
-    #[cfg(windows)]
-    if let Err(error) = launch_scratch.record_owner(&child, pid) {
-        // The spawned Java remains usable. A run without a valid marker
-        // is deliberately never reclaimed by the startup sweep.
-        eprintln!("[voxelight/scratch] unable to record Java ownership: {error}");
-    }
-    log_optional(
-        Some(&app),
-        &state,
-        Some(&game_id),
-        "info",
-        format!(
-            "已启动 {id}，Java {}，PID {pid}，游戏目录 {}",
-            java.version,
-            game_dir.display()
-        ),
-    );
-    let (mut process, owner) = crate::game_process::GameProcess::new(child);
+    let registered = {
+        let (app, state, game_id) = (app.clone(), state.clone(), game_id.clone());
+        let (id, instance, game_dir) = (id.clone(), instance.cloned(), game_dir.clone());
+        let patch_info = patch.as_ref().map(|value| value.info.clone());
+        let java_version = java.version.clone();
+        register_off_thread(async move {
+            let Some(pid) = child.id() else {
+                if child.wait().await.is_ok() {
+                    launch_scratch.finished();
+                }
+                return Err("Java 进程未提供 PID".into());
+            };
+            // Let the game take the foreground while the launcher is in front, and
+            // raise its first visible window once if it still opened behind.
+            crate::game_window::allow_game_foreground(pid);
+            crate::game_window::watch_game_window(pid);
+            if let Ok(snapshot) = state.snapshot() {
+                let known: Vec<String> = snapshot.instances.into_iter().map(|row| row.id).collect();
+                crate::java_output::clear(&state.data_dir, instance.as_ref().map(|row| row.id.as_str()), &known);
+            }
+            let (game, child) = crate::processes::record_game(
+                Some(&app), &state, &game_id, child, pid, &id, instance.as_ref(), &game_dir, &root,
+                patch_info, files, launch_time,
+            ).await.inspect_err(|_| launch_scratch.finished())?;
+            if let Some(message) = skipped {
+                log_optional(Some(&app), &state, Some(&game_id), "info", message);
+            }
+            if graphics_retry {
+                log_optional(Some(&app), &state, Some(&game_id), "info", "graphicsLibraryRace: 游戏加载图形库时退出，已自动重新启动一次");
+            }
+            #[cfg(windows)]
+            if let Err(error) = launch_scratch.record_owner(&child, pid) {
+                // The spawned Java remains usable. A run without a valid marker
+                // is deliberately never reclaimed by the startup sweep.
+                eprintln!("[voxelight/scratch] unable to record Java ownership: {error}");
+            }
+            log_optional(
+                Some(&app),
+                &state,
+                Some(&game_id),
+                "info",
+                format!(
+                    "已启动 {id}，Java {}，PID {pid}，游戏目录 {}",
+                    java_version,
+                    game_dir.display()
+                ),
+            );
+            let output_owner = game.instance_id.clone().map(|id| (id, game.started_at.clone()));
+            let (process, owner) = crate::game_process::GameProcess::new(child);
+            crate::processes::register(&app, &state, game, owner);
+            Ok((output_owner, process, pid, launch_scratch))
+        }).await.and_then(|result| result)
+    };
+    let (output_owner, mut process, pid, mut launch_scratch) = match registered {
+        Ok(registered) => registered,
+        Err(error) => {
+            output.discard();
+            drain_game_output(running, readers, output, writer).await;
+            return Err(error);
+        }
+    };
     if load_race_risk {
         process.graphics_watch = Some((started, graphics_started.clone()));
     }
-    let output_owner = game.instance_id.clone().map(|id| (id, game.started_at.clone()));
-    crate::processes::register(&app, &state, game, owner);
+    let watcher = output.probe();
+    process.observe_close(watcher.clone());
     drop(starting);
     let app_for_exit = app.clone();
     let state_for_exit = state.clone();
@@ -1101,37 +1124,34 @@ pub(crate) async fn launch_prepared(
     tauri::async_runtime::spawn(async move {
         let exit = process.wait().await;
         let exited_at = std::time::Instant::now();
-        let _finalizing = output.exiting();
-        drop(running);
+        let finalizing = output.exiting();
+        drop(watcher);
         state_for_exit.games.mark_exited(&id_for_exit, exited_at);
         let elapsed = exited_at.saturating_duration_since(started);
-        launch_scratch.finished();
-        drop(launch_scratch);
-        // No deadline on accepted output. A slow disk delays the exit event,
-        // never a pipe reader. Both streams must finish before the crash snapshot.
-        for reader in readers {
-            if let Err(error) = reader.await {
-                output.push("warn", &format!("Game output reader stopped: {error}"));
+        let mut status = drain_game_output(running, readers, output, writer).await;
+        // Final writes for one game must not occupy a pipe reader's runtime
+        // thread for another game. Keep the close guard through publication.
+        tauri::async_runtime::spawn_blocking(move || {
+            let _guard = finalizing;
+            launch_scratch.finished();
+            drop(launch_scratch);
+            // Before the exit is announced: the crash check reads it at once.
+            if let Some((instance, started)) = output_owner.filter(|_| !exit.success() && !exit.requested_stop) {
+                if let Err(error) = java_output.save(&state_for_exit.data_dir, &instance, &started) {
+                    status.truncated = true;
+                    log_optional(Some(&app_for_exit), &state_for_exit, Some(&id_for_exit), "warn", format!("无法保存 Java 输出：{error}"));
+                }
             }
-        }
-        drop(output);
-        if let Err(error) = writer.await {
-            log_optional(Some(&app_for_exit), &state_for_exit, Some(&id_for_exit), "warn",
-                format!("Game output writer stopped: {error}"));
-        }
-        // Before the exit is announced: the crash check reads it at once.
-        if let Some((instance, started)) = output_owner.filter(|_| !exit.success() && !exit.requested_stop) {
-            if let Err(error) = java_output.save(&state_for_exit.data_dir, &instance, &started) {
-                log_optional(Some(&app_for_exit), &state_for_exit, Some(&id_for_exit), "warn", format!("无法保存 Java 输出：{error}"));
-            }
-        }
-        let graphics_started = graphics_started.load(std::sync::atomic::Ordering::Acquire);
-        let hint = exit.graphics_load_hint(load_race_risk, graphics_started, elapsed)
-            .filter(|_| !crate::processes::logged_graphics_start(&directory_for_exit, previous_log.as_ref()));
-        let notice = patch.and_then(|patch| {
-            patch.failure_notice(&state_for_exit, exit.success(), exit.requested_stop, graphics_started)
+            let graphics_started = graphics_started.load(std::sync::atomic::Ordering::Acquire);
+            let hint = exit.graphics_load_hint(load_race_risk, graphics_started, elapsed)
+                .filter(|_| !crate::processes::logged_graphics_start(&directory_for_exit, previous_log.as_ref()));
+            let notice = patch.and_then(|patch| {
+                patch.failure_notice(&state_for_exit, exit.success(), exit.requested_stop, graphics_started)
+            });
+            crate::processes::finish_game(
+                &app_for_exit, &state_for_exit, &id_for_exit, pid, exit, hint, notice, Some(status),
+            );
         });
-        crate::processes::finish_game(&app_for_exit, &state_for_exit, &id_for_exit, pid, exit, hint, notice);
     });
     Ok(LaunchResult {
         game_id,
@@ -1141,35 +1161,71 @@ pub(crate) async fn launch_prepared(
     })
 }
 
-/// A helper can inherit Java's pipes. Drain ready bytes first, then allow
-/// two seconds after the first pending read at exit. An occasional helper
-/// write must not restart the clock. EOF lets the decoder keep a final fragment.
+/// Poll through buffered output before acknowledging a close. The time limit
+/// starts at observed Java exit, even if a helper writes continuously. A forced
+/// close is an error: an unfinished record may contain half a credential.
 fn game_pipe<R: tokio::io::AsyncRead + Unpin>(
-    reader: R, mut closed: tokio::sync::watch::Receiver<()>, grace: Duration,
+    reader: R, mut closed: tokio::sync::watch::Receiver<Option<tokio::time::Instant>>,
+    grace: Duration, probe: Option<Arc<crate::game_output::Probe>>,
 ) -> impl tokio::io::AsyncRead + Unpin {
     use std::{future::Future, pin::Pin, task::{Context, Poll}};
     use tokio::io::{AsyncRead, ReadBuf};
     struct Pipe<R> {
         reader: R,
-        exit: Pin<Box<dyn Future<Output = ()> + Send>>,
-        timer: Option<Pin<Box<tokio::time::Sleep>>>,
-        grace: Duration,
+        deadline: Pin<Box<dyn Future<Output = ()> + Send>>,
+        probe: Option<Arc<crate::game_output::Probe>>,
     }
     impl<R: AsyncRead + Unpin> AsyncRead for Pipe<R> {
         fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
-            if let Poll::Ready(result) = Pin::new(&mut self.reader).poll_read(cx, buf) {
-                return Poll::Ready(result);
+            if self.deadline.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Err(std::io::Error::new(std::io::ErrorKind::TimedOut,
+                    "Game output pipe remained open after exit. Output may be incomplete.")));
             }
-            if self.timer.is_none() && self.exit.as_mut().poll(cx).is_ready() {
-                self.timer = Some(Box::pin(tokio::time::sleep(self.grace)));
+            let generation = self.probe.as_ref().map(|p| p.register(cx));
+            let result = Pin::new(&mut self.reader).poll_read(cx, buf);
+            if result.is_pending() {
+                if let (Some(probe), Some(generation)) = (&self.probe, generation) {
+                    probe.idle(generation);
+                }
             }
-            if self.timer.as_mut().is_some_and(|timer| timer.as_mut().poll(cx).is_ready()) {
-                return Poll::Ready(Ok(()));
-            }
-            Poll::Pending
+            result
         }
     }
-    Pipe { reader, exit: Box::pin(async move { let _ = closed.changed().await; }), timer: None, grace }
+    let deadline = Box::pin(async move {
+        let _ = closed.changed().await;
+        let at = (*closed.borrow()).unwrap_or_else(tokio::time::Instant::now);
+        tokio::time::sleep_until(at + grace).await;
+    });
+    Pipe { reader, deadline, probe }
+}
+
+// Registration does synchronous file work and may also await aborting a child
+// on error. Keep the runtime's only async worker free to read both pipes.
+async fn register_off_thread<T: Send + 'static>(
+    work: impl std::future::Future<Output = T> + Send + 'static,
+) -> Result<T, String> {
+    let runtime = tokio::runtime::Handle::current();
+    tokio::task::spawn_blocking(move || runtime.block_on(work)).await.map_err(|e| e.to_string())
+}
+
+async fn drain_game_output(
+    running: tokio::sync::watch::Sender<Option<tokio::time::Instant>>,
+    readers: Vec<tauri::async_runtime::JoinHandle<()>>,
+    output: Arc<crate::game_output::GameOutput>,
+    writer: tauri::async_runtime::JoinHandle<crate::game_output::OutputStatus>,
+) -> crate::game_output::OutputStatus {
+    running.send_replace(Some(tokio::time::Instant::now()));
+    for reader in readers {
+        if let Err(error) = reader.await {
+            output.incomplete();
+            output.push("warn", &format!("Game output reader stopped: {error}"));
+        }
+    }
+    drop(output);
+    writer.await.unwrap_or_else(|error| {
+        eprintln!("[voxelight/game] output writer stopped: {error}");
+        crate::game_output::OutputStatus { truncated: true, page_failed: true, ..Default::default() }
+    })
 }
 
 #[cfg(test)]
@@ -1178,12 +1234,57 @@ mod output_tests {
     use tokio::io::AsyncWriteExt;
 
     #[test]
-    fn aurora_drains_the_unterminated_tail_when_a_helper_inherits_the_pipe() {
+    fn aurora_a_stalled_registration_allows_a_full_pipe_to_drain_on_one_worker() {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let (mut source, mut pipe) = tokio::io::duplex(32);
+            let (sent, wait) = std::sync::mpsc::channel();
+            let producer = tokio::spawn(async move {
+                source.write_all(&vec![b'x'; 128 * 1024]).await.unwrap();
+                let _ = sent.send(());
+            });
+            let reader = tokio::spawn(async move { tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await.unwrap() });
+            let drained = register_off_thread(async move { wait.recv_timeout(Duration::from_secs(3)).is_ok() }).await.unwrap();
+            producer.await.unwrap();
+            assert_eq!(reader.await.unwrap(), 128 * 1024);
+            assert!(drained, "registration blocked the pipe reader");
+        });
+    }
+
+    #[test]
+    fn aurora_reports_a_delayed_helper_instead_of_accepting_partial_credentials() {
+        tauri::async_runtime::block_on(async {
+            let (mut helper, pipe) = tokio::io::duplex(1024);
+            helper.write_all(b"Aurora unfinished").await.unwrap();
+            let (done, closed) = tokio::sync::watch::channel(None);
+            let mut reader = BufReader::new(game_pipe(pipe, closed, Duration::from_millis(25), None));
+            drop(done);
+            assert!(crate::lwjgl::next_game_line(&mut reader, None, 65001).await.is_err());
+            drop(helper);
+        });
+    }
+
+    #[test]
+    fn aurora_an_always_ready_helper_still_reaches_its_deadline() {
+        use tokio::io::AsyncReadExt;
+        tauri::async_runtime::block_on(async {
+            let (done, closed) = tokio::sync::watch::channel(None);
+            let mut pipe = game_pipe(tokio::io::repeat(0), closed, Duration::from_millis(10), None);
+            drop(done);
+            let mut bytes = [0; 16];
+            let _ = pipe.read(&mut bytes).await;
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            assert!(pipe.read(&mut bytes).await.is_err());
+        });
+    }
+
+    #[test]
+    fn aurora_drains_the_unterminated_tail_on_real_eof() {
         tauri::async_runtime::block_on(async {
             let (mut helper, pipe) = tokio::io::duplex(1024);
             helper.write_all(b"Aurora first\r\nAurora final").await.unwrap();
-            let (done, closed) = tokio::sync::watch::channel(());
-            let mut reader = BufReader::new(game_pipe(pipe, closed, Duration::from_millis(25)));
+            let (done, closed) = tokio::sync::watch::channel(None);
+            let mut reader = BufReader::new(game_pipe(pipe, closed, Duration::from_millis(25), None));
+            drop(helper);
             drop(done);
             let read = async {
                 let mut lines = Vec::new();
@@ -1194,7 +1295,86 @@ mod output_tests {
             };
             let lines = tokio::time::timeout(Duration::from_secs(3), read).await.unwrap();
             assert_eq!(lines, ["Aurora first", "Aurora final"]);
-            drop(helper);
+        });
+    }
+
+    #[test]
+    fn aurora_close_polls_a_live_pipe_before_choosing_its_target() {
+        tauri::async_runtime::block_on(async {
+            let dir = crate::staging::StagingDirectory::create(
+                std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
+            ).unwrap();
+            let logs = crate::game_output::GameLogs::default();
+            let (sent, pages) = std::sync::mpsc::channel();
+            let (input, writer) = logs.start("Aurora", dir.path().into(), move |batch| {
+                sent.send(batch.to_vec()).unwrap();
+                Ok(())
+            });
+            let (mut child, stdout) = tokio::io::duplex(64);
+            child.write_all(b"Aurora waiting\n").await.unwrap();
+            let (running, closed) = tokio::sync::watch::channel(None);
+            let mut pipe = BufReader::new(game_pipe(stdout, closed, Duration::from_secs(2), Some(input.probe())));
+            let (done, finished) = std::sync::mpsc::channel();
+            let close = std::thread::spawn(move || done.send(logs.flush()).unwrap());
+            assert!(finished.recv_timeout(Duration::from_millis(50)).is_err());
+            let read = input.clone();
+            let reader = tauri::async_runtime::spawn(async move {
+                while let Some(line) = crate::lwjgl::next_game_line(&mut pipe, None, 65001).await.unwrap() {
+                    read.push("game", &line);
+                }
+            });
+            assert!(finished.recv_timeout(Duration::from_secs(5)).unwrap());
+            assert_eq!(pages.try_recv().unwrap()[0].message, "Aurora waiting");
+            close.join().unwrap();
+            drop(child);
+            drain_game_output(running, vec![reader], input, writer).await;
+        });
+    }
+
+    #[test]
+    fn aurora_closing_before_the_watcher_runs_drains_an_exited_child() {
+        tauri::async_runtime::block_on(async {
+            let dir = crate::staging::StagingDirectory::create(
+                std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
+            ).unwrap();
+            let logs = crate::game_output::GameLogs::default();
+            let (sent, pages) = std::sync::mpsc::channel();
+            let (input, writer) = logs.start("Aurora", dir.path().into(), move |batch| {
+                sent.send(batch.to_vec()).unwrap();
+                Ok(())
+            });
+            let mut command = tokio::process::Command::new(std::env::current_exe().unwrap());
+            command.args(["--list", "aurora_closing_before_the_watcher_runs"]).stdout(Stdio::piped());
+            #[cfg(windows)]
+            command.creation_flags(0x08000000);
+            let mut child = command.spawn().unwrap();
+            let stdout = child.stdout.take().unwrap();
+            // The OS child has already exited. Its unread bytes are still in
+            // the pipe when the close coordinator asks for a drain.
+            child.wait().await.unwrap();
+            let (mut process, _owner) = crate::game_process::GameProcess::new(child);
+            let watcher = input.probe();
+            process.observe_close(watcher.clone());
+            let (running, closed) = tokio::sync::watch::channel(None);
+            let mut pipe = BufReader::new(game_pipe(stdout, closed, Duration::from_secs(2), Some(input.probe())));
+            let (done, finished) = std::sync::mpsc::channel();
+            let close = std::thread::spawn(move || done.send(logs.flush()).unwrap());
+            assert!(finished.recv_timeout(Duration::from_millis(50)).is_err());
+            process.wait().await;
+            let guard = input.exiting();
+            drop(watcher);
+            while let Some(line) = crate::lwjgl::next_game_line(&mut pipe, None, 65001).await.unwrap() {
+                input.push("game", &line);
+            }
+            drop(pipe);
+            let status = drain_game_output(running, Vec::new(), input, writer).await;
+            assert!(!status.page_failed);
+            assert!(pages.into_iter().flatten().any(|line| line.message.contains("aurora_closing_before_the_watcher_runs")));
+            assert!(std::fs::read_to_string(dir.path().join("launcher-current.log")).unwrap()
+                .contains("aurora_closing_before_the_watcher_runs"));
+            drop(guard);
+            assert!(finished.recv_timeout(Duration::from_secs(5)).unwrap());
+            close.join().unwrap();
         });
     }
 }
