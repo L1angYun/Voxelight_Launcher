@@ -521,7 +521,7 @@ nativeTest("R2-01 en light 1050 the done share of a download has three-to-one co
   expect(Math.min(...samples.map(sample => sample.ratio))).toBeGreaterThanOrEqual(3);
 });
 
-nativeTest("R2-02 keyboard launch follows preparation running and idle with the cancel guard", async ({ page }, info) => {
+nativeTest("R2-02 Aurora keyboard launch follows preparation running and idle with the cancel guard", async ({ page }, info) => {
   await page.setViewportSize({ width: 1280, height: 720 });
   await installLauncherFixture(page, { theme: "light", launchDelay: 0 });
   await page.addInitScript(() => {
@@ -554,8 +554,14 @@ nativeTest("R2-02 keyboard launch follows preparation running and idle with the 
   await page.goto("/");
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
   await tabTo(page, page.locator('[data-launch-action="idle"]'));
+  // Two real key presses must land inside the guard even if a round trip
+  // through the browser driver takes longer than the guard itself.
+  await page.clock.install();
+  await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
   await page.keyboard.press("Enter");
+  await page.clock.runFor(100);
   await page.keyboard.press("Enter");
+  await page.clock.resume();
   const guard = await page.evaluate(() => {
     const host = window as unknown as { __focusFixture: { keys: { at: number; action: string | null; disabled: string | null }[] };
       __appearanceFixtures: { calls: { name: string }[] } };
@@ -563,6 +569,7 @@ nativeTest("R2-02 keyboard launch follows preparation running and idle with the 
   });
   await writeFile(info.outputPath("cancel-guard.json"), JSON.stringify(guard, null, 2));
   expect(guard.keys.map(key => key.action)).toEqual(["idle", "preparing"]);
+  expect(guard.keys[1].at - guard.keys[0].at).toBe(100);
   expect(guard.keys[1].at - guard.keys[0].at).toBeLessThan(250);
   expect(guard.keys[1].disabled).toBe("true");
   expect(guard.cancelled).toBe(0);
