@@ -99,7 +99,7 @@ export function ManagedServerPanel({
   const eulaBlocksStart = eulaBlocked && !alive;
   const versions = manifest?.versions.map((version) => version.id) ?? [];
   const dirty = current ? !sameSettings(settings, current.settings) : false;
-  const controlsDisabled = Boolean(busy) || alive || surviving;
+  const controlsDisabled = (Boolean(busy) && busy !== "import-managed") || alive || surviving;
 
   useEffect(() => {
     if (!versionId && manifest) setVersionId(manifest.latestRelease || manifest.versions[0]?.id || "");

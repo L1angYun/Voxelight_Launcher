@@ -1660,6 +1660,38 @@ describe("multiplayer", () => {
     now.mockRestore();
   });
 
+  it("saves Aurora settings during a background import without losing selection", async () => {
+    mockLauncher.manifest = releaseManifest("1.21.4");
+    managed = { ...managedFixture(), name: "Aurora", eulaAccepted: true };
+    const pending = deferred<ManagedServer>();
+    const normal = commandMock.getMockImplementation()!;
+    const imported = { ...managed, id: "imported", name: "Aurora import" };
+    let completed = false;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "import_managed_server") return pending.promise;
+      if (name === "list_managed_servers" && completed) return [imported, managed];
+      return normal(name, args);
+    });
+    await render();
+    const scope = await openImport();
+    await click("Choose JAR…", scope);
+    await act(async () => button(scope, "Import").click());
+    await act(async () => scope.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+    expect(scope.open).toBe(false);
+    expect(button(container, "Start server").disabled).toBe(true);
+    expect(button(container.querySelector(".vx-managed-workbench__tools")!, "Import server").disabled).toBe(true);
+    const port = container.querySelector<HTMLInputElement>('input[aria-label="Port"]')!;
+    expect(port.disabled).toBe(false);
+    await fill("Port", "25570");
+    await click("Save settings");
+    expect(managed.settings.port).toBe(25570);
+    await fill("Port", "25571");
+    completed = true;
+    await act(async () => pending.resolve(imported));
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25571");
+    expect(button(container, "Start server").disabled).toBe(false);
+  });
+
   it("keeps the import's choices still while it runs", async () => {
     mockLauncher.manifest = releaseManifest("1.21.4");
     const pending = deferred<ManagedServer>();
