@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { fixtureInstanceIcon, installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 
 test("Home shows a pack icon in the picker and the hotbar with a loader tile for a broken image", async ({ page }) => {
   const iconPath = "C:\\SyntheticFixture\\modpack\\icon.png";
@@ -22,7 +23,7 @@ test("Home shows a pack icon in the picker and the hotbar with a loader tile for
     instanceIcons: { [iconPath]: fixtureInstanceIcon, [damagedIconPath]: damagedImage },
   });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
 
   const picker = page.locator("[data-home-picker]");
   await expect(picker.locator('.vx-instance-icon-tile[data-family="vanilla"]')).toBeVisible();
@@ -71,7 +72,7 @@ test("An instance without its own icon shows the picture its folder holds, in it
     instanceIcons: { "folder:square": square, "folder:round": round },
   });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   const icon = (id: string) => page.locator(`[data-home-hotbar] [data-instance-id="${id}"] .vx-instance-icon`);
   const outline = (id: string) => icon(id).evaluate(element => getComputedStyle(element, "::after").content);
   for (const id of ["square", "round"]) {

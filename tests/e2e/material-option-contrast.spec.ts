@@ -2,6 +2,7 @@
 import { expect, test } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
 import { analyzeOptionContrast, type OptionRegion } from "./helpers/material-option-contrast";
 
@@ -12,7 +13,7 @@ for (const theme of ["dark", "light"] as const) {
   test(`R3-2 ${theme}: the tinted launch capsule keeps its real jelly pressure transform`, async ({ page }, info) => {
     await installLauncherFixture(page, { theme, effects: "full" });
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     const wrap = page.locator(".vx-launch-console__launch-wrap");
     const surface = page.locator(".vx-launch-console__launch");
     // Owner 2026-12-05: the launch action is C tinted glass, not the old solid
@@ -63,7 +64,7 @@ for (const theme of ["dark", "light"] as const) for (const effects of ["full", "
           ] }) : original(name, args);
       });
       await page.goto("/");
-      await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+      await waitForHomeIntro(page);
       await page.evaluate(() => document.fonts.ready);
       if (scenario === "settings") {
         await page.locator('button[data-page="settings"]').click();

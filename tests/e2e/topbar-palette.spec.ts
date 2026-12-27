@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 
 async function openPaletteFromSearch(page: Page) {
   const opener = page.locator(".vx-topbar__search");
@@ -96,7 +97,7 @@ test("outside pointer closes the palette and Shortcut Help instead of waiting fo
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { language: "en-US" });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
 
   const palette = page.locator("dialog.vx-command-palette[open]");
   await page.keyboard.press("Control+k");
@@ -143,7 +144,7 @@ test("Aurora keeps shortcut help and the palette in one column through Escape", 
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { language: "zh-CN", effects: "full" });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   for (const [key, selector] of [["F1", ".vx-shortcuts-dialog"], ["Control+k", ".vx-command-palette"]]) {
     await page.keyboard.press(key);
     const dialog = page.locator("dialog" + selector);

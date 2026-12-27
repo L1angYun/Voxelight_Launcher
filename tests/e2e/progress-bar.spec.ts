@@ -3,7 +3,7 @@ import { writeFile } from "node:fs/promises";
 import { expect, test, type Page } from "@playwright/test";
 import type { DownloadTaskSnapshot } from "../../src/features/downloads/useDownloadTasks";
 import { installLauncherFixture } from "./fixtures";
-import { openLayerPage } from "./helpers/navigation";
+import { openLayerPage, waitForHomeIntro } from "./helpers/navigation";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
 
 // The done share against the empty groove beside it, in both themes: at rest in
@@ -22,7 +22,7 @@ async function open(page: Page, theme: "dark" | "light") {
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page, { theme, stress: true });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await openLayerPage(page, "downloads");
   await expect(page.locator('[data-page-stage="downloads"]')).toHaveCSS("opacity", "1");
   const bar = page.locator(BAR);
@@ -47,7 +47,7 @@ const worst = (samples: { ratio: number }[]) => Math.min(...samples.map(item => 
 test("a bar in the queue popover rests while the window is in the background, and the top bar's once the queue is empty", async ({ page }) => {
   await installLauncherFixture(page, { language: "en-US", theme: "dark" });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   let revision = 10;
   const emit = (status: string) => page.evaluate(payload => {
     (window as unknown as { __VX_EMIT__: (event: string, payload: unknown) => void }).__VX_EMIT__("launcher://tasks", payload);

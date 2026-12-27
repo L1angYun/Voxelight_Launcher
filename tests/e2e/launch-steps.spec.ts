@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 
 function emitStep(page: Page, stage: string, fail = false, fraction?: number) {
   return page.evaluate(([value, failed, ratio]) => {
@@ -15,7 +16,7 @@ for (const effects of ["full", "lite"] as const) {
       firstInstanceName: "Aurora", effects, launchProgress: [.4], manualLaunchCompletion: true,
     });
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     const dock = page.locator("[data-home-dock]");
     await dock.locator("[data-launch-primary]").click();
     const steps = dock.locator("[data-launch-step]");
@@ -76,7 +77,7 @@ for (const mode of ["full", "lite", "reduced"] as const) {
       launchProgress: [.4], manualLaunchCompletion: true,
     });
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     // Hold the short animations still so that they can be read.
     await page.addStyleTag({ content: ".vx-launch-steps *, .vx-launch-steps *::before, .vx-launch-steps *::after { animation-play-state: paused !important; }" });
     await page.locator("[data-launch-primary]").click();
@@ -105,7 +106,7 @@ for (const mode of ["full", "lite", "reduced"] as const) {
 test("Aurora runs a light along the blocks once everything is ready", async ({ page }) => {
   await installLauncherFixture(page, { firstInstanceName: "Aurora", effects: "full", launchProgress: [.4], manualLaunchCompletion: true });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await page.addStyleTag({ content: ".vx-launch-steps *, .vx-launch-steps *::before, .vx-launch-steps *::after { animation-play-state: paused !important; }" });
   await page.locator("[data-launch-primary]").click();
   await emitStep(page, "complete");

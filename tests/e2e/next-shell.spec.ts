@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 
 test("new home keeps launch, preparation, cancellation and the minimum viewport usable", async ({ page }) => {
   await installLauncherFixture(page, { launchDelay: 6000 });
@@ -54,7 +55,7 @@ test("dock account row opens the shared popover above it, switches both owners a
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page, { language: "en-US", theme: "light" });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
 
   const row = page.locator("[data-home-account]");
   const chip = page.locator(".vx-topbar__account");

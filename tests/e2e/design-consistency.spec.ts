@@ -2,7 +2,7 @@
 import { chromium, expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
-import { openLayerPage } from "./helpers/navigation";
+import { openLayerPage, waitForHomeIntro } from "./helpers/navigation";
 import { captureReadingSurface, readLargeReadingFills } from "./helpers/reading-surface-probe";
 
 const nativeTest = test.extend({
@@ -440,7 +440,7 @@ nativeTest("R2-05 library primary controls are 38px pills with 16px icons", asyn
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { theme: "light", instanceCount: 2 });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await navigate(page, "library");
   const controls = await page.locator(".vx-library-commandbar__actions .vx-button").evaluateAll(elements => elements.map(element => {
     const style = getComputedStyle(element), bounds = element.getBoundingClientRect();

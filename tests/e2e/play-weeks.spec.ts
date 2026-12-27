@@ -1,11 +1,12 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 
 async function openDetail(page: Page, id = "fixture-world") {
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { instanceCount: 2, language: "en-US", playHistory: true });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await page.locator('.vx-floating-nav [data-page="library"]').click();
   await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
   await page.locator(`.vx-instance-card[data-instance-id="${id}"] .vx-instance-card__select`).click();
@@ -79,7 +80,7 @@ test("play weeks: a card shows the chart as wide as its glyph", async ({ page })
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { instanceCount: 2, language: "en-US", playHistory: true });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await page.locator('.vx-floating-nav [data-page="library"]').click();
   const card = page.locator('.vx-instance-card[data-instance-id="fixture-world"]');
   await expect(card.locator(".vx-play-weeks")).toBeVisible();

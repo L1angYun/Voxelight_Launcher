@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { expect, test } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 import { selectValue } from "./select-helpers";
 
 type WeatherWindow = Window & {
@@ -44,7 +45,7 @@ for (const mode of ["rain", "snow", "sleet", "wallpaper", "lite", "reduced"] as 
     });
     const counts = () => page.evaluate(() => (window as unknown as WeatherWindow).weatherDraws);
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     if (mode === "lite" || mode === "reduced") {
       await expect(page.locator(".vx-global-scene")).toHaveAttribute("data-world-tier", mode === "lite" ? "css" : "static");
       expect(await counts()).toEqual({ rain: 0, snow: 0 });

@@ -2,6 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
 import { captureGlassInterior, installGlassFrameFreeze } from "./helpers/glass-interior-probe";
 
@@ -140,7 +141,7 @@ for (const theme of ["light", "dark"] as const) {
   test(`review B: returning home leaves the dock's glass its background in ${theme}`, async ({ page }) => {
     await installLauncherFixture(page, { effects: "full", theme, instanceCount: 2 });
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     await expect(page.locator(".vx-home__identity")).toHaveCSS("opacity", "1");
     const before = await averageColour(page, ".vx-home__folder");
     await page.locator('.vx-floating-nav [data-page="library"]').click();
@@ -173,7 +174,7 @@ test("review B: the folder button never turns grey while the dock first appears"
   });
   await installLauncherFixture(page, { effects: "full", instanceCount: 2 });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   const seen = await page.evaluate(() => (window as unknown as { __folderGlass: string[] }).__folderGlass);
   expect(seen.length).toBeGreaterThan(0);
   expect(seen.filter(value => value.includes("url("))).toEqual([]);
@@ -262,7 +263,7 @@ test("R2-10 light lens selector has a readable left boundary against its adjacen
   await page.setViewportSize({ width: 1440, height: 930 });
   await installLauncherFixture(page, { theme: "light" });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   // L-03: the old Select glass became the shared switcher trigger in the dock.
   // It keeps the control lens boundary; in full glass the dock is a container,
@@ -355,7 +356,7 @@ for (const theme of ["dark", "light"] as const) for (const section of ["home", "
     await installGlassFrameFreeze(page);
     await installLauncherFixture(page, { theme, instanceCount: 2 });
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     if (section === "library") await page.locator('.vx-floating-nav [data-page="library"]').click();
     await expect(page.locator(`[data-page-stage="${section}"]`)).toHaveCSS("opacity", "1");

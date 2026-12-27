@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 
 type QuickWindow = Window & {
   __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
@@ -42,7 +43,7 @@ async function setup(page: Page, mode: "normal" | "slow" | "server" | "failure" 
     };
   }, mode);
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   const trigger = page.getByRole("button", { name: "快速游玩" });
   const menu = page.getByRole("dialog", { name: "快速游玩" });
   return { trigger, menu };
@@ -136,7 +137,7 @@ test("Aurora reopens a saved server after restart without showing its hidden add
   await expect.poll(() => page.evaluate(() => localStorage.getItem("vx:quick-play:servers"))).toBeTruthy();
   expect(await page.evaluate(() => localStorage.getItem("vx:quick-play:servers"))).not.toContain("private.example.invalid");
   await page.reload();
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await trigger.click();
   await expect(menu.getByRole("button").first()).toContainText("Aurora Online");
   expect(await menu.innerHTML()).not.toContain("private.example.invalid");

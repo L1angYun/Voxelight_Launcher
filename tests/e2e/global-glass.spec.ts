@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { resolve } from "node:path";
 import { installLauncherFixture } from "./fixtures";
-import { openLayerPage } from "./helpers/navigation";
+import { openLayerPage, waitForHomeIntro } from "./helpers/navigation";
 import { decodePng, probeGlassRefraction } from "./helpers/glass-pixel-probe.mjs";
 import { captureWorld, worldStructure } from "./helpers/world-image";
 import { evidenceDirectory } from "./helpers/evidence-directory";
@@ -71,7 +71,7 @@ test("the selected navigation slider refracts the real backdrop outside the enti
   await installLauncherFixture(page);
   // Pins the clear track; the light frost default is covered by the WindowChrome unit test.
   await page.goto("/?bar-material=clear");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   const bar = page.locator(".vx-window-chrome__bar");
   await expect(bar).toHaveAttribute("data-bar-material", "clear");
   await expect(bar).not.toHaveClass(/vx-glass-surface/);
@@ -229,7 +229,7 @@ test("picker long instance collections scroll within the menu and expose the las
     };
   });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   const trigger = page.locator("[data-home-picker]");
   await trigger.click();
   const menu = page.getByRole("listbox", { name: "实例", exact: true });
@@ -391,7 +391,7 @@ for (const mode of ["lite", "reduced-motion", "reduced-transparency", "high-cont
         : original(name, args);
     });
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     const trigger = page.locator("[data-home-picker]");
     await trigger.click();
     await expect(page.getByRole("listbox")).toBeVisible();

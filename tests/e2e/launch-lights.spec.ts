@@ -1,5 +1,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 
 async function openHome(page: Page, options: Parameters<typeof installLauncherFixture>[1] = {}) {
   await installLauncherFixture(page, {
@@ -7,7 +8,7 @@ async function openHome(page: Page, options: Parameters<typeof installLauncherFi
     manualLaunchCompletion: true, ...options,
   });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await expect(page.locator("[data-launch-primary]")).toBeEnabled();
 }
 

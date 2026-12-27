@@ -2,7 +2,7 @@
 import { chromium, expect, test, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
-import { openLayerPage } from "./helpers/navigation";
+import { openLayerPage, waitForHomeIntro } from "./helpers/navigation";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
 import { focusEdgeSamples } from "./helpers/focus-edge-sampling";
 import { captureFocusFrame, installFocusHaloPaintProbe } from "./helpers/focus-halo-capture";
@@ -394,7 +394,7 @@ for (const mode of ["full", "lite", "reduced"] as const) {
     await installLauncherFixture(page, { theme: "light", effects: mode === "lite" ? "lite" : "full", instanceCount: 2 });
     await installFocusHaloPaintProbe(page);
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     // L-03: the dock's instance picker is the switcher trigger and owns the ring.
     const homeTabs = await tabTo(page, page.locator(".vx-home__picker"), { info, path: `home-${mode}` });
@@ -464,7 +464,7 @@ nativeTest("R3-3 ruled focus sampling: the previously failing Close station reta
   await installLauncherFixture(page, { theme: "light", effects: "full", instanceCount: 2 });
   await installFocusHaloPaintProbe(page);
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   const close = page.locator(".vx-window-chrome__controls").getByRole("button", { name: "关闭窗口", exact: true });
   const visited = await tabTo(page, close, { info, path: "close-site" });
@@ -492,7 +492,7 @@ nativeTest("R2-01 en light 1050 the done share of a download has three-to-one co
   await page.setViewportSize({ width: 1050, height: 720 });
   await installLauncherFixture(page, { theme: "light", stress: true });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await openLayerPage(page, "downloads");
   await expect(page.locator('[data-page-stage="downloads"]')).toHaveCSS("opacity", "1");
   // Half of the active task is done. Compare the fill with the empty groove beside it.
@@ -552,7 +552,7 @@ nativeTest("R2-02 Aurora keyboard launch follows preparation running and idle wi
     }, true);
   });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await tabTo(page, page.locator('[data-launch-action="idle"]'));
   // Two real key presses must land inside the guard even if a round trip
   // through the browser driver takes longer than the guard itself.

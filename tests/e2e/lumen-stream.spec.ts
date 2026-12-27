@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import { expect, test } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 
 type StreamWindow = Window & {
   __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
@@ -43,7 +44,7 @@ for (const reduced of [false, true]) {
       };
     });
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     await page.locator("[data-launch-primary]").focus();
     await page.keyboard.press("Control+Shift+K");
     const dialog = page.getByRole("dialog", { name: "Lumen" });

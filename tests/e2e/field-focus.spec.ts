@@ -1,6 +1,7 @@
 import { expect, test, type Page, type Locator } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
 
 test.use({ channel: "chromium", viewport: { width: 1280, height: 930 },
@@ -43,7 +44,7 @@ async function start(page: Page, mode: "full" | "reduced" | "forced" | "lite", h
       ? (holdLoader ? pending : Promise.resolve()).then(() => [{ id: "0.16.9", stable: true, recommended: true }]) : previous(name, args);
   }, holdLoader);
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await page.locator('.vx-floating-nav [data-page="library"]').click();
   await expect(page.locator('[data-page-stage="library"]')).toHaveCSS("opacity", "1");
 }

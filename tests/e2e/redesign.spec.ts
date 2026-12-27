@@ -1,5 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 
 test("floating navigation labels and native window actions remain visible at both desktop sizes", async ({ page }) => {
   await installLauncherFixture(page);
@@ -26,7 +27,7 @@ test("floating navigation labels and native window actions remain visible at bot
 test("the last page asked for wins, even before the one before it has appeared", async ({ page }) => {
   await installLauncherFixture(page);
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   // The second click comes before the first page has been drawn at all.
   const ask = (...pages: string[]) => page.evaluate(async (pages) => {
     for (const id of pages) {

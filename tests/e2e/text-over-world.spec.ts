@@ -2,6 +2,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import { contrast } from "../../src/design/accent";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
 
 test.use({ channel: "chromium", launchOptions: { args: ["--use-angle=d3d11"] }, deviceScaleFactor: 1 });
@@ -49,7 +50,7 @@ for (const [width, height] of [[1050, 720], [1920, 1080]]) {
     await page.setViewportSize({ width, height });
     await installLauncherFixture(page, { theme: "dark", effects: "full", worldMaterial: "solid", backgroundWorld: true, instanceCount: 4 });
     await page.goto("/");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     for (const [name, selectors] of [
       ["library", [".vx-library-page .vx-search-field__input", ".vx-library-folder__count", ".vx-library-rail .vx-section-heading__title", ".vx-library-content .vx-section-heading__count"]],
       ["discover", [".vx-discover-search-form .vx-search-field__input", ".vx-rail .vx-section-heading__title"]],
@@ -66,7 +67,7 @@ for (const [width, height] of [[1050, 720], [1920, 1080]]) {
       await page.setViewportSize({ width, height });
       await installLauncherFixture(page, { theme: "light", effects: "full", worldScene, worldMaterial: "solid", noInstances });
       await page.goto("/");
-      await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+      await waitForHomeIntro(page);
       await page.waitForTimeout(1_200);
       expect(await textContrast(page, noInstances ? ".vx-home__empty > p" : ".vx-quick-play__trigger")).toBeGreaterThanOrEqual(4.5);
     });
