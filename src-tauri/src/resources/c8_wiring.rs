@@ -532,6 +532,43 @@ fn curseforge_search_page() -> serde_json::Value {
 }
 
 #[test]
+fn aurora_curseforge_rejects_loader_only_mod_searches() {
+    for version in [None, Some(String::new())] {
+        let result = crate::curseforge_search::curseforge_search_query(
+            "Aurora".into(), "mod", version, Some("forge".into()), Some(20), None, None,
+        );
+        assert!(result.is_err(), "modLoaderType requires gameVersion");
+    }
+}
+
+#[test]
+fn aurora_curseforge_preserves_loader_pairs_from_indexes_and_files() {
+    let mut answer = curseforge_search_page();
+    answer["data"][0]["latestFilesIndexes"] = serde_json::json!([
+        {"gameVersion": "1.20.4", "modLoader": 4},
+        {"gameVersion": "26.4.1", "modLoader": 1},
+        {"gameVersion": "1.21.1"}
+    ]);
+    let mut file = curseforge_paging_file(1);
+    file["gameVersions"] = serde_json::json!(["1.20.4", "1.20.3", "Fabric"]);
+    answer["data"][0]["latestFiles"] = serde_json::json!([file]);
+    let (_folder, state) = discover_fixture();
+    save_curseforge_key(&state);
+    let api = RangeServer::new(vec![json(answer)]);
+    let cdn = RangeServer::new(Vec::new());
+    let _endpoints = Endpoints::set(&state, &api, &cdn);
+    let page = c8_runtime()
+        .block_on(crate::curseforge_search::search_curseforge_for_discover(
+            &state, "Aurora".into(), "mod".into(), None, None, None, None, None,
+        ))
+        .unwrap();
+    let value = serde_json::to_value(page).unwrap();
+    assert_eq!(value["hits"][0]["loaders_by_version"], serde_json::json!({
+        "1.20.3": ["fabric"], "1.20.4": ["fabric"], "26.4.1": ["forge"],
+    }));
+}
+
+#[test]
 fn discover_curseforge_search_query_carries_paging_sort_and_order() {
     let (class, query) = crate::curseforge_search::curseforge_search_query(
         "sodium".into(),
