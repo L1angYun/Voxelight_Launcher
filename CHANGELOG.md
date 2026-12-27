@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Refreshing the library during a loader switch no longer puts the old loader back in the instance settings.
+
 - New named instances appear only when their profile and separate saves and mods folders are ready. An interrupted setup no longer leaves a half-created folder blocking the name.
 
 - A parent version stays protected from deletion and loader changes while a dependent instance is waiting for restore or modpack update recovery.

@@ -90,8 +90,16 @@ pub(crate) fn sync_version_instances_using(
     Err(crate::errors::STORAGE_STATE_CHANGED.into())
 }
 
-/// `None`: the folder list changed while the folders were read, so nothing
-/// was saved and they must be read again.
+/// A switch may replace a profile or just its inherited loader. Compare
+/// scan inputs in order so a replacement record also invalidates the scan.
+fn scan_inputs(data: &crate::models::Persisted) -> impl Iterator<Item = [&str; 8]> {
+    data.instances.iter().map(|item| [
+        item.id.as_str(), &item.kind, &item.created_at, &item.game_folder,
+        &item.game_directory, &item.version_id, &item.loader, &item.loader_version,
+    ])
+}
+
+/// `None` means the scan raced a change. Read the folders again outside the lock.
 pub(crate) fn scan_folders_once(
     state: &LauncherState,
     scanned: &mut impl FnMut(),
@@ -157,11 +165,16 @@ pub(crate) fn scan_folders_once(
         .map(|scan| scan.versions.clone())
         .unwrap_or_default();
     let published_packs = state.control.deferred_pack_directories(&config);
-    let mut folders_changed = false;
+    let mut scan_changed = false;
     let mut expired_icons = Vec::new();
     let reconciled = state.update(|data| {
-        if data.config.game_folder_roots() != snapshot.config.game_folder_roots() {
-            folders_changed = true;
+        if data.config.game_directory != snapshot.config.game_directory
+            || data.config.game_folders != snapshot.config.game_folders
+            || data.owned_profiles != snapshot.owned_profiles
+            || !data.pending_loader_switches.keys().eq(snapshot.pending_loader_switches.keys())
+            || !scan_inputs(data).eq(scan_inputs(&snapshot))
+        {
+            scan_changed = true;
             return Err(crate::errors::STORAGE_STATE_CHANGED.into());
         }
         if config_changed {
@@ -406,7 +419,7 @@ pub(crate) fn scan_folders_once(
         }
         Ok(changed)
     });
-    if folders_changed {
+    if scan_changed {
         return Ok(None);
     }
     reconciled?;

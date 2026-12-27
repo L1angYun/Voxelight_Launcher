@@ -5625,3 +5625,31 @@ fn aurora_vs05_named_creation_leaves_no_failed_folder_and_scans_as_isolated() {
     let data = state.snapshot().unwrap();
     assert!(data.instances.iter().find(|item| item.version_id == "Aurora").unwrap().isolated);
 }
+
+#[test]
+fn aurora_vs06_scan_retries_after_a_loader_switch() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let profile = Path::new(&pack.game_directory).join("Pack.json");
+    let vanilla = fs::read(&profile).unwrap();
+    let base = write_version(Path::new(&pack.game_folder), &json!({
+        "id": "1.21.1", "type": "release", "mainClass": "net.minecraft.client.main.Main", "libraries": []
+    }));
+    fs::write(base.join("1.21.1.jar"), b"client").unwrap();
+    fs::write(&profile, br#"{"id":"Pack","inheritsFrom":"1.21.1","mainClass":"loader.Main","libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}"#).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert_eq!(current(&state, &pack.id).loader, "fabric");
+    let mut switched = false;
+    sync_version_instances_using(&state, || {
+        if !switched {
+            fs::write(&profile, &vanilla).unwrap();
+            state.update(|data| {
+                data.instances[0].loader = "vanilla".into();
+                data.instances[0].loader_version.clear();
+                Ok(())
+            }).unwrap();
+            switched = true;
+        }
+    }).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert_eq!(current(&state, &pack.id).loader, "vanilla");
+}
