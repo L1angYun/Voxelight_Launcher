@@ -197,7 +197,7 @@ appearanceTest.describe("review A appearance budgets", () => {
         expect.soft(check.pass, `${check.id}: ${check.value}; ${check.rule}`).toBe(true);
     });
   }
-  appearanceTest("dark 1280: content title bands stay quiet across all content pages", async ({ page }, info) => {
+  appearanceTest("dark 1280: Aurora sees quiet title bands across all content pages", async ({ page }, info) => {
     await page.setViewportSize({ width: 1280, height: 720 });
     await installLauncherFixture(page, { theme: "dark" });
     await page.goto("/"); await page.waitForTimeout(3500);
@@ -209,7 +209,12 @@ appearanceTest.describe("review A appearance budgets", () => {
     for (const id of ["library", "discover", "multiplayer", "downloads", "accounts", "settings"]) {
       if (id === "downloads" || id === "accounts") await openLayerPage(page, id);
       else await page.locator(`.vx-floating-nav [data-page="${id}"]`).click();
-      await page.waitForTimeout(700);
+      // Camera springs advance by at most one 30 Hz step per frame. At
+      // 700 ms a slow renderer can still be showing the Home ridge.
+      await page.waitForFunction(station => {
+        const scene = document.querySelector<HTMLElement>(".vx-global-scene");
+        return scene?.dataset.worldStation === station && scene.dataset.worldActive === "false";
+      }, id);
       const metrics = worldAppearanceMetrics(decodePng(await page.screenshot({ path: info.outputPath(`content-${id}.png`), scale: "css" })), [7, 8, 11]);
       results.push({ page: id, ...metrics });
       expect.soft(metrics.title.fraction, `${id}: title band pixels brighter than 60/255`).toBeLessThan(.005);
