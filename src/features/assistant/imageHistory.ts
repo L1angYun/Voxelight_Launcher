@@ -103,7 +103,9 @@ function trackWrite(write: Promise<void>) {
 }
 
 export function pendingHistoryWrites() {
-  return writes.size ? Promise.all([...writes]).then(() => {}) : null;
+  // The guard can probe running() without awaiting it. Even an aborted
+  // transaction must settle every probe without an unhandled rejection.
+  return writes.size ? Promise.allSettled([...writes]).then(results => results.every(result => result.status === "fulfilled")) : null;
 }
 
 function unchanged(row: RecordRow, old: RecordRow | undefined) {

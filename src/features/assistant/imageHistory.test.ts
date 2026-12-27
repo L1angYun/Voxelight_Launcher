@@ -31,6 +31,17 @@ describe("Aurora image history", () => {
     expect(put.mock.calls).toEqual([[{ thread: 2, index: 2, role: "user", content: "Next" }]]);
   });
 
+  it("reports an aborted Aurora write to the close guard without leaking a rejection", async () => {
+    const tx = { objectStore: () => ({ put: vi.fn() }), onabort: () => {} };
+    const db = { transaction: () => tx } as unknown as IDBDatabase;
+    const save = saveRows(db, 1, historyRows(1, [{ role: "user", images: [{ id: 1, url: "Aurora" }] }]), []);
+    const guard = pendingHistoryWrites();
+    tx.onabort();
+    await expect(save).rejects.toBeUndefined();
+    await expect(guard).resolves.toBe(false);
+    expect(pendingHistoryWrites()).toBeNull();
+  });
+
   it("keeps saving recent Aurora turns and all images when the text budget fills", async () => {
     const put = vi.fn();
     const tx = { objectStore: () => ({ put }), oncomplete: () => {}, abort: vi.fn() };
