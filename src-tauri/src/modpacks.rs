@@ -20,7 +20,7 @@ use crate::{
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::{collections::{BTreeMap, HashMap, HashSet}, fs, path::{Path, PathBuf}, sync::Arc, time::Duration};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, State};
 use tokio::io::AsyncWriteExt;
 
 #[derive(Serialize, Clone)]
@@ -83,9 +83,19 @@ async fn write_project_icon(
     Some(target)
 }
 
-async fn finish_project_icon(state: &LauncherState, pack: &mut PackImportResult) {
-    let icon = project_icon_request(state, pack.icon_url.take().as_deref());
-    keep_project_icon(state, pack, icon).await;
+fn spawn_project_icon(app: &AppHandle, state: &Arc<LauncherState>, pack: &PackImportResult) {
+    if pack.icon_url.is_none() {
+        return;
+    }
+    let app = app.clone();
+    let state = state.clone();
+    let mut pack = pack.clone();
+    tauri::async_runtime::spawn(async move {
+        let icon = project_icon_request(&state, pack.icon_url.as_deref());
+        if keep_project_icon(&state, &mut pack, icon).await {
+            let _ = app.emit("launcher://pack-icon-changed", &pack.instance.id);
+        }
+    });
 }
 
 /// Run after registration. A missing, invalid or unwritable icon leaves the
@@ -94,36 +104,36 @@ async fn keep_project_icon(
     state: &LauncherState,
     result: &mut PackImportResult,
     request: Option<reqwest::RequestBuilder>,
-) {
-    let Some(request) = request else { return };
+) -> bool {
+    let Some(request) = request else { return false };
     let directory = Path::new(&result.instance.game_directory);
     if result.instance.icon_path.as_deref().is_some_and(|path| {
         crate::instance_records::pack_icon_relative(directory, Path::new(path)).is_none()
     }) {
-        return;
+        return false;
     }
     let Some((format, bytes)) = download_project_icon(request).await else {
-        return;
+        return false;
     };
     // A new install takes priority. Never write into a folder reused while
     // the icon request was in flight, even if the instance id was reused.
-    let Ok(_operation) = state.operation.try_lock() else { return };
-    let Some(current) = state.instance_record(&result.instance.id) else { return };
+    let Ok(_operation) = state.operation.try_lock() else { return false };
+    let Some(current) = state.instance_record(&result.instance.id) else { return false };
     if current.created_at != result.instance.created_at || current.hidden || !current.isolated
         || current.folder_missing_since.is_some() || current.game_directory != result.instance.game_directory
         || current.icon_path != result.instance.icon_path
     {
-        return;
+        return false;
     }
     if crate::instance_guards::stopped_game_root(state, directory, Some(&current.id)).is_err() {
-        return;
+        return false;
     }
-    let Some(expected) = result.lock_sha256.as_deref() else { return };
+    let Some(expected) = result.lock_sha256.as_deref() else { return false };
     if crate::pack_lock::installed_lock_matches(directory, expected) != Some(true) {
-        return;
+        return false;
     }
     let Some(path) = write_project_icon(directory, format, &bytes).await else {
-        return;
+        return false;
     };
     let saved = state.update(|data| {
         let instance = data.instances.iter_mut()
@@ -145,9 +155,13 @@ async fn keep_project_icon(
         Ok(instance.clone())
     });
     match saved {
-        Ok(instance) => result.instance = instance,
+        Ok(instance) => {
+            result.instance = instance;
+            true
+        }
         Err(_) => {
             let _ = fs::remove_file(path);
+            false
         }
     }
 }
@@ -735,7 +749,7 @@ pub async fn install_modrinth_modpack(
     let install_version = modpack_version_id.clone();
     let install_name = name.clone();
     let optional = include_optional.unwrap_or(false);
-    let install = async move {
+    let install = async {
         install_modrinth_modpack_body(
             &app,
             &install_state,
@@ -754,6 +768,7 @@ pub async fn install_modrinth_modpack(
         name,
         optional,
         install,
+        |pack| spawn_project_icon(&app, &shared, pack),
     )
     .await
 }
@@ -766,6 +781,7 @@ async fn run_modrinth_modpack_command<F>(
     name: Option<String>,
     include_optional: bool,
     install: F,
+    spawn_project_icon: impl FnOnce(&PackImportResult),
 ) -> crate::errors::AppResult<PackImportResult>
 where
     F: std::future::Future<Output = Result<PackImportResult, String>>,
@@ -788,8 +804,8 @@ where
             forget_retry_when_kept(state, &task, &result);
             state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
             drop(_operation);
-            let mut pack = result.map_err(crate::errors::expected)?;
-            finish_project_icon(&state, &mut pack).await;
+            let pack = result.map_err(crate::errors::expected)?;
+            spawn_project_icon(&pack);
             Ok(pack)
         })
         .await
@@ -825,8 +841,8 @@ pub async fn install_curseforge_modpack(
             forget_retry_when_kept(&state, &task, &result);
             state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
             drop(_operation);
-            let mut pack = result.map_err(crate::errors::expected)?;
-            finish_project_icon(&state, &mut pack).await;
+            let pack = result.map_err(crate::errors::expected)?;
+            spawn_project_icon(&app, &state, &pack);
             Ok(pack)
         })
         .await
@@ -852,8 +868,8 @@ pub(crate) async fn run_queued_curseforge_modpack(
             result.inspect(|pack| state.control.record_instance(&task, &pack.instance))
         })
         .await;
-    if let Some(Ok(mut pack)) = result {
-        finish_project_icon(&state, &mut pack).await;
+    if let Some(Ok(pack)) = result {
+        spawn_project_icon(&app, &state, &pack);
     } else if let Some(Err(error)) = result {
         crate::launcher_log::log(&app, &state, "error", error);
     }
@@ -878,8 +894,8 @@ pub(crate) async fn run_queued_modpack(
             result.inspect(|pack| state.control.record_instance(&task, &pack.instance))
         })
         .await;
-    if let Some(Ok(mut pack)) = result {
-        finish_project_icon(&state, &mut pack).await;
+    if let Some(Ok(pack)) = result {
+        spawn_project_icon(&app, &state, &pack);
     } else if let Some(Err(error)) = result {
         crate::launcher_log::log(&app, &state, "error", error);
     }

@@ -24,7 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - You can clear interrupted local imports and Java installations from Downloads when they cannot be retried.
 - Installing a modpack or loader no longer shows completion while its dependencies are still being installed.
 - The Downloads window stays responsive while the launcher saves a pause or cancellation to disk.
-- A late modpack icon no longer changes files during recovery. You can start another installation while the icon downloads.
+- A late modpack icon no longer changes files during recovery. The Library shows the pack immediately and adds its icon when the download finishes.
 - Pause and Cancel now work while the launcher copies cached modpack files and during the final check before an import finishes.
 - Cancelling a shared pack preview now stops the file scan, even while it checks a large world.
 - Cancelling a Minecraft installation now stops the final client file check or copy, even when the file is already installed.

@@ -681,6 +681,9 @@ export function useLauncherController(): LauncherContextValue {
       .catch(() => {})
       .finally(() => { if (active) setLoadingGames(false); });
     const disposers = [
+      events("launcher://pack-icon-changed", () => {
+        if (active) void refresh();
+      }),
       events("launcher://accounts-changed", () => {
         if (active) void refresh();
       }),

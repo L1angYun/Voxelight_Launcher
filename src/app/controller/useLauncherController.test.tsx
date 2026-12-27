@@ -176,6 +176,14 @@ afterEach(async () => {
 });
 
 describe("launcher controller", () => {
+  it("refreshes the Library when Aurora receives a late pack icon", async () => {
+    await render();
+    const updated = { ...bootstrap.instances[0], iconPath: "D:\\Aurora\\icon.png" };
+    bootstrap = { ...bootstrap, instances: [updated] };
+    await act(async () => listeners.get("launcher://pack-icon-changed")?.(updated.id));
+    expect(current.data.instances[0].iconPath).toBe(updated.iconPath);
+  });
+
   it("reloads the active and listed account after automatic renewal", async () => {
     bootstrap.accounts[0].expiresAt = 1;
     await render();

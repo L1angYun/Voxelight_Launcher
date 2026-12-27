@@ -1876,7 +1876,7 @@ fn c2_imports_refuse_before_staging_while_a_game_from_the_root_runs() {
     assert!(online.contains(".once(request_id, async {"), "the command is guarded by the request ledger");
     assert!(online.find("state.operation.lock().await").unwrap() < online.find("install.await").unwrap());
     assert!(online.contains("result.map_err(crate::errors::expected)"), "the code reaches the UI");
-    assert!(online.find("drop(_operation)").unwrap() < online.find("finish_project_icon(").unwrap());
+    assert!(online.find("drop(_operation)").unwrap() < online.find("spawn_project_icon(").unwrap());
     let command = body("pub async fn install_modrinth_modpack(");
     assert!(command.contains("install_modrinth_modpack_body("));
     assert!(command.contains("run_modrinth_modpack_command("));
@@ -3240,7 +3240,7 @@ fn c12_curseforge_install_orders_its_guards_and_wraps_requests() {
     assert!(body_call < command.find(forget).unwrap());
     assert!(command.find(forget).unwrap() < command.find(".finish_with_result(&task,").unwrap());
     assert!(command.contains("request_ledger"), "the CurseForge install is guarded");
-    assert!(command.find("drop(_operation)").unwrap() < command.find("finish_project_icon(").unwrap());
+    assert!(command.find("drop(_operation)").unwrap() < command.find("spawn_project_icon(").unwrap());
     assert!(command.contains("result.map_err(crate::errors::expected)"));
     let queued = body("pub(crate) async fn run_queued_curseforge_modpack(");
     let run = queued.find(".run_queued(&state.operation, &task,").unwrap();
@@ -3353,6 +3353,7 @@ fn install_modrinth_modpack_duplicate_request_creates_one_job() {
                             warnings: Vec::new(),
                         })
                     },
+                    |_| {},
                 )
                 .await
             }
@@ -3379,6 +3380,7 @@ fn install_modrinth_modpack_duplicate_request_creates_one_job() {
                             warnings: Vec::new(),
                         })
                     },
+                    |_| {},
                 )
                 .await
             }
@@ -3409,6 +3411,7 @@ fn install_modrinth_modpack_duplicate_request_creates_one_job() {
                     warnings: Vec::new(),
                 })
             },
+            |_| {},
         )
         .await
         .expect("the finished result is returned");
@@ -4120,4 +4123,15 @@ fn aurora_late_icon_skips_a_pending_restore() {
     block_on(keep_project_icon(&state, &mut result, Some(request)));
     assert!(state.snapshot().unwrap().instances[0].icon_path.is_none());
     assert!(!dir.join("icon.png").exists());
+}
+
+#[test]
+fn aurora_interactive_pack_commands_do_not_await_the_icon() {
+    let source = crate::storage::executable_source(include_str!("../modpacks.rs"));
+    for command in ["async fn run_modrinth_modpack_command<", "pub async fn install_curseforge_modpack("] {
+        let body = source.split_once(command).unwrap().1.split_once("\n}").unwrap().0;
+        let unlocked = body.split_once("drop(_operation)").unwrap().1;
+        assert!(!unlocked.split_once("Ok(pack)").unwrap().0.contains(".await"), "{command}");
+        assert!(unlocked.contains("spawn_project_icon("));
+    }
 }
