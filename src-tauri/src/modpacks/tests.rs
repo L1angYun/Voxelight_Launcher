@@ -753,7 +753,10 @@ fn project_icon_responses_enforce_status_content_and_length_without_failing_inst
     let instance = crate::instance_scan::build_version_instance(
         "Installed pack", "Installed pack", &dir, &config.game_directory, "fabric", "0.16.9",
     ).unwrap();
+    fs::write(dir.join(crate::pack_lock::LOCK), b"Aurora").unwrap();
     let mut result = PackImportResult {
+        icon_url: None,
+        lock_sha256: Some(crate::storage::sha256_bytes(b"Aurora")),
         instance: crate::instance_scan::register_version_instance(&state, instance).unwrap(),
         downloaded: 0,
         skipped_optional: 0,
@@ -765,7 +768,7 @@ fn project_icon_responses_enforce_status_content_and_length_without_failing_inst
         for _ in 0..5 {
             keep_project_icon(&state, &mut result, Some(request())).await;
             assert!(result.instance.icon_path.is_none());
-            assert!(top_level_files(&dir).is_empty());
+            assert_eq!(top_level_files(&dir), [crate::pack_lock::LOCK]);
         }
         for (file_name, bytes) in valid_formats {
             keep_project_icon(&state, &mut result, Some(request())).await;
@@ -1873,6 +1876,7 @@ fn c2_imports_refuse_before_staging_while_a_game_from_the_root_runs() {
     assert!(online.contains(".once(request_id, async {"), "the command is guarded by the request ledger");
     assert!(online.find("state.operation.lock().await").unwrap() < online.find("install.await").unwrap());
     assert!(online.contains("result.map_err(crate::errors::expected)"), "the code reaches the UI");
+    assert!(online.find("drop(_operation)").unwrap() < online.find("finish_project_icon(").unwrap());
     let command = body("pub async fn install_modrinth_modpack(");
     assert!(command.contains("install_modrinth_modpack_body("));
     assert!(command.contains("run_modrinth_modpack_command("));
@@ -3236,6 +3240,7 @@ fn c12_curseforge_install_orders_its_guards_and_wraps_requests() {
     assert!(body_call < command.find(forget).unwrap());
     assert!(command.find(forget).unwrap() < command.find(".finish_with_result(&task,").unwrap());
     assert!(command.contains("request_ledger"), "the CurseForge install is guarded");
+    assert!(command.find("drop(_operation)").unwrap() < command.find("finish_project_icon(").unwrap());
     assert!(command.contains("result.map_err(crate::errors::expected)"));
     let queued = body("pub(crate) async fn run_queued_curseforge_modpack(");
     let run = queued.find(".run_queued(&state.operation, &task,").unwrap();
@@ -3340,6 +3345,8 @@ fn install_modrinth_modpack_duplicate_request_creates_one_job() {
                         let _ = started_tx.send(());
                         gate.notified().await;
                         Ok(PackImportResult {
+                            icon_url: None,
+                            lock_sha256: None,
                             instance: Instance { id: "pack-instance".into(), ..Default::default() },
                             downloaded: 1,
                             skipped_optional: 0,
@@ -3364,6 +3371,8 @@ fn install_modrinth_modpack_duplicate_request_creates_one_job() {
                     async move {
                         calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         Ok(PackImportResult {
+                            icon_url: None,
+                            lock_sha256: None,
                             instance: Instance { id: "pack-instance".into(), ..Default::default() },
                             downloaded: 2,
                             skipped_optional: 0,
@@ -3392,6 +3401,8 @@ fn install_modrinth_modpack_duplicate_request_creates_one_job() {
             async {
                 calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 Ok(PackImportResult {
+                    icon_url: None,
+                    lock_sha256: None,
                     instance: Instance { id: "pack-instance".into(), ..Default::default() },
                     downloaded: 3,
                     skipped_optional: 0,
@@ -4022,4 +4033,29 @@ fn aurora_cancelled_cache_hit_does_not_stage_a_file() {
     let result = block_on(fetch_verified(&state, &[], &target, bytes.len() as u64, &expected));
     assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
     assert!(!target.exists() && cache.is_file());
+}
+
+#[test]
+fn aurora_late_icon_cannot_attach_to_a_replacement() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let dir = holder.path().join("game/versions/Aurora");
+    fs::create_dir_all(&dir).unwrap();
+    let instance = crate::instance_scan::build_version_instance(
+        "Aurora", "Aurora", &dir, &config.game_directory, "fabric", "0.16.9",
+    ).unwrap();
+    fs::write(dir.join(crate::pack_lock::LOCK), b"Aurora").unwrap();
+    let mut result = PackImportResult {
+        icon_url: None,
+        lock_sha256: Some(crate::storage::sha256_bytes(b"Aurora")),
+        instance: crate::instance_scan::register_version_instance(&state, instance).unwrap(),
+        downloaded: 0, skipped_optional: 0, warnings: Vec::new(),
+    };
+    state.update(|data| { data.instances[0].created_at = "replacement".into(); Ok(()) }).unwrap();
+    let server = RangeServer::new(vec![Scripted::ok(PACK_ICON_PNG, "fixture")]);
+    let request = client(&state, true).unwrap().get(local(&server));
+    block_on(keep_project_icon(&state, &mut result, Some(request)));
+    assert!(state.snapshot().unwrap().instances[0].icon_path.is_none());
+    assert!(!dir.join("icon.png").exists());
 }

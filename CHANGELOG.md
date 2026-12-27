@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- You can start another installation while a finished modpack waits for its icon.
 - Pause and Cancel now work while the launcher checks and copies cached modpack files.
 - Cancelling a shared pack preview now stops the file scan, even while it checks a large world.
 - Cancelling a Minecraft installation during the final client file copy now stops it before the new file goes live.

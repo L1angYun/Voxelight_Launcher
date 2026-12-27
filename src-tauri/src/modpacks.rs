@@ -30,6 +30,11 @@ pub struct PackImportResult {
     pub downloaded: usize,
     pub skipped_optional: usize,
     pub warnings: Vec<String>,
+    // Only the in-process caller fetches the optional icon after unlocking.
+    #[serde(skip)]
+    icon_url: Option<String>,
+    #[serde(skip)]
+    lock_sha256: Option<String>,
 }
 
 fn project_icon_request(state: &LauncherState, url: Option<&str>) -> Option<reqwest::RequestBuilder> {
@@ -78,6 +83,11 @@ async fn write_project_icon(
     Some(target)
 }
 
+async fn finish_project_icon(state: &LauncherState, pack: &mut PackImportResult) {
+    let icon = project_icon_request(state, pack.icon_url.take().as_deref());
+    keep_project_icon(state, pack, icon).await;
+}
+
 /// Run after registration. A missing, invalid or unwritable icon leaves the
 /// successful install and its embedded icon (if any) intact.
 async fn keep_project_icon(
@@ -95,6 +105,20 @@ async fn keep_project_icon(
     let Some((format, bytes)) = download_project_icon(request).await else {
         return;
     };
+    // A new install takes priority. Never write into a folder reused while
+    // the icon request was in flight, even if the instance id was reused.
+    let Ok(_operation) = state.operation.try_lock() else { return };
+    let Some(current) = state.instance_record(&result.instance.id) else { return };
+    if current.created_at != result.instance.created_at || current.hidden || !current.isolated
+        || current.folder_missing_since.is_some() || current.game_directory != result.instance.game_directory
+        || current.icon_path != result.instance.icon_path
+    {
+        return;
+    }
+    let Some(expected) = result.lock_sha256.as_deref() else { return };
+    if crate::pack_lock::installed_lock_matches(directory, expected) != Some(true) {
+        return;
+    }
     let Some(path) = write_project_icon(directory, format, &bytes).await else {
         return;
     };
@@ -102,10 +126,11 @@ async fn keep_project_icon(
         let instance = data.instances.iter_mut()
             .find(|instance| instance.id == result.instance.id)
             .ok_or("实例不存在")?;
-        if !crate::storage::same_optional_profile_path(
-            instance.icon_path.as_deref(),
-            result.instance.icon_path.as_deref(),
-        )
+        if instance.created_at != result.instance.created_at
+            || !crate::storage::same_optional_profile_path(
+                instance.icon_path.as_deref(),
+                result.instance.icon_path.as_deref(),
+            )
             || !crate::storage::same_profile_path(
                 &instance.game_directory,
                 &result.instance.game_directory,
@@ -489,7 +514,7 @@ async fn import_inner(
     let StagedPack { downloaded, skipped, warnings, .. } = staged;
     // Cancelling while the lock is written must still leave only the disposable stage.
     state.control.checkpoint().await?;
-    let task = online_lock.map(|hash| state.control.prepare_pack_install(&instance, hash)).transpose()?;
+    let task = online_lock.clone().map(|hash| state.control.prepare_pack_install(&instance, hash)).transpose()?;
     crate::instance_guards::require_directory_available(state, &final_dir)?;
     if let Err((kept, error)) = publish_stage(&mut owned_stage, &final_dir) {
         return Err(format!("{PACK_STAGE_KEPT} {}：{error}", kept.display()));
@@ -502,6 +527,8 @@ async fn import_inner(
     }
     Ok(PackImportResult {
         instance,
+        icon_url: None,
+        lock_sha256: online_lock,
         downloaded,
         skipped_optional: skipped,
         warnings,
@@ -617,6 +644,8 @@ async fn import_personal_backup(
     })?;
     Ok(PackImportResult {
         instance,
+        icon_url: None,
+        lock_sha256: None,
         downloaded: 0,
         skipped_optional: 0,
         warnings: Vec::new(),
@@ -755,7 +784,10 @@ where
             let result = install.await;
             forget_retry_when_kept(state, &task, &result);
             state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
-            result.map_err(crate::errors::expected)
+            drop(_operation);
+            let mut pack = result.map_err(crate::errors::expected)?;
+            finish_project_icon(&state, &mut pack).await;
+            Ok(pack)
         })
         .await
 }
@@ -789,7 +821,10 @@ pub async fn install_curseforge_modpack(
             let result = install_curseforge_modpack_body(&app, &state, &project_id, file_id, name, include_optional.unwrap_or(false)).await;
             forget_retry_when_kept(&state, &task, &result);
             state.control.finish_with_result(&task, result.as_ref().map(|pack| &pack.instance));
-            result.map_err(crate::errors::expected)
+            drop(_operation);
+            let mut pack = result.map_err(crate::errors::expected)?;
+            finish_project_icon(&state, &mut pack).await;
+            Ok(pack)
         })
         .await
 }
@@ -814,7 +849,9 @@ pub(crate) async fn run_queued_curseforge_modpack(
             result.inspect(|pack| state.control.record_instance(&task, &pack.instance))
         })
         .await;
-    if let Some(Err(error)) = result {
+    if let Some(Ok(mut pack)) = result {
+        finish_project_icon(&state, &mut pack).await;
+    } else if let Some(Err(error)) = result {
         crate::launcher_log::log(&app, &state, "error", error);
     }
 }
@@ -838,7 +875,9 @@ pub(crate) async fn run_queued_modpack(
             result.inspect(|pack| state.control.record_instance(&task, &pack.instance))
         })
         .await;
-    if let Some(Err(error)) = result {
+    if let Some(Ok(mut pack)) = result {
+        finish_project_icon(&state, &mut pack).await;
+    } else if let Some(Err(error)) = result {
         crate::launcher_log::log(&app, &state, "error", error);
     }
 }
@@ -914,8 +953,7 @@ async fn install_modrinth_modpack_body(
             }),
         )
         .await?;
-        let icon = project_icon_request(state, project.icon_url.as_str());
-        keep_project_icon(state, &mut result, icon).await;
+        result.icon_url = project.icon_url.as_str().map(str::to_owned);
         Ok(result)
     }
     .await
@@ -971,8 +1009,7 @@ async fn install_curseforge_modpack_body(
         }),
     )
     .await?;
-    let icon = project_icon_request(state, project.icon_url.as_deref());
-    keep_project_icon(state, &mut result, icon).await;
+    result.icon_url = project.icon_url;
     Ok(result)
 }
 
