@@ -561,7 +561,14 @@ export function HomePage({
     && notice.params?.requestedStop !== true
     ? String(notice.params?.code ?? "—")
     : null;
-  const logText = logs.map(entry => `[${entry.level}] ${entry.message}`).join("\n");
+  const logText = logs.map(entry => {
+    const output = entry.output;
+    const text = output ? [
+      output.skipped ? t("home:outputSkipped", { lines: output.skipped }) : "",
+      output.pageFailed || output.fileFailed || output.truncated ? t("home:outputIncomplete") : "",
+    ].filter(Boolean).join(" ") : entry.message;
+    return `[${entry.level}] ${text}`;
+  }).join("\n");
   // The launcher's own exit line repeats the title and is not translated.
   const firstError = [...logs].reverse()
     .find(entry => !/^Minecraft PID \d+ /.test(entry.message)

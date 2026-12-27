@@ -99,6 +99,8 @@
   "anotherRunning": "另一个实例正在运行",
   "show": "查看",
   "crashed": "游戏异常退出（退出码 {{code}}）",
+  "outputSkipped": "输出队列已满，启动器跳过了 {{lines}} 行游戏输出。",
+  "outputIncomplete": "游戏日志可能不完整。",
   "crashBody": "请查看游戏日志，需要求助时可以复制日志。",
   "crashGraphicsRace": "游戏在加载图形库时停止了。这很可能是这个 LWJGL 版本的一个已知时序问题，某些模组会触发它，不是你的文件出了问题。重新启动通常就能进入游戏。",
   "crashPrompt": "{{name}} 以退出码 {{code}} 异常退出，请根据日志说明可能原因和最安全的修复方式。",

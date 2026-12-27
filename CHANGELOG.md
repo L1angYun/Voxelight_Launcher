@@ -23,6 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Installing a launcher update waits for saves and pauses editing until the handoff succeeds or fails.
 - Closing waits for server bookmarks, world backups and imports. If a save takes too long, the launcher stays open.
 - Busy games write logs in batches. When a game crashes, the launcher waits for its final lines before showing the crash report.
+- Copied crash logs say when output is incomplete and how many lines the launcher skipped. An open analysis refreshes when the game exits.
 - Closing as a game ends preserves your play time even if Windows temporarily locks the game record.
 - Recently played now updates when an instance passes the 14-day mark, even when no game is running.
 - Spanish download history now distinguishes world backups from instance backups at a glance.

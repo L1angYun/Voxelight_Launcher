@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { emitTo, listen } from "@tauri-apps/api/event";
 import type { WorldMaterial, WorldSceneId, WorldWeather } from "../components/world/types";
 import { DEFAULT_ACCENT } from "../design/accent";
 import { LauncherError, normalizeError } from "./errors";
@@ -240,6 +240,7 @@ export interface GameExitEvent {
   requestedStop: boolean;
   hint?: string;
   notice?: PatchedLwjglFailureNotice;
+  output?: GameOutputStatus;
 }
 /** Included in a running-game record and in crash analysis for that launch. */
 export interface PatchedLwjglDisclosure {
@@ -297,7 +298,29 @@ export interface Progress {
   message: string;
   versionId: string;
 }
+export interface GameOutputStatus {
+  skipped?: number;
+  pageFailed?: boolean;
+  fileFailed?: boolean;
+  truncated?: boolean;
+}
+export interface GameLogBatch {
+  gameId: string;
+  sequence: number;
+  lines: LogEntry[];
+  skipped: number;
+  gap?: boolean;
+  discard?: boolean;
+}
+
+export function acknowledgeGameLog(gameId: string, sequence: number) {
+  if (desktop) void emitTo("main", "launcher://log-ack", { gameId, sequence }).catch(error => {
+    console.error("[voxelight] could not acknowledge game output", error);
+  });
+}
+
 export interface LogEntry {
+  output?: GameOutputStatus;
   gameId?: string;
   level: string;
   message: string;

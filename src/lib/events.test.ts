@@ -1,13 +1,19 @@
 // @vitest-environment jsdom
 import { expect, it, vi } from "vitest";
 
-const listen = vi.hoisted(() => vi.fn());
-vi.mock("@tauri-apps/api/event", () => ({ listen }));
+const { listen, emitTo } = vi.hoisted(() => ({ listen: vi.fn(), emitTo: vi.fn() }));
+vi.mock("@tauri-apps/api/event", () => ({ listen, emitTo }));
 vi.mock("@tauri-apps/api/core", async (original) => ({ ...await original<typeof import("@tauri-apps/api/core")>(), isTauri: () => true }));
 
-import { events } from "./launcher";
+import { acknowledgeGameLog, events } from "./launcher";
 import { listenAssistantChildren } from "./assistantCommands";
 import type { AssistantChildProgress, AssistantTurnResponse } from "./assistantTypes";
+
+it("returns the Aurora sequence to the main window after delivery", () => {
+  emitTo.mockResolvedValueOnce(undefined);
+  acknowledgeGameLog("Aurora", 64);
+  expect(emitTo).toHaveBeenCalledWith("main", "launcher://log-ack", { gameId: "Aurora", sequence: 64 });
+});
 
 it("resolves to a disposer when a native listener cannot be registered", async () => {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});

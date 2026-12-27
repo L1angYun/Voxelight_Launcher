@@ -984,6 +984,22 @@ describe("HomePage stage", () => {
     expect(labels()).not.toContain("重新启动");
   });
 
+  it("copies the localized Aurora output loss count with the crash tail", async () => {
+    mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
+    mockLauncher.logs = [
+      { level: "warn", message: "", timestamp: "", output: { skipped: 7, pageFailed: true } },
+      { level: "game", message: "Aurora", timestamp: "" },
+    ];
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+    await render();
+    const copy = Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-home__dock-notice button")).find(item => item.textContent === "复制日志")!;
+    await act(async () => copy.click());
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("跳过了 7 行"));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("不完整"));
+    expect(writeText).toHaveBeenCalledWith(expect.stringContaining("[game] Aurora"));
+  });
+
   it("says whether the crash log reached the clipboard", async () => {
     mockLauncher.notice = { kind: "error", code: "game.crashed", params: { code: 1, instanceId: "fixture-world" } };
     mockLauncher.logs = [{ level: "game", message: "[main/ERROR]: Stock failure", timestamp: "2026-12-05T12:00:00Z" }];
