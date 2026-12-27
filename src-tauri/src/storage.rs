@@ -157,6 +157,7 @@ pub(crate) fn remove_emptied_dir(path: &Path) -> std::io::Result<()> {
 
 #[cfg(all(test, windows))]
 thread_local! {
+    pub(crate) static ON_SHARING_VIOLATION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
     static TRANSIENT_LOCK: std::cell::Cell<Option<fs::File>> = const { std::cell::Cell::new(None) };
 }
 
@@ -183,6 +184,8 @@ fn retry_io<T>(
                 #[cfg(all(test, windows))]
                 if error.raw_os_error() == Some(32) {
                     drop(TRANSIENT_LOCK.take());
+                    let action = ON_SHARING_VIOLATION.take();
+                    if let Some(action) = action { action(); }
                 }
                 std::thread::sleep(wait);
                 wait = (wait * 2).min(std::time::Duration::from_millis(40));

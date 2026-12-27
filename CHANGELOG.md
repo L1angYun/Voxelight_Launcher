@@ -24,7 +24,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Importing a world now asks for a different folder name if it starts with `.world-import-`, so the world stays visible.
 - You can cancel a world data pack import from Downloads.
 - World backups with large, repetitive files can now be imported again.
-- If a local import fails, the launcher lists files you should check before trying again. This includes world data packs.
+- If a local import fails, the launcher keeps files replaced by another app and lists anything you should check before trying again. This includes world data packs.
 - Undo now keeps a mod with the exact library version it needs when you roll back a batch of Modrinth updates.
 - Cancelling a batch before installation starts now leaves all the selected files unchanged, including updates that finished downloading.
 - After restoring an instance backup, you can finish undoing the first mod installed into an empty folder.

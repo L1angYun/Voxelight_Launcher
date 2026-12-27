@@ -4,7 +4,7 @@ use crate::{
     content::{copy_content, game_root, hash, reject_path_links},
     errors::{AppResult, content::{RESOURCE_EXISTS_SUFFIX, RESOURCE_NOT_ZIP_SUFFIX, RESOURCE_TYPE_UNKNOWN_SUFFIX}, expected},
     instance_guards::stopped_game_root, path_grants::PathGrants, state::LauncherState,
-    storage::{retry_transient_io, safe_join, validate_id},
+    storage::{publish_archive_file, retry_transient_io, safe_join, validate_id},
 };
 use serde::Serialize;
 use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::Arc};
@@ -17,6 +17,11 @@ pub struct ImportedResource {
     pub file_name: String,
     pub path: String,
     pub size_bytes: u64,
+}
+
+#[cfg(all(test, windows))]
+thread_local! {
+    pub(crate) static PUBLISHED: std::cell::RefCell<Option<Box<dyn FnOnce(&Path)>>> = const { std::cell::RefCell::new(None) };
 }
 
 pub(crate) fn import_verified_files<T>(
@@ -51,31 +56,38 @@ pub(crate) fn import_verified_files<T>(
                 if item.destination.exists() { exists(&item.name) } else { e.to_string() }
             })?;
             published += 1;
+            #[cfg(all(test, windows))]
+            if let Some(action) = PUBLISHED.take() { action(&item.destination); }
         }
         Ok(entries)
     })();
     result.map_err(|error| {
         let mut remaining = Vec::new();
         for (index, (item, (temporary, digest))) in plan.iter().zip(staged).enumerate() {
-            let path = if index < published {
-                // Rollback must ignore cancellation and leave replaced files alone.
+            if index < published {
+                // A retry may pick up a different file. Take it out of the live
+                // namespace without replacement and verify what actually moved.
                 if reject_path_links(&item.destination).is_err() {
                     remaining.push(item.name.clone());
                     continue;
                 }
-                if crate::storage::sha256(&item.destination) != Ok(digest) {
-                    if !matches!(item.destination.try_exists(), Ok(false)) {
+                if let Err(error) = retry_transient_io(|| publish_archive_file(&item.destination, &temporary)) {
+                    if error.kind() != std::io::ErrorKind::NotFound {
                         remaining.push(item.name.clone());
                     }
                     continue;
                 }
-                &item.destination
-            } else {
-                &temporary
-            };
-            if let Err(e) = retry_transient_io(|| fs::remove_file(path)) {
-                if index < published && e.kind() != std::io::ErrorKind::NotFound {
+                if reject_path_links(&temporary).is_err() || crate::storage::sha256(&temporary) != Ok(digest) {
                     remaining.push(item.name.clone());
+                    if retry_transient_io(|| publish_archive_file(&temporary, &item.destination)).is_err() {
+                        remaining.push(temporary.file_name().unwrap().to_string_lossy().into_owned());
+                    }
+                    continue;
+                }
+            }
+            if let Err(e) = retry_transient_io(|| fs::remove_file(&temporary)) {
+                if index < published && e.kind() != std::io::ErrorKind::NotFound {
+                    remaining.push(temporary.file_name().unwrap().to_string_lossy().into_owned());
                 }
                 eprintln!("[voxelight/content] could not remove {kind} import: {e}");
             }

@@ -1195,6 +1195,35 @@ fn local_import_failure_leaves_no_part_of_the_batch() {
     assert!(tree_snapshot(&fixture.game.join("mods")).is_empty());
 }
 
+#[cfg(windows)]
+#[test]
+fn aurora_import_keeps_a_replacement_during_rollback_retry() {
+    use crate::storage::ON_SHARING_VIOLATION;
+    use std::os::windows::fs::OpenOptionsExt;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let fixture = crate::state::SameRootFixture::new();
+    let plan = ["Aurora.zip", "Night.zip"].map(|name| {
+        let source = fixture.root().join(name);
+        fs::write(&source, b"pack").unwrap();
+        LocalImport { source, destination: fixture.game.join(name), name: name.into(), size: 4 }
+    });
+    fs::write(&plan[1].destination, b"collision").unwrap();
+    crate::local_import::PUBLISHED.set(Some(Box::new(|path| {
+        let first = path.to_owned();
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(path).unwrap();
+        ON_SHARING_VIOLATION.set(Some(Box::new(move || {
+            drop(held);
+            fs::remove_file(&first).unwrap();
+            fs::write(first, b"replacement").unwrap();
+        })));
+    })));
+    let result = import_verified_files(&fixture.state, &plan, "datapack", |_| DATAPACK_EXISTS.into(), |_, _| Ok(()));
+    assert!(ON_SHARING_VIOLATION.take().is_none());
+    assert_eq!(fs::read(&plan[0].destination).unwrap(), b"replacement");
+    assert_eq!(result.unwrap_err(), (DATAPACK_EXISTS.into(), vec!["Aurora.zip".into()]));
+}
+
 #[test]
 fn aurora_import_reports_unverifiable_files_left_after_a_conflict() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1630,13 +1659,12 @@ fn aurora_datapack_toggle_keeps_files_that_arrive_during_retry() {
         let original = fs::read(&source).unwrap();
         let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&source).unwrap();
         let appeared = target.clone();
-        let writer = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(40));
+        crate::storage::ON_SHARING_VIOLATION.set(Some(Box::new(move || {
             fs::write(appeared, b"external").unwrap();
-            drop(lock);
+        })));
+        let result = crate::storage::with_transient_lock(lock, || {
+            toggle_world_datapack_in_root(&fixture.game, "Aurora", name)
         });
-        let result = toggle_world_datapack_in_root(&fixture.game, "Aurora", name);
-        writer.join().unwrap();
         assert!(result.is_err());
         assert_eq!(fs::read(source).unwrap(), original);
         assert_eq!(fs::read(target).unwrap(), b"external");
