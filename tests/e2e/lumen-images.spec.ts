@@ -147,3 +147,77 @@ for (const theme of ["dark", "light"] as const) {
     await expect(sent.locator("img")).toHaveCount(0);
   });
 }
+
+for (const outcome of ["pending", "boundary", "refusal"] as const) {
+  test('Aurora saves submitted images and reconciles ' + outcome + ' on reload', async ({ page }) => {
+    await installLauncherFixture(page, {
+      theme: "dark", language: "en-US", firstInstanceName: "Aurora",
+      assistant: { model: "Aurora", baseUrl: "http://127.0.0.1:11434/v1" },
+    });
+    await page.addInitScript(mode => {
+      const api = (window as unknown as {
+        __TAURI_INTERNALS__: { invoke: (name: string, args?: Record<string, unknown>) => Promise<unknown> };
+      }).__TAURI_INTERNALS__;
+      const original = api.invoke;
+      api.invoke = async (name, args) => {
+        if (name === "assistant_chat") {
+          const request = args!.request as { images?: string[]; useAuto?: boolean };
+          if (request.images?.length) {
+            if (mode === "refusal") {
+              throw { code: request.useAuto ? "assistant.imageRefused" : "assistant.unsupportedEffort" };
+            }
+            if (mode === "pending") return new Promise(() => {});
+            return { ...await original(name, args) as object, reply: "Aurora final answer", sessionEnded: true };
+          }
+        }
+        return original(name, args);
+      };
+    }, outcome);
+    const dialog = page.locator("dialog.vx-assistant-dialog");
+    const field = dialog.locator("textarea");
+    const open = async () => {
+      await page.goto("/");
+      await page.locator("main").click({ position: { x: 5, y: 5 } });
+      await page.keyboard.press("Control+Shift+K");
+      await expect(field).toBeVisible();
+    };
+    await open();
+    await field.evaluate(async input => {
+      const data = new DataTransfer();
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 16;
+      const png = await new Promise<Blob>(resolve => canvas.toBlob(blob => resolve(blob!)));
+      data.items.add(new File([png], "Aurora.png", { type: "image/png" }));
+      input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
+    });
+    const draft = dialog.locator("form img");
+    const sent = dialog.getByRole("log").locator(".vx-assistant-message--user img");
+    await expect(draft).toBeVisible();
+    await field.fill("Aurora question");
+    await field.press("Enter");
+    await expect(sent).toBeVisible();
+    if (outcome === "refusal") {
+      await dialog.getByRole("button", { name: "Use Auto in this chat" }).click();
+      await expect(draft).toBeVisible();
+      await dialog.getByRole("button", { name: "Send text only" }).click();
+      await expect(dialog.locator(".vx-assistant-message--assistant")).toBeVisible();
+      await expect(sent).toHaveCount(0);
+    } else if (outcome === "boundary") {
+      await expect(dialog.getByRole("log").getByText("Aurora final answer")).toBeVisible();
+    } else {
+      await expect(field).toBeDisabled();
+      await expect.poll(() => page.evaluate(() => new Promise<boolean>(resolve => {
+        const open = indexedDB.open("voxelight-lumen-images");
+        open.onsuccess = () => {
+          const read = open.result.transaction("messages").objectStore("messages").getAll();
+          read.onsuccess = () => resolve(read.result.some(row => row.pending && row.images?.length));
+          open.result.close();
+        };
+      }))).toBe(true);
+    }
+    await open();
+    await expect(sent).toHaveCount(outcome === "refusal" ? 0 : 1);
+    if (outcome === "boundary") await expect(dialog.getByRole("log").getByText("Aurora final answer")).toBeVisible();
+    if (outcome === "pending") await expect(field).toBeEnabled();
+  });
+}

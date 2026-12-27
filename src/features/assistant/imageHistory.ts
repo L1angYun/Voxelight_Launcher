@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useLeaveGuard } from "../../app/leaveGuard";
 import type { DraftImage } from "./useImageDraft";
 import { MAX_IMAGE_BYTES, MAX_IMAGES } from "./useImageDraft";
 
 // Display data only. Never serialize a transcript object wholesale: it can
 // contain private session IDs, reasoning, tool arguments and approval state.
-type DisplayRow = { role: string; content?: string; images?: DraftImage[] };
-type RecordRow = { thread: number; index: number; role: "user" | "assistant" | "boundary"; content: string; images?: string[] };
+type DisplayRow = { role: string; content?: string; images?: DraftImage[]; imageState?: "pending" | "declined" };
+type RecordRow = { thread: number; index: number; role: "user" | "assistant" | "boundary"; content: string; images?: string[]; pending?: boolean };
 export type SavedChat = { id: number; rows: RecordRow[] };
 
 const STORE = "messages";
@@ -18,6 +19,7 @@ export function fitsChat(rows: readonly DisplayRow[], added: DraftImage[]) {
   let count = 0;
   let bytes = 0;
   for (const row of [...rows, { images: added }]) {
+    if ("imageState" in row && row.imageState === "declined") continue;
     for (const image of row.images ?? []) {
       count++;
       bytes += image.url.length;
@@ -59,30 +61,75 @@ async function loadChats() {
   return { db, chats: Array.from(chats.values()) };
 }
 
-export function saveRows(db: IDBDatabase, thread: number, entries: readonly DisplayRow[], from: number, offset = 0) {
-  return new Promise<void>((resolve, reject) => {
+// Reserve the text budget for the newest messages. Older images stay even
+// when their captions fall outside the retained window.
+export function historyRows(thread: number, entries: readonly DisplayRow[]): RecordRow[] {
+  const rows: RecordRow[] = [];
+  let remaining = MAX_TEXT;
+  let hasImages = false;
+  for (let i = entries.length - 1; i >= 0; i--) {
+    const entry = entries[i];
+    if (entry.role !== "user" && entry.role !== "assistant" && entry.role !== "boundary") continue;
+    if (entry.imageState === "declined") continue;
+    const images = entry.role === "user" ? entry.images : undefined;
+    if (!remaining && !images?.length) continue;
+    let content = entry.content ?? "";
+    if (content.length > remaining) {
+      const start = content.length - remaining + 1;
+      // Avoid retaining half a surrogate pair at the cut.
+      content = remaining ? "…" + content.slice(start).replace(/^[\uDC00-\uDFFF]/, "") : "";
+      remaining = 0;
+    } else remaining -= content.length;
+    const row: RecordRow = { thread, index: 0, role: entry.role, content };
+    if (images?.length) {
+      hasImages = true;
+      row.images = images.map(image => image.url);
+      if (entry.imageState === "pending") row.pending = true;
+    }
+    rows.push(row);
+  }
+  if (!hasImages) return [];
+  rows.reverse().forEach((row, index) => { row.index = index; });
+  return rows;
+}
+
+// The deck outlives individual tabs. A close must wait for their deletes too.
+const writes = new Set<Promise<void>>();
+function trackWrite(write: Promise<void>) {
+  writes.add(write);
+  const finished = () => { writes.delete(write); };
+  void write.then(finished, finished);
+  return write;
+}
+
+export function pendingHistoryWrites() {
+  return writes.size ? Promise.all([...writes]).then(() => {}) : null;
+}
+
+function unchanged(row: RecordRow, old: RecordRow | undefined) {
+  return old && row.index === old.index && row.role === old.role && row.content === old.content
+    && row.pending === old.pending && row.images?.length === old.images?.length
+    && (!row.images || row.images.every((url, index) => old.images?.[index] === url));
+}
+
+// Reconcile visible rows, independent of transient dividers or busy state.
+// An omitted previous snapshot forces a full replacement after a failed write.
+export function saveRows(db: IDBDatabase, thread: number, rows: RecordRow[], previous?: RecordRow[]) {
+  let from = 0;
+  while (previous && from < rows.length && unchanged(rows[from], previous[from])) from++;
+  if (from === rows.length && from === previous?.length) return Promise.resolve();
+  return trackWrite(new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
     const store = tx.objectStore(STORE);
     tx.oncomplete = () => resolve();
     tx.onabort = () => reject();
-    if (!entries.length) {
-      store.delete(IDBKeyRange.bound([thread, 0], [thread, Number.MAX_SAFE_INTEGER]));
-      return;
+    if (!previous || previous.length > rows.length || (previous.at(-1)?.index ?? -1) >= rows.length) {
+      store.delete(IDBKeyRange.bound([thread, rows.length], [thread, Number.MAX_SAFE_INTEGER]));
     }
-    let text = 0;
-    for (const [index, entry] of entries.entries()) {
-      if (entry.role !== "user" && entry.role !== "assistant" && entry.role !== "boundary") continue;
-      text += entry.content?.length ?? 0;
-      if (text > MAX_TEXT) {
-        tx.abort();
-        return;
-      }
-      if (index < from) continue;
-      const row: RecordRow = { thread, index: index + offset, role: entry.role, content: entry.content ?? "" };
-      if (entry.role === "user" && entry.images?.length) row.images = entry.images.map(image => image.url);
-      store.put(row);
+    for (let i = from; i < rows.length; i++) {
+      if (!unchanged(rows[i], previous?.[i])) store.put(rows[i]);
     }
-  });
+  }));
 }
 
 export interface History {
@@ -92,6 +139,7 @@ export interface History {
 }
 
 export function useImageHistory() {
+  useLeaveGuard(false, { running: pendingHistoryWrites, save: () => pendingHistoryWrites() ?? true, discard() {} });
   const [history, setHistory] = useState<History | null>(() => typeof indexedDB === "undefined" ? { chats: [] } : null);
   useEffect(() => {
     if (typeof indexedDB === "undefined") return;
@@ -116,25 +164,17 @@ export function useImageHistory() {
 
 export function useSaveChat(
   db: IDBDatabase | undefined, threadId: number, saved: SavedChat | undefined,
-  entries: readonly DisplayRow[], busy: boolean, onStorageError: () => void,
+  entries: readonly DisplayRow[], onStorageError: () => void,
 ) {
-  const stored = useRef(saved?.rows.length ?? 0);
-  // Some transient items (such as progress markers) have no saved row.
-  const offset = useRef((saved?.rows.at(-1)?.index ?? -1) + 1 - (saved?.rows.length ?? 0)).current;
-  useEffect(() => {
-    if (!db || busy) return;
-    // Commit only settled turns. A refused image goes back to its draft.
-    if (!entries.length && stored.current) {
-      stored.current = 0;
-      void saveRows(db, threadId, [], 0).catch(onStorageError);
-    } else if (entries.length > stored.current && entries.at(-1)?.role !== "boundary"
-      && entries.some(entry => entry.role === "user" && entry.images?.length)) {
-      const from = stored.current;
-      stored.current = entries.length;
-      void saveRows(db, threadId, entries, from, offset).catch(() => {
-        stored.current = Math.min(stored.current, from);
-        onStorageError();
-      });
-    }
-  }, [db, threadId, entries, busy, offset, onStorageError]);
+  const stored = useRef<RecordRow[] | undefined>(saved?.rows ?? []);
+  useLayoutEffect(() => {
+    if (!db) return;
+    const rows = historyRows(threadId, entries);
+    const write = saveRows(db, threadId, rows, stored.current);
+    stored.current = rows;
+    void write.catch(() => {
+      stored.current = undefined;
+      onStorageError();
+    });
+  }, [db, threadId, entries, onStorageError]);
 }

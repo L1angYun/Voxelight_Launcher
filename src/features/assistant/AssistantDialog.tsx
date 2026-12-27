@@ -64,6 +64,7 @@ import "./assistant.css";
 
 interface TranscriptEntry extends ChatMessage {
   images?: DraftImage[];
+  imageState?: "pending" | "declined";
   id: string;
   traces?: ToolTraceItem[];
   steps?: ReasoningView[];
@@ -308,7 +309,7 @@ function AssistantDeck(props: AssistantDialogProps & { history: History }) {
   const [storageFailed, setStorageFailed] = useState(history.failed);
   const warn = useCallback(() => setStorageFailed(true), []);
   const deck = useConversations(open, props.wakeRequest, history.chats.map(chat => chat.id), id => {
-    if (history.db) void saveRows(history.db, id, [], 0).catch(warn);
+    if (history.db) void saveRows(history.db, id, []).catch(warn);
   });
   const [preview, setPreview] = useState<Preview>();
   const [viewing, setViewing] = useState(false);
@@ -450,7 +451,7 @@ function AssistantConversation({
   const { images, preparing, issue, overLimit, paste, remove, reset: resetImages, restore: restoreImages } = useImageDraft();
   const [repair, setRepair] = useState<RepairOffer | null>(null);
   const [busy, setBusy] = useState(false);
-  useSaveChat(db, threadId, saved, entries, busy, onStorageError);
+  useSaveChat(db, threadId, saved, entries, onStorageError);
   const [answerPhase, setAnswerPhase] = useState<"waiting" | "writing" | null>(null);
   const liveAnswer = useRef<ReturnType<typeof createLiveAnswer> | null>(null);
   const [requestError, setError] = useState<LauncherError | null>(null);
@@ -810,6 +811,13 @@ function AssistantConversation({
     lastRequestRef.current = null;
     setError(null);
     setBusy(true);
+    function markSubmission(imageState?: TranscriptEntry["imageState"]) {
+      if (action.kind !== "prompt" || !action.images?.length) return;
+      entriesRef.current = entriesRef.current.map(entry => entry.role === "user" && entry.id === action.entryId
+        ? { ...entry, imageState } : entry);
+      setEntries(entriesRef.current);
+    }
+    if (action.kind === "prompt" && action.useAuto) markSubmission("pending");
     const live = createLiveAnswer(writing => setAnswerPhase(writing ? "writing" : "waiting"));
     liveAnswer.current = live;
     setAnswerPhase("waiting");
@@ -896,6 +904,7 @@ function AssistantConversation({
           afterWake, useAuto: action.useAuto,
         }, preview);
       }
+      if (mountedRef.current && generation === generationRef.current) markSubmission();
       // The reply's traces are the record; progress of this turn ends here.
       watch?.reconcile(response);
       if (generation === generationRef.current) setChildLive(null);
@@ -918,7 +927,8 @@ function AssistantConversation({
         "assistant.sessionLimit", "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply", "assistant.textToolCall",
       ].includes(failure.code);
       if (action.kind === "prompt" && action.images?.length && (
-        beforeTools || failure.code === "assistant.imageRefused" || failure.code === "assistant.imageTooLarge"
+        beforeTools || (action.useAuto && failure.code === "assistant.unsupportedEffort")
+        || failure.code === "assistant.imageRefused" || failure.code === "assistant.imageTooLarge"
         || failure.code === "assistant.invalidSession" || failure.code === "assistant.invalidReplay"
       )) {
         // Undo only this optimistic bubble. A committed tool exchange instead
@@ -930,6 +940,7 @@ function AssistantConversation({
         restoreImages(action.images);
         if (!action.suggested) setInput(draft => draft ? `${action.prompt}\n\n${draft}` : action.prompt);
       } else if (failure.code === "assistant.unsupportedEffort" && (action.kind === "prompt" || action.kind === "wake") && !action.useAuto) {
+        markSubmission("declined");
         // Update the switcher without closing the chat that can still use Auto.
         setReadinessTick((tick) => tick + 1);
         // Chat retains its history. A failed wake must reopen as a read-only wake.
@@ -978,7 +989,7 @@ function AssistantConversation({
     const currentEntries = entriesRef.current;
     const nextUser: TranscriptEntry = {
       id: `user-${Date.now()}-${currentEntries.length}`,
-      role: "user", images: attachments,
+      role: "user", images: attachments, imageState: attachments ? "pending" : undefined,
       // The diagnostic request identifies the instance to the tool, not to the transcript.
       content: wake?.crashInstanceId ? t("shell:assistant.wake.diagnose") : content,
     };
