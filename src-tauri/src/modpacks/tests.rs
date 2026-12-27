@@ -830,6 +830,57 @@ fn personal_backup_named_manifest_restores_worlds_and_profile() {
 }
 
 #[test]
+fn aurora_personal_import_keeps_undo_recoverable_with_parked_mods() {
+    use crate::file_inventory::collect_files;
+    use crate::resource_history::{Journal, history_root, journal_path, save_journal};
+    let root = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let source = import_fixture(&root.path().join("source"));
+    let game = root.path().join("source/game");
+    import_fabric_install(game.clone())(&BTreeMap::from([
+        ("minecraft".into(), "1.21.1".into()), ("fabric-loader".into(), "0.16.9".into()),
+    ])).unwrap();
+    crate::instance_profiles::write_instance_profile(&source, &game, "Aurora", "1.21.1", IMPORT_FABRIC, "fabric").unwrap();
+    let pack = game.join("versions/Aurora");
+    let record = crate::instance_scan::build_version_instance(
+        "Aurora", "Aurora", &pack, game.to_str().unwrap(), "fabric", "0.16.9",
+    ).unwrap();
+    let record = crate::instance_scan::register_version_instance(&source, record).unwrap();
+    let mods = pack.join("mods");
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = journal_path(&history_root(&mods).unwrap(), &id).unwrap();
+    let before = path.parent().unwrap().join("before");
+    let forward = path.parent().unwrap().join("rolled-forward");
+    fs::create_dir_all(&before).unwrap();
+    fs::write(before.join("Aurora.jar"), b"original").unwrap();
+    fs::write(mods.join("Aurora.jar"), b"updated").unwrap();
+    fs::rename(&mods, &forward).unwrap();
+    save_journal(&path, &Journal {
+        id: id.clone(), name: "Aurora".into(), status: "rollingBack".into(),
+        created_at: chrono::Utc::now().to_rfc3339(), directory: mods.display().to_string(),
+        projects: vec!["Aurora".into()], before_exists: true, returning_inventory: None,
+        before: collect_files(&before).unwrap(), after: collect_files(&forward).unwrap(),
+    }).unwrap();
+    let archive = root.path().join("Aurora.zip");
+    let output = archive.clone();
+    block_on(async move {
+        tokio::task::spawn_blocking(move || {
+            crate::instance_export::export_zip_inner(&source, &record.id, output.to_str().unwrap())
+        }).await.unwrap().unwrap();
+    });
+    let target = import_fixture(&root.path().join("target"));
+    set_import_install(import_fabric_install(root.path().join("target/game")));
+    let imported = block_on(import_inner(None, &target, &archive, None, None, false, None)).unwrap().instance;
+    let restored = Path::new(&imported.game_directory);
+    assert!(restored.join("saves").is_dir());
+    let live = restored.join("mods");
+    assert!(crate::resource_transactions::history(&live).unwrap()[0].can_recover);
+    assert!(!live.exists(), "import filled the vacancy needed by Undo");
+    assert_eq!(crate::resource_transactions::recover_one(&live, &id).unwrap().status, "rolledBack");
+    assert_eq!(fs::read(live.join("Aurora.jar")).unwrap(), b"original");
+    crate::resource_transactions::require_no_resource_transaction(restored).unwrap();
+}
+
+#[test]
 fn imported_pack_is_isolated_without_a_registration() {
     let root = crate::staging::StagingDirectory::create(test_root()).unwrap();
     let state = import_fixture(root.path());

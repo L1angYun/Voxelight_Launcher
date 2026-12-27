@@ -628,7 +628,9 @@ async fn import_personal_backup(
     });
     crate::file_inventory::verify_staged_files_controlled(state, owned_stage.path(), expected_backup).await?;
     crate::file_inventory::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
-    crate::instance_profiles::prepare_isolated_folders(owned_stage.path())?;
+    // Saves marks the instance as isolated. A missing mods folder may be
+    // parked in the backup's update history and must stay vacant for Undo.
+    fs::create_dir_all(safe_join(owned_stage.path(), "saves")?).map_err(|error| error.to_string())?;
     let mut instance = crate::instance_scan::build_version_instance(
         desired,
         &folder,

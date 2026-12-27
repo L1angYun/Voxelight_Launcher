@@ -50,7 +50,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - If a local import fails, the launcher keeps files replaced by another app and lists anything you should check before trying again. Files that need checking no longer count as successful imports.
 - When you undo a Modrinth update, the launcher checks which library versions the older mod requires or rules out. You can undo related updates together.
 - Cancelling a batch before installation leaves all selected files unchanged. Once installation starts, Downloads shows the result even if you press Cancel.
-- After restoring an instance backup, you can finish undoing the first mod installed into an empty folder.
+- After restoring an instance backup, you can finish undoing the first mod installed into an empty folder. Importing a personal ZIP also lets you finish an interrupted Undo when you already had mods.
 - Retrying a failed install now stops if the game folder changed or you created a new instance with the same name. If the original destination was never saved, choose it again to start a new install.
 - Toggling a world data pack now keeps any ZIP or manifest that appears while the launcher waits for a file to unlock.
 - Undo stops if the resource folder changes during its checks. If a file lock prevents the launcher from putting your files back, you can finish recovery after it unlocks.
