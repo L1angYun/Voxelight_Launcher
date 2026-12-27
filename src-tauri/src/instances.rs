@@ -319,9 +319,14 @@ pub(crate) async fn clone_instance_for_state_locked(
 
 fn clone_inner(state: &LauncherState, instance_id: &str, name: &str) -> Result<Instance, String> {
     require_no_pending_restore(state, instance_id)?;
-    let old = instance(&state.snapshot()?, instance_id)?;
+    let data = state.snapshot()?;
+    let mut old = instance(&data, instance_id)?;
+    if old.game_folder.is_empty() {
+        old.game_folder = data.config.game_directory;
+    }
     let source = stopped_instance_directory(state, &old)?;
-    let root = instance_root(&state)?;
+    crate::resource_transactions::require_no_resource_transaction(&source)?;
+    let root = instance_root(&old.game_folder)?;
     let token = uuid::Uuid::new_v4().to_string();
     let staging = safe_join(&root, &format!(".clone-{token}"))?;
     let destination = safe_join(&root, &token)?;

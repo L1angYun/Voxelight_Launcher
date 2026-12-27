@@ -24,14 +24,20 @@ pub(crate) struct FileRecord {
 }
 
 pub(crate) fn sync_checkpoint(state: &LauncherState) -> Result<(), String> {
-    tokio::runtime::Handle::current().block_on(state.control.checkpoint())
+    state.control.blocking_checkpoint()()
 }
 
 /// A staged publish must contain exactly the files the plan or import
 /// inventoried. A cleanup, a failed write or an external deletion between the
 /// inventory and the rename must abort before the folder is published.
 pub(crate) fn verify_staged_files(stage: &Path, expected: &[FileRecord]) -> Result<(), String> {
-    let actual = collect_files_controlled(stage, None)?;
+    verify_staged_files_controlled(stage, expected, None)
+}
+
+pub(crate) fn verify_staged_files_controlled(
+    stage: &Path, expected: &[FileRecord], control: Option<&LauncherState>,
+) -> Result<(), String> {
+    let actual = collect_files_controlled(stage, control)?;
     let actual: BTreeMap<String, &FileRecord> = actual
         .iter()
         .map(|record| (record.relative.to_lowercase(), record))
@@ -157,6 +163,13 @@ pub(crate) fn runtime_directory_name(path: &Path) -> bool {
     ["run-", ".stale-", "natives-"].into_iter().any(|prefix| stage_token(name, prefix).is_some())
 }
 
+fn file_hash(path: &Path, control: Option<&LauncherState>) -> Result<String, String> {
+    match control {
+        Some(state) => crate::storage::sha256_with_checkpoint(path, state.control.blocking_checkpoint()),
+        None => sha256(path),
+    }
+}
+
 /// Snapshot a fixed list before creating staging directories; never follow directory links.
 pub(crate) fn collect_files(root: &Path) -> Result<Vec<FileRecord>, String> {
     collect_files_controlled(root, None)
@@ -244,7 +257,7 @@ pub(crate) fn collect_files_in_scope(
                 files.push(FileRecord {
                     relative,
                     size: metadata.len(),
-                    sha256: sha256(&path)?,
+                    sha256: file_hash(&path, control)?,
                 });
             } else {
                 return Err(TREE_SPECIAL_FILE.into());
@@ -283,6 +296,7 @@ pub(crate) fn copy_snapshot_controlled(
 
 /// Copy into a directory that already exists (an exclusively owned staging
 /// directory). The caller owns that directory and must publish or remove it.
+#[cfg(test)]
 pub(crate) fn copy_into_owned_directory(
     source: &Path,
     destination: &Path,
@@ -320,7 +334,7 @@ pub(crate) fn copy_into_snapshot(
         }
         fs::copy(&from, &to).map_err(|e| format!("复制实例文件失败：{e}"))?;
         if fs::metadata(&to).map_err(|e| e.to_string())?.len() != record.size
-            || sha256(&to)? != record.sha256
+            || file_hash(&to, control)? != record.sha256
         {
             return Err(COPY_MISMATCH.into());
         }

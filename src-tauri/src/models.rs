@@ -365,6 +365,11 @@ fn folder_spelling(folder: &str) -> String {
         .to_owned()
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FOLDER_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Two spellings name the same folder only when they are the same spelling or
 /// resolve to the same on-disk canonical path. A case-only difference is not
 /// proof: NTFS folders can be case-sensitive, and a missing path has no
@@ -375,6 +380,8 @@ pub(crate) fn same_game_folder_path(left: &str, right: &str) -> bool {
     if left_spelling == right_spelling {
         return true;
     }
+    #[cfg(test)]
+    FOLDER_PROBES.with(|count| count.set(count.get() + 1));
     let canonical = |path: &str| {
         crate::storage::canonical_existing_ancestor(std::path::Path::new(path.trim()))
             .ok()
@@ -535,6 +542,14 @@ impl Instance {
     }
 }
 
+/// Identity of a managed directory the user confirmed for deletion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ManagedDeletion {
+    pub(crate) game_directory: String,
+    pub(crate) created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Persisted {
@@ -552,6 +567,11 @@ pub struct Persisted {
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub discarded_secret_folders: std::collections::BTreeSet<String>,
     pub instances: Vec<Instance>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) pending_managed_deletions: std::collections::BTreeMap<String, ManagedDeletion>,
+    /// Retained registration ID to the staged profile hash, until publication is registered.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) pending_named_isolations: std::collections::BTreeMap<String, String>,
     /// Disabling the patch invalidates outstanding failure reports from earlier launches.
     pub patched_lwjgl_generation: u64,
     /// First subsequent start in the same directory, by instance ID.
@@ -595,6 +615,8 @@ impl Default for Persisted {
             shared_session_ends: Default::default(),
             session_files: Default::default(),
             credited_game_seconds: Default::default(),
+            pending_managed_deletions: Default::default(),
+            pending_named_isolations: Default::default(),
             pending_loader_switches: Default::default(),
             owned_profiles: Default::default(),
             update_highest_seen: None,

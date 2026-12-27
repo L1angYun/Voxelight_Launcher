@@ -36,9 +36,8 @@ pub(crate) fn instance(data: &Persisted, id: &str) -> Result<Instance, String> {
         .ok_or_else(|| "实例不存在，请刷新实例列表".into())
 }
 
-pub(crate) fn instance_root(state: &LauncherState) -> Result<PathBuf, String> {
-    let config = state.snapshot()?.config;
-    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
+pub(crate) fn instance_root(owner: &str) -> Result<PathBuf, String> {
+    let root = crate::storage::configured_game_root(Path::new(owner))?;
     let instances = safe_join(&root, "instances")?;
     fs::create_dir_all(&instances).map_err(|e| format!("无法创建实例目录：{e}"))?;
     checked_absolute(&instances)
@@ -208,6 +207,51 @@ pub(crate) fn conversion_folder_matches(folder: &str, root: &Path) -> bool {
         normalized_folder_identity(&configured.to_string_lossy())
             == normalized_folder_identity(&root.to_string_lossy())
     }
+}
+
+/// The live profile may be missing or already replaced during a swap.
+/// Include the original even if an older scan expired its registration.
+pub(crate) fn pending_version_profiles(
+    state: &LauncherState, data: &Persisted, root: &Path,
+) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let backups = checked_absolute(&state.data_dir.join("instance-backups"))?;
+    let mut profiles = Vec::new();
+    if !directory_present(&backups)? {
+        return Ok(profiles);
+    }
+    let in_root = |item: &Instance| item.is_version_folder()
+        && conversion_folder_matches(&item.game_folder, root);
+    for entry in fs::read_dir(backups).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !entry.file_type().map_err(|error| error.to_string())?.is_dir() {
+            continue;
+        }
+        let intent = match read_intent(&entry.path()) {
+            Ok(Some(intent)) => intent,
+            Ok(None) => continue,
+            Err(_) => {
+                if data.instances.iter().any(|item| {
+                    entry.file_name().to_str() == Some(item.id.as_str()) && !in_root(item)
+                }) {
+                    continue;
+                }
+                return Err(crate::errors::RESTORE_PENDING.into());
+            }
+        };
+        let item = &intent.before;
+        if intent.original.is_none() || !in_root(item) {
+            continue;
+        }
+        let name = &item.version_id;
+        validate_id(name)?;
+        let live = safe_join(root, &format!("versions/{name}"))?;
+        let paths = intent_paths(&intent, item, &live)?;
+        let original = if directory_present(&paths.previous)? { &paths.previous } else { &live };
+        let bytes = crate::storage::read_local_profile(&safe_join(original, &format!("{name}.json"))?, name)
+            .map_err(|_| crate::errors::RESTORE_PENDING)?;
+        profiles.push((name.clone(), bytes));
+    }
+    Ok(profiles)
 }
 
 /// The path spelling used for identity. Existing records keep the id they were

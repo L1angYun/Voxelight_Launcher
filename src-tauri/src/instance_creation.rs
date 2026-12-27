@@ -193,6 +193,7 @@ where
             if let Some(existing) = data.instances.iter_mut().find(|instance| {
                 crate::models::matches_version_folder(instance, &config.game_directory, &name)
             }) {
+                data.pending_named_isolations.remove(&existing.id);
                 existing.hidden = false;
                 existing.folder_missing_since = None;
                 existing.version_id.clone_from(&name);
@@ -205,9 +206,9 @@ where
                 return Ok(existing.clone());
             }
             let id = crate::instance_records::version_instance_id(&config.game_directory, &name);
-            // A stale record with the same identity belongs to a folder that
-            // once used this name; replace it instead of duplicating the id.
-            data.instances.retain(|instance| instance.id != id);
+            if data.instances.iter().any(|instance| instance.id == id) {
+                return Err(crate::errors::INSTANCE_FOLDER_UNSAFE.into());
+            }
             let instance = Instance {
                 id,
                 name: name.clone(),
@@ -348,7 +349,7 @@ pub(crate) async fn copy_instance_inner(
     let _guard = state.operation.lock().await;
     crate::instance_guards::require_no_pending_restore(state, instance_id)?;
     let data = state.snapshot()?;
-    let source = data
+    let mut source = data
         .instances
         .iter()
         .find(|item| item.id == instance_id)
@@ -362,8 +363,11 @@ pub(crate) async fn copy_instance_inner(
         return crate::instances::clone_instance_for_state_locked(state, instance_id.to_owned(), clone_name)
             .await;
     }
-    let root = crate::storage::configured_game_root(Path::new(&source.game_folder))
-        .or_else(|_| crate::storage::configured_game_root(Path::new(&data.config.game_directory)))?;
+    // Only legacy records without an owner use the active game folder.
+    if source.game_folder.is_empty() {
+        source.game_folder.clone_from(&data.config.game_directory);
+    }
+    let root = crate::storage::configured_game_root(Path::new(&source.game_folder))?;
     let name = match name.filter(|name| !name.trim().is_empty()) {
         Some(name) => validate_version_folder_name(name)?,
         None => unique_version_folder_name(&root, &format!("{} Copy", source.name), &source.version_id),
@@ -381,6 +385,7 @@ pub(crate) async fn copy_instance_inner(
     state
         .games
         .require_directory_stopped(&source_dir, Some(instance_id), false)?;
+    crate::resource_transactions::require_no_resource_transaction(&source_dir)?;
     let destination = safe_join(&root, &format!("versions/{name}"))?;
     if destination.exists() {
         return Err("实例文件夹名已存在，请换一个名称".into());
@@ -388,15 +393,25 @@ pub(crate) async fn copy_instance_inner(
     // File copying and profile rewriting are blocking work; keep them off the
     // async runtime. Everything happens in an owned staging directory and is
     // published with a single rename, so a failure never leaves a half copy.
-    let copy_state = state.clone();
-    let copy_source = source.clone();
-    let copy_name = name.clone();
-    let staging_root = root.clone();
-    let prepared = tokio::task::spawn_blocking(move || {
-        copy_version_folder(&copy_state, &copy_source, &staging_root, &copy_name)
+    let task = state.control.begin_with_display("clone", instance_id, &name, &name)?;
+    let worker = state.clone();
+    let result = tokio::task::spawn_blocking(move || {
+        copy_and_register(&worker, source, &root, name, &destination)
     })
     .await
-    .map_err(|error| format!("复制实例任务异常：{error}"))??;
+    .unwrap_or_else(|error| Err(error.to_string()));
+    state.control.finish_with_result(&task, result.as_ref());
+    result
+}
+
+fn copy_and_register(
+    state: &LauncherState,
+    source: Instance,
+    root: &Path,
+    name: String,
+    destination: &Path,
+) -> Result<Instance, String> {
+    let prepared = copy_version_folder(state, &source, root, &name)?;
     let profile_path = destination.join(format!("{name}.json"));
     let owned_key = crate::loader_switch::owned_profile_key(&profile_path);
     let profile_hash = crate::storage::sha256_bytes(&prepared.profile);
@@ -411,10 +426,13 @@ pub(crate) async fn copy_instance_inner(
             |relative| Path::new(&directory).join(relative).to_string_lossy().into_owned(),
         )
     });
-    let source_for_record = source.clone();
-    let name_for_record = name.clone();
+    let source_for_record = source;
+    let name_for_record = name;
     let registered = state.update(|data| {
         let id = crate::instance_records::version_instance_id(&source_for_record.game_folder, &name_for_record);
+        crate::instance_scan::require_version_owner(
+            &data.instances, &id, &source_for_record.game_folder, &name_for_record,
+        )?;
         // A stale record for a folder that vanished keeps this id for its
         // 30-day grace period. Replace it instead of storing a duplicate id.
         data.instances.retain(|instance| instance.id != id);
@@ -495,11 +513,13 @@ pub(crate) fn copy_version_folder(
         root,
         &format!("versions/{}", source.version_id),
     )?)?;
-    let files = crate::file_inventory::collect_instance_files_controlled(&source_dir, None)?;
+    let files = crate::file_inventory::collect_instance_files_controlled(&source_dir, Some(state))?;
     let staging_parent = safe_join(root, ".voxelight-staging")?;
     let staging = safe_join(&staging_parent, &format!(".copy-{}", uuid::Uuid::new_v4()))?;
     let mut staging = crate::staging::StagingDirectory::create_locked(staging)?;
-    crate::file_inventory::copy_into_owned_directory(&source_dir, staging.path(), &files)?;
+    crate::file_inventory::copy_into_snapshot(
+        &source_dir, staging.path(), &files, crate::file_inventory::InventoryScope::Instance, Some(state),
+    )?;
     let profile_path = staging.path().join(format!("{}.json", source.version_id));
     let bytes = std::fs::read(&profile_path)
         .map_err(|error| format!("复制的实例缺少版本配置：{error}"))?;
@@ -582,13 +602,15 @@ pub(crate) fn copy_version_folder(
             }
         }
     }
-    crate::file_inventory::verify_staged_files(staging.path(), &expected)?;
+    crate::file_inventory::verify_staged_files_controlled(staging.path(), &expected, Some(state))?;
     prepare_isolated_folders(staging.path())?;
     let destination = safe_join(root, &format!("versions/{name}"))?;
     if destination.exists() {
         return Err("实例文件夹名已存在，请换一个名称".into());
     }
     crate::instance_guards::require_version_available(state, root, name)?;
+    crate::test_points::at(&destination, "copy-publish");
+    crate::file_inventory::sync_checkpoint(state)?;
     staging
         .publish(&destination)
         .map_err(|error| format!("无法提交复制实例文件夹：{error}"))?;

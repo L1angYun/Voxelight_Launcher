@@ -176,7 +176,8 @@ pub(crate) fn write_instance_profile_bytes(
 /// the official vanilla version, as PCL and HMCL do. The folder and file are
 /// created exclusively and the file's hash is recorded so later launches can
 /// trust it.
-pub(crate) fn write_instance_profile(    state: &LauncherState,
+pub(crate) fn write_instance_profile(
+    state: &LauncherState,
     root: &Path,
     name: &str,
     game_version: &str,
@@ -185,17 +186,40 @@ pub(crate) fn write_instance_profile(    state: &LauncherState,
 ) -> Result<(), String> {
     crate::instance_guards::require_version_available(state, root, name)?;
     let directory = safe_join(root, &format!("versions/{name}"))?;
-    std::fs::create_dir(&directory)
-        .map_err(|error| format!("无法创建实例文件夹（同名文件夹已存在？）：{error}"))?;
-    write_instance_profile_at(
-        state,
-        root,
-        &directory,
-        name,
-        game_version,
-        installed_id,
-        loader,
-    )
+    // Scanning can run before registration. Publish only a complete,
+    // independently playable folder, including its isolation directories.
+    let mut stage = crate::pack_staging::pack_staging_directory(root)?;
+    prepare_isolated_folders(stage.path())?;
+    let profile = instance_profile_value(root, name, game_version, installed_id, loader)?;
+    let bytes = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
+    write_instance_profile_bytes(stage.path(), name, &bytes)?;
+    crate::instance_guards::require_version_available(state, root, name)?;
+    if directory.try_exists().map_err(|error| error.to_string())? {
+        return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
+    }
+    // A retained Shared record overrides the normal directory heuristic. Save
+    // the intended isolation with the ownership proof before the rename.
+    let key = crate::loader_switch::owned_profile_key(&safe_join(&directory, &format!("{name}.json"))?);
+    let hash = crate::storage::sha256_bytes(&bytes);
+    let pending = state.update(|data| {
+        let retained = data.instances.iter().find(|item| {
+            !item.isolated && crate::models::matches_version_folder(item, &root.to_string_lossy(), name)
+        }).map(|item| item.id.clone());
+        if let Some(id) = &retained {
+            data.pending_named_isolations.insert(id.clone(), hash.clone());
+        }
+        data.owned_profiles.insert(key, hash);
+        Ok(retained)
+    })?;
+    stage.publish(&directory).map_err(|error| {
+        if let Some(id) = pending {
+            let _ = state.update(|data| {
+                data.pending_named_isolations.remove(&id);
+                Ok(())
+            });
+        }
+        error.to_string()
+    })
 }
 
 #[cfg(test)]
@@ -360,7 +384,7 @@ pub(crate) fn require_own_version_profile(
     let data = state.snapshot()?;
     if base.eq_ignore_ascii_case(folder)
         || official_version_name(state, &data.config, folder)
-        || !dependant_names(&data, root, folder)?.is_empty()
+        || !dependant_names(state, &data, root, folder)?.is_empty()
     {
         return Err(crate::errors::INSTANCE_LOADER_SWITCH_SHARED.into());
     }
@@ -687,22 +711,19 @@ pub(crate) fn require_isolated_instance(instance: &Instance) -> Result<(), Strin
 /// `None` is a version folder with no record; legacy managed records are
 /// matched by their `versionId` exactly like a profile dependency.
 pub(crate) fn dependant_records(
+    state: &LauncherState,
     data: &Persisted,
     root: &Path,
     folder_name: &str,
 ) -> Result<Vec<(String, Option<Instance>, String)>, String> {
-    let root_identity = crate::instance_guards::normalized_folder_identity(&root.to_string_lossy());
+    let owner = root.to_string_lossy();
     let mut dependants = Vec::new();
-    for folder in crate::instance_records::version_dependants(root, folder_name)? {
+    let pending = crate::instance_guards::pending_version_profiles(state, data, root)?;
+    for folder in crate::instance_records::version_dependants_including(root, folder_name, pending)? {
         let record = data
             .instances
             .iter()
-            .find(|instance| {
-                instance.is_version_folder()
-                    && instance.version_id.eq_ignore_ascii_case(&folder)
-                    && crate::instance_guards::normalized_folder_identity(&instance.game_folder)
-                        == root_identity
-            })
+            .find(|instance| crate::models::matches_version_folder(instance, &owner, &folder))
             .cloned();
         dependants.push((
             record.as_ref().map_or_else(|| folder.clone(), |value| value.name.clone()),
@@ -712,9 +733,9 @@ pub(crate) fn dependant_records(
     }
     for instance in &data.instances {
         if instance.is_version_folder()
-            || !instance.version_id.eq_ignore_ascii_case(folder_name)
+            || !crate::models::same_version_folder(root, &instance.version_id, folder_name)
             || (!instance.game_folder.trim().is_empty()
-                && crate::instance_guards::normalized_folder_identity(&instance.game_folder) != root_identity)
+                && !crate::models::same_game_folder_path(&instance.game_folder, &owner))
             || dependants
                 .iter()
                 .any(|(_, record, _)| record.as_ref().is_some_and(|value| value.id == instance.id))
@@ -732,8 +753,8 @@ pub(crate) fn dependant_records(
 
 /// Names of the instances that would stop launching if `folder_name` were
 /// deleted, using their display names where a record exists.
-pub(crate) fn dependant_names(data: &Persisted, root: &Path, folder_name: &str) -> Result<Vec<String>, String> {
-    Ok(dependant_records(data, root, folder_name)?
+pub(crate) fn dependant_names(state: &LauncherState, data: &Persisted, root: &Path, folder_name: &str) -> Result<Vec<String>, String> {
+    Ok(dependant_records(state, data, root, folder_name)?
         .into_iter()
         .map(|(name, _, _)| name)
         .collect())

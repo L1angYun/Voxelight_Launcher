@@ -58,13 +58,18 @@ pub(crate) fn set_instance_isolation_inner(
         return Err("只有版本文件夹实例可以切换游戏目录".into());
     }
     let config = data.config.clone();
-    let root = crate::storage::configured_game_root(Path::new(&current.game_folder))
-        .or_else(|_| crate::storage::configured_game_root(Path::new(&config.game_directory)))?;
+    let owner = if current.game_folder.is_empty() { &config.game_directory } else { &current.game_folder };
+    let root = crate::storage::configured_game_root(Path::new(owner))?;
     let version_dir = crate::storage::checked_absolute(&safe_join(
         &root,
         &format!("versions/{}", current.version_id),
     )?)?;
     let current_directory = crate::instance_paths::game_directory(&config, &current.version_id, Some(&current))?;
+    // A missing mods folder can be parked beside its recovery journal.
+    crate::resource_transactions::require_no_resource_transaction(&current_directory)?;
+    if !current.isolated && isolated {
+        crate::resource_transactions::require_no_resource_transaction(&version_dir)?;
+    }
     state
         .games
         .require_directory_stopped(&current_directory, Some(instance_id), false)?;
@@ -118,7 +123,14 @@ pub(crate) fn copy_shared_worlds(root: &Path, version_dir: &Path) -> Result<(), 
         }
         let name = entry.file_name();
         let destination = target.join(&name);
-        if destination.exists() {
+        if destination.try_exists().map_err(|error| error.to_string())? {
+            // The previous attempt may have published this world before
+            // another failed. Never silently select a stale or different save.
+            if !destination.is_dir()
+                || crate::file_inventory::collect_files(&path)? != crate::file_inventory::collect_files(&destination)?
+            {
+                return Err(crate::errors::INSTANCE_WORLD_COPY_CONFLICT.into());
+            }
             continue;
         }
         copy_world_atomically(root, &path, &target, &name)?;

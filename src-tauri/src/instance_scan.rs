@@ -9,9 +9,9 @@ use crate::{
     loader_switch::release_loader_parent,
     models::{Instance, matches_version_folder, same_version_folder},
     state::LauncherState,
-    storage::{checked_absolute, safe_join, validate_id},
+    storage::{safe_join, validate_id},
 };
-use std::{fs, path::{Path, PathBuf}};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 
 pub(crate) fn has_version_game_data(directory: &Path) -> bool {
     VERSION_DATA_DIRECTORIES
@@ -83,31 +83,66 @@ pub(crate) fn sync_version_instances_using(
     mut scanned: impl FnMut(),
 ) -> Result<InstanceScanReport, String> {
     for _ in 0..4 {
-        if let Some(report) = scan_folders_once(state, &mut scanned)? {
+        if let Some(report) = scan_folders_once(state, &mut scanned, version_instance_id)? {
             return Ok(report);
         }
     }
     Err(crate::errors::STORAGE_STATE_CHANGED.into())
 }
 
-/// `None`: the folder list changed while the folders were read, so nothing
-/// was saved and they must be read again.
+/// A switch may replace a profile or just its inherited loader. Compare
+/// scan inputs in order so a replacement record also invalidates the scan.
+fn scan_inputs(data: &crate::models::Persisted) -> impl Iterator<Item = [&str; 8]> {
+    data.instances.iter().map(|item| [
+        item.id.as_str(), &item.kind, &item.created_at, &item.game_folder,
+        &item.game_directory, &item.version_id, &item.loader, &item.loader_version,
+    ])
+}
+
+/// `None` means the scan raced a change. Read the folders again outside the lock.
 pub(crate) fn scan_folders_once(
     state: &LauncherState,
     scanned: &mut impl FnMut(),
+    make_id: impl Fn(&str, &str) -> String,
 ) -> Result<Option<InstanceScanReport>, String> {
-    let snapshot = state.snapshot()?;
+    let mut snapshot = state.snapshot()?;
+    if !snapshot.pending_managed_deletions.is_empty() {
+        if let Ok(_operation) = state.operation.try_lock() {
+            crate::instance_removal::recover_managed_deletions(state, &snapshot)?;
+            snapshot = state.snapshot()?;
+        }
+    }
     let mut config = snapshot.config.clone();
     let config_changed = config.normalize_game_folders();
     let folders = config.game_folder_roots();
+    // Canonicalizing two different spellings can touch both drives. Resolve
+    // each stored spelling once, before taking the state writer lock.
+    let mut owners = HashMap::new();
+    let mut registrations: HashMap<(usize, String), Vec<usize>> = HashMap::new();
+    let mut ids = std::collections::HashSet::new();
+    for (index, record) in snapshot.instances.iter().enumerate() {
+        if !ids.insert(record.id.clone()) {
+            return Err(crate::errors::INSTANCE_FOLDER_UNSAFE.into());
+        }
+        if !record.is_version_folder() {
+            continue;
+        }
+        let owner = owners.entry(record.game_folder.as_str()).or_insert_with(|| {
+            folders.iter().position(|folder| crate::models::same_game_folder_path(&record.game_folder, folder))
+        });
+        if let Some(folder) = *owner {
+            registrations.entry((folder, record.version_id.to_uppercase())).or_default().push(index);
+        }
+    }
     struct FolderScan {
         configured: String,
         root: Option<PathBuf>,
         complete: bool,
+        existing: HashMap<String, usize>,
         versions: Vec<crate::models::InstalledVersion>,
     }
     let mut scans = Vec::new();
-    for folder in folders {
+    for (folder_index, folder) in folders.into_iter().enumerate() {
         match crate::storage::configured_game_root(Path::new(&folder)) {
             Ok(root) => {
                 let versions = crate::installed_versions::scan_versions_at_root_with_owned(
@@ -119,15 +154,24 @@ pub(crate) fn scan_folders_once(
                 let listed: std::collections::HashSet<_> = versions.iter().map(|v| v.id.as_str()).collect();
                 let unseen = snapshot.instances.iter().any(|item| {
                     item.is_version_folder()
-                        && crate::models::same_game_folder_path(&item.game_folder, &folder)
+                        && owners.get(item.game_folder.as_str()) == Some(&Some(folder_index))
                         && !listed.contains(item.version_id.as_str())
                 });
+                // Confirm case variants on disk even on case-sensitive volumes.
+                let existing = versions.iter().filter_map(|version| {
+                    let candidates = registrations.get(&(folder_index, version.id.to_uppercase()))?;
+                    let index = candidates.iter().copied().find(|&index| {
+                        same_version_folder(Path::new(&folder), &snapshot.instances[index].version_id, &version.id)
+                    })?;
+                    Some((version.id.clone(), index))
+                }).collect();
                 let complete = unseen && safe_join(&root, "versions")
                     .is_ok_and(|path| fs::read_dir(path).is_ok_and(complete_version_listing));
                 scans.push(FolderScan {
                     configured: folder,
                     root: Some(root),
                     complete,
+                    existing,
                     versions,
                 });
             }
@@ -135,6 +179,7 @@ pub(crate) fn scan_folders_once(
                 configured: folder,
                 root: None,
                 complete: false,
+                existing: HashMap::new(),
                 versions: Vec::new(),
             }),
         }
@@ -157,11 +202,17 @@ pub(crate) fn scan_folders_once(
         .map(|scan| scan.versions.clone())
         .unwrap_or_default();
     let published_packs = state.control.deferred_pack_directories(&config);
-    let mut folders_changed = false;
+    let mut scan_changed = false;
     let mut expired_icons = Vec::new();
     let reconciled = state.update(|data| {
-        if data.config.game_folder_roots() != snapshot.config.game_folder_roots() {
-            folders_changed = true;
+        if data.config.game_directory != snapshot.config.game_directory
+            || data.config.game_folders != snapshot.config.game_folders
+            || data.owned_profiles != snapshot.owned_profiles
+            || data.pending_named_isolations != snapshot.pending_named_isolations
+            || !data.pending_loader_switches.keys().eq(snapshot.pending_loader_switches.keys())
+            || !scan_inputs(data).eq(scan_inputs(&snapshot))
+        {
+            scan_changed = true;
             return Err(crate::errors::STORAGE_STATE_CHANGED.into());
         }
         if config_changed {
@@ -179,51 +230,59 @@ pub(crate) fn scan_folders_once(
             // not disappear. Only a deleted profile counts as a missing folder.
             for version in &scan.versions {
                 let name = version.id.clone();
-                let existing = data.instances.iter().position(|instance| {
-                    matches_version_folder(instance, &scan.configured, &name)
-                });
+                let existing = scan.existing.get(&name).copied();
                 let index = if let Some(index) = existing {
                     index
                 } else {
-                    let id = version_instance_id(&scan.configured, &name);
-                    if let Some(index) = data.instances.iter().position(|instance| {
-                        instance.is_version_folder() && instance.id == id
-                    }) {
-                        index
-                    } else {
-                        let (isolated, directory) =
-                            decide_version_isolation(root, &name, data.config.version_isolation)?;
-                        let loader = version.loader.clone();
-                        let loader_version = version.loader_version.clone();
-                        let instance = Instance {
-                            id,
-                            name: name.clone(),
-                            version_id: name.clone(),
-                            game_directory: crate::storage::display_profile_path(&directory),
-                            created_at: now.to_rfc3339(),
-                            last_played: None,
-                            category: "normal".into(),
-                            loader,
-                            loader_version,
-                            kind: "version".into(),
-                            game_folder: scan.configured.clone(),
-                            isolated,
-                            hidden: false,
-                            folder_missing_since: None,
-                            issue: version.reason_code.clone(),
-                            derived_from: None,
-                            ..Default::default()
-                        };
-                        data.instances.push(instance);
-                        changed = true;
-                        data.instances.len() - 1
+                    let id = make_id(&scan.configured, &name);
+                    // Legacy IDs fold ASCII case. Only the physical owner match
+                    // above can authorize reuse, including within this scan.
+                    if !ids.insert(id.clone()) {
+                        return Err(crate::errors::INSTANCE_FOLDER_UNSAFE.into());
                     }
+                    let (isolated, directory) =
+                        decide_version_isolation(root, &name, data.config.version_isolation)?;
+                    let loader = version.loader.clone();
+                    let loader_version = version.loader_version.clone();
+                    let instance = Instance {
+                        id,
+                        name: name.clone(),
+                        version_id: name.clone(),
+                        game_directory: crate::storage::display_profile_path(&directory),
+                        created_at: now.to_rfc3339(),
+                        last_played: None,
+                        category: "normal".into(),
+                        loader,
+                        loader_version,
+                        kind: "version".into(),
+                        game_folder: scan.configured.clone(),
+                        isolated,
+                        hidden: false,
+                        folder_missing_since: None,
+                        issue: version.reason_code.clone(),
+                        derived_from: None,
+                        ..Default::default()
+                    };
+                    data.instances.push(instance);
+                    changed = true;
+                    data.instances.len() - 1
                 };
                 let record = &mut data.instances[index];
                 seen.insert(record.id.clone());
                 // Recovery validates the exact identity saved before the swap.
                 if !matches!(backup_folder(state, &record.id).and_then(|folder| read_intent(&folder)), Ok(None)) {
                     continue;
+                }
+                if let Some(expected) = data.pending_named_isolations.remove(&record.id) {
+                    let directory = safe_join(root, &format!("versions/{name}"))?;
+                    let path = safe_join(&directory, &format!("{name}.json"))?;
+                    let bytes = crate::storage::read_local_profile(&path, &name)?;
+                    if crate::storage::sha256_bytes(&bytes) == expected {
+                        record.hidden = false;
+                        record.isolated = true;
+                        set_version_directory(record, &crate::storage::display_profile_path(&directory));
+                    }
+                    changed = true;
                 }
                 if record.folder_missing_since.take().is_some() {
                     changed = true;
@@ -234,21 +293,6 @@ pub(crate) fn scan_folders_once(
                         set_version_directory(record, &crate::storage::display_profile_path(&directory));
                     }
                     record.version_id.clone_from(&name);
-                    changed = true;
-                }
-                if !crate::models::same_game_folder_path(&record.game_folder, &scan.configured) {
-                    // The configured spelling changed; keep the same record and
-                    // re-root its stored game directory under the new spelling.
-                    if let Some(relative) = crate::storage::directory_tail(
-                        Path::new(&record.game_directory),
-                        Path::new(&record.game_folder),
-                    ) {
-                        if let Ok(rebased) = checked_absolute(&root.join(relative)) {
-                            record.game_directory =
-                                crate::storage::display_profile_path(&rebased);
-                        }
-                    }
-                    record.game_folder = scan.configured.clone();
                     changed = true;
                 }
                 // Publication may have replaced a deleted shared version before
@@ -264,6 +308,11 @@ pub(crate) fn scan_folders_once(
                             changed = true;
                         }
                     }
+                }
+                // A scan can fit entirely between profile publication and the
+                // registration commit. Only the switch may commit that loader.
+                if data.pending_loader_switches.contains_key(&record.id) {
+                    continue;
                 }
                 let vanilla = record.loader == "vanilla";
                 let detected_loader = version.loader.as_str();
@@ -311,9 +360,10 @@ pub(crate) fn scan_folders_once(
                 instance.folder_missing_since = Some(String::new());
                 continue;
             }
-            let Some(root) = scans.iter().find(|scan| {
-                scan.complete && crate::models::same_game_folder_path(&scan.configured, &instance.game_folder)
-            }).and_then(|scan| scan.root.as_deref()) else { continue };
+            let Some(Some(owner)) = owners.get(instance.game_folder.as_str()) else { continue };
+            let scan = &scans[*owner];
+            if !scan.complete { continue; }
+            let Some(root) = scan.root.as_deref() else { continue };
             let Ok(folder) = safe_join(root, &format!("versions/{}", instance.version_id)) else { continue };
             match folder.try_exists() {
                 Err(_) => continue,
@@ -353,7 +403,9 @@ pub(crate) fn scan_folders_once(
             release_loader_parent(data, &parent, &folder);
         }
         for index in expired.into_iter().rev() {
-            if let Some(icon) = data.instances.remove(index).icon_path {
+            let expired = data.instances.remove(index);
+            data.pending_named_isolations.remove(&expired.id);
+            if let Some(icon) = expired.icon_path {
                 expired_icons.push(icon);
             }
             changed = true;
@@ -406,7 +458,7 @@ pub(crate) fn scan_folders_once(
         }
         Ok(changed)
     });
-    if folders_changed {
+    if scan_changed {
         return Ok(None);
     }
     reconciled?;
@@ -466,6 +518,15 @@ pub(crate) fn build_version_instance(
     })
 }
 
+pub(crate) fn require_version_owner(
+    instances: &[Instance], id: &str, folder: &str, version: &str,
+) -> Result<(), String> {
+    if instances.iter().any(|item| item.id == id && !matches_version_folder(item, folder, version)) {
+        return Err(crate::errors::INSTANCE_FOLDER_UNSAFE.into());
+    }
+    Ok(())
+}
+
 /// Register an imported version-folder instance. A hidden record for the same
 /// folder (kept while its folder was missing) is revived with the new files.
 pub(crate) fn register_version_instance(
@@ -474,9 +535,11 @@ pub(crate) fn register_version_instance(
 ) -> Result<Instance, String> {
     require_no_pending_conversion(state, &value)?;
     state.update(|data| {
+        require_version_owner(&data.instances, &value.id, &value.game_folder, &value.version_id)?;
         if let Some(existing) = data.instances.iter_mut().find(|item| {
-            item.id == value.id || matches_version_folder(item, &value.game_folder, &value.version_id)
+            matches_version_folder(item, &value.game_folder, &value.version_id)
         }) {
+            data.pending_named_isolations.remove(&existing.id);
             existing.hidden = false;
             existing.folder_missing_since = None;
             set_version_directory(existing, &value.game_directory);

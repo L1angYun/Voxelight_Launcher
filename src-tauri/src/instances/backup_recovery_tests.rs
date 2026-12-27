@@ -1126,7 +1126,7 @@ fn startup_distinguishes_locked_clones_and_external_restores_from_user_directori
     fs::create_dir_all(&live).unwrap();
     let registered = backup_manifest("registered", &live, vec![]).instance;
     let state = fixture_state(fixture.path(), &registered);
-    let instances = instance_root(&state).unwrap();
+    let instances = instance_root(&state.snapshot().unwrap().config.game_directory).unwrap();
     let clone_path = || instances.join(format!(".clone-{}", Uuid::new_v4()));
     let external = || RestorePaths::new(&live, Uuid::new_v4()).unwrap().stage;
     let mut clone = StagingDirectory::create_locked(clone_path()).unwrap();
@@ -3921,6 +3921,16 @@ fn u7_an_optifine_import_backs_up_through_the_same_switch() {
     assert!(patch < no_instance && no_instance < awaits[0] && awaits[0] < switch && switch < awaits[1]);
 }
 
+// Legacy conversion journals start with just an owned profile. A named
+// creation would also populate the target with independent game folders.
+fn write_conversion_profile(state: &LauncherState, root: &Path, name: &str) {
+    let directory = root.join("versions").join(name);
+    fs::create_dir(&directory).unwrap();
+    crate::instance_profiles::write_instance_profile_at(
+        state, root, &directory, name, "1.21.1", "1.21.1", "vanilla",
+    ).unwrap();
+}
+
 fn conversion_fixture(name: &str, version: &str) -> (StagingDirectory, PathBuf, PathBuf, LauncherState) {
     let holder = StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -4086,7 +4096,7 @@ fn conversion_recovery_takes_the_operation_lock_before_reading() {
 fn stale_prepared_conversion_cannot_remove_a_registered_version() {
     let (_holder, root, source, state) = conversion_fixture("registered", "1.21.1");
     let target = root.join("versions/Converted");
-    crate::instance_profiles::write_instance_profile(&state, &root, "Converted", "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, "Converted");
     let journal = conversion_journal("registered", &source, &target, "Converted", "prepared");
     write_conversion_journal(&state, &journal).unwrap();
     state.update(|data| {
@@ -4107,7 +4117,7 @@ fn conversion_retry_finishes_the_original_move_before_choosing_a_name() {
     let target = root.join("versions/First");
     fs::create_dir_all(source.join(".launcher-temp")).unwrap();
     fs::write(source.join(".launcher-temp/user"), b"keep").unwrap();
-    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, "First");
     fs::rename(source.join("saves"), target.join("saves")).unwrap();
     let mut journal = conversion_journal("retry", &source, &target, "First", "moving");
     journal.validated = true;
@@ -4160,7 +4170,7 @@ fn pending_operations_refuse_manual_backups_and_personal_exports() {
 fn pending_conversion_excludes_the_target_from_scans_and_registration() {
     let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
     let target = root.join("versions/First");
-    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, "First");
     let journal = conversion_journal("original", &source, &target, "First", "moving");
     write_conversion_journal(&state, &journal).unwrap();
     let report = sync_version_instances_reporting(&state).unwrap();
@@ -4261,7 +4271,7 @@ fn pending_conversion_blocks_version_only_world_changes() {
 fn pending_conversion_blocks_an_existing_alias_and_waits_for_its_game() {
     let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
     let target = root.join("versions/First");
-    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, "First");
     let mut journal = conversion_journal("original", &source, &target, "First", "moving");
     journal.validated = true;
     let alias = build_version_instance("First", "First", &target, root.to_str().unwrap(), "vanilla", "").unwrap();
@@ -4288,7 +4298,7 @@ fn pending_conversion_blocks_launch_edits_and_deletion() {
 fn legacy_conversion_preserves_an_unverified_jar() {
     let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
     let target = root.join("versions/First");
-    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, "First");
     let journal = conversion_journal("original", &source, &target, "First", "prepared");
     write_conversion_journal(&state, &journal).unwrap();
     fs::write(target.join("First.jar"), b"user copy").unwrap();
@@ -4352,10 +4362,7 @@ fn a_prepared_conversion_rolls_back_the_empty_folder_it_created() {
     let (_holder, root, source, state) = conversion_fixture("prepared-created", "1.21.1");
     let name = "Prepared Created";
     let target = root.join("versions").join(name);
-    crate::instance_profiles::write_instance_profile(
-        &state, &root, name, "1.21.1", "1.21.1", "vanilla",
-    )
-    .unwrap();
+    write_conversion_profile(&state, &root, name);
     assert!(target.join(format!("{name}.json")).is_file());
     let journal =
         conversion_journal("prepared-created", &source, &target, name, "prepared");
@@ -4372,10 +4379,7 @@ fn conversion_recovery_uses_the_journal_target_after_a_folder_switch() {
     let (holder, root, source, state) = conversion_fixture("switched", "1.21.1");
     let name = "Switched Pack";
     let target = root.join("versions").join(name);
-    crate::instance_profiles::write_instance_profile(
-        &state, &root, name, "1.21.1", "1.21.1", "vanilla",
-    )
-    .unwrap();
+    write_conversion_profile(&state, &root, name);
     std::fs::create_dir_all(target.join("mods")).unwrap();
     std::fs::rename(source.join("mods/sodium.jar"), target.join("mods/sodium.jar")).unwrap();
     // The user switches to another configured folder before the next start.
@@ -4706,7 +4710,7 @@ fn m3_an_earlier_half_done_junction_conversion_is_cleaned_up_once() {
     // data moved. Its next scan registered the profile-only folder.
     let name = "Legacy Pack";
     let target = root.join("versions").join(name);
-    crate::instance_profiles::write_instance_profile(&state, &root, name, "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, name);
     let mut journal = conversion_journal("stuck", &source, &target, name, "moving");
     journal.game_folder = spelling.clone();
     // Seed the placeholder an older scan had already registered.
@@ -4772,7 +4776,7 @@ fn a_conversion_interrupted_mid_move_is_finished_from_its_journal() {
     let (_holder, root, source, state) = conversion_fixture("crashed", "1.21.1");
     let name = "Crash Pack";
     let target = root.join("versions").join(name);
-    crate::instance_profiles::write_instance_profile(&state, &root, name, "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, name);
     std::fs::create_dir_all(target.join("mods")).unwrap();
     std::fs::rename(source.join("mods/sodium.jar"), target.join("mods/sodium.jar")).unwrap();
     let journal = ConversionJournal {
@@ -5521,5 +5525,581 @@ fn a_pack_update_without_room_for_its_copy_leaves_nothing_behind() {
             assert!(backup_files(&state, &registered.id).is_empty(), "no backup of an update that never began");
         }
         stage_pack_update_using(&state, &registered, 900 * MIB, &|_| Some(1000 * MIB)).unwrap();
+    });
+}
+
+#[test]
+fn aurora_vs01_copy_never_substitutes_the_active_folder_for_an_unavailable_owner() {
+    let (holder, state, pack) = named_pack_fixture();
+    write_version(Path::new(&pack.game_folder), &json!({"id": "1.21.1"}));
+    let unavailable = holder.path().join("Aurora");
+    fs::write(&unavailable, b"not a directory").unwrap();
+    state.update(|data| {
+        data.instances[0].game_folder = unavailable.display().to_string();
+        data.instances[0].game_directory = unavailable.join("versions/Pack").display().to_string();
+        Ok(())
+    }).unwrap();
+    let state = Arc::new(state);
+    let result = runtime().block_on(crate::instance_creation::copy_instance_inner(
+        &state, &pack.id, Some("AuroraCopy"),
+    ));
+    assert!(result.is_err());
+    assert!(!holder.path().join("game/versions/AuroraCopy").exists());
+    assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+}
+
+#[test]
+fn aurora_vs04_parked_mods_block_isolation_and_copy() {
+    use crate::resource_history::{Journal, history_root, journal_path, save_journal};
+    let (_holder, state, pack) = named_pack_fixture();
+    write_version(Path::new(&pack.game_folder), &json!({"id": "1.21.1"}));
+    let state = Arc::new(state);
+    let mods = Path::new(&pack.game_directory).join("mods");
+    let id = Uuid::new_v4().to_string();
+    let path = journal_path(&history_root(&mods).unwrap(), &id).unwrap();
+    let before = path.parent().unwrap().join("before");
+    fs::create_dir_all(&before).unwrap();
+    fs::write(before.join("Aurora.jar"), b"original").unwrap();
+    save_journal(&path, &Journal {
+        id, name: "Aurora".into(), status: "parking".into(),
+        created_at: chrono::Utc::now().to_rfc3339(), directory: mods.display().to_string(),
+        projects: vec!["Aurora".into()], before_exists: true,
+        before: collect_files(&before).unwrap(), after: vec![],
+    }).unwrap();
+    let pending = crate::errors::RESOURCE_RECOVERY_REQUIRED;
+    assert_eq!(crate::resource_transactions::require_no_resource_transaction(mods.parent().unwrap()).unwrap_err(), pending);
+    let isolation = crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false);
+    let copy = runtime().block_on(crate::instance_creation::copy_instance_inner(
+        &state, &pack.id, Some("Aurora"),
+    ));
+    assert_eq!(isolation.unwrap_err(), pending);
+    assert_eq!(copy.unwrap_err(), pending);
+    assert!(!mods.exists());
+}
+
+#[test]
+fn aurora_vs02_parked_child_protects_its_parent() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let live = Path::new(&pack.game_directory);
+    for folder in ["mods", "config"] {
+        fs::create_dir(live.join(folder)).unwrap();
+    }
+    fs::write(live.join("config/old.txt"), b"old").unwrap();
+    fs::write(live.join("mods/a.jar"), b"old").unwrap();
+    fs::write(live.join("Pack.json"), br#"{"id":"Pack","inheritsFrom":"Aurora"}"#).unwrap();
+    let parent = live.with_file_name("Aurora");
+    fs::create_dir(&parent).unwrap();
+    fs::write(parent.join("Aurora.json"), br#"{"id":"Aurora","inheritsFrom":"1.21.1"}"#).unwrap();
+    let record = build_version_instance("Aurora", "Aurora", &parent, &pack.game_folder, "vanilla", "").unwrap();
+    state.update(|data| { data.instances.push(record.clone()); Ok(()) }).unwrap();
+    blocking(&runtime(), move || {
+        let (stage, _) = c10_prepare_intent(&state, &pack);
+        fs::rename(&pack.game_directory, &stage.paths.previous).unwrap();
+        let profile = stage.paths.previous.join("Pack.json");
+        drop(stage);
+        fs::rename(&profile, profile.with_extension("saved")).unwrap();
+        let blocked = crate::instance_removal::delete_instance_inner(&state, &record.id, true, true);
+        assert_eq!(blocked.unwrap_err(), crate::errors::RESTORE_PENDING);
+        fs::rename(profile.with_extension("saved"), &profile).unwrap();
+        let result = crate::instance_removal::delete_instance_inner(&state, &record.id, true, true);
+        assert!(result.unwrap_err().contains("Pack"));
+        assert!(parent.is_dir());
+        recover_restore_inner(&state, &pack.id).unwrap();
+    });
+}
+
+#[test]
+fn aurora_vs05_named_creation_leaves_no_failed_folder_and_scans_as_isolated() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let root = Path::new(&pack.game_folder);
+    fs::create_dir_all(root.join("saves/Aurora")).unwrap();
+    let write = |id, loader| crate::instance_profiles::write_instance_profile(
+        &state, root, "Aurora", "1.21.1", id, loader,
+    );
+    assert!(write("Absent", "fabric").is_err());
+    let directory = root.join("versions/Aurora");
+    assert!(!directory.exists());
+    write("1.21.1", "vanilla").unwrap();
+    assert!(directory.join("mods").is_dir() && directory.join("saves").is_dir());
+    sync_version_instances(&state).unwrap();
+    let data = state.snapshot().unwrap();
+    assert!(data.instances.iter().find(|item| item.version_id == "Aurora").unwrap().isolated);
+}
+
+#[test]
+fn aurora_vs06_scan_retries_after_a_loader_switch() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let profile = Path::new(&pack.game_directory).join("Pack.json");
+    let vanilla = fs::read(&profile).unwrap();
+    let base = write_version(Path::new(&pack.game_folder), &json!({
+        "id": "1.21.1", "type": "release", "mainClass": "net.minecraft.client.main.Main", "libraries": []
+    }));
+    fs::write(base.join("1.21.1.jar"), b"client").unwrap();
+    fs::write(&profile, br#"{"id":"Pack","inheritsFrom":"1.21.1","mainClass":"loader.Main","libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}"#).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert_eq!(current(&state, &pack.id).loader, "fabric");
+    let mut switched = false;
+    sync_version_instances_using(&state, || {
+        if !switched {
+            fs::write(&profile, &vanilla).unwrap();
+            state.update(|data| {
+                data.instances[0].loader = "vanilla".into();
+                data.instances[0].loader_version.clear();
+                Ok(())
+            }).unwrap();
+            switched = true;
+        }
+    }).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert_eq!(current(&state, &pack.id).loader, "vanilla");
+}
+
+#[test]
+fn aurora_vs07_open_version_requires_an_existing_directory() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let lookup = || crate::game_folder_commands::registered_folder(&state, "version", Some("Pack"), None);
+    assert!(lookup().unwrap().is_dir());
+    let live = Path::new(&pack.game_directory);
+    fs::rename(live, live.with_file_name("Aurora")).unwrap();
+    assert!(lookup().is_err());
+    assert!(!live.exists());
+}
+
+#[test]
+fn aurora_vs08_restore_refuses_a_changed_inherited_loader() {
+    let (_holder, root, _, state) = conversion_fixture("Aurora", "1.21.1");
+    let parent = |build: &str| json!({
+        "id": "fabric-loader-0.16.9-1.21.1", "inheritsFrom": "1.21.1", "mainClass": "loader.Main",
+        "libraries": [{ "name": format!("net.fabricmc:fabric-loader:{build}") }]
+    });
+    write_version(&root, &parent("0.15.11"));
+    let folder = write_version(&root, &json!({ "id": "Aurora", "inheritsFrom": "fabric-loader-0.16.9-1.21.1" }));
+    let child = register(&state, build_version_instance(
+        "Aurora", "Aurora", &folder, &root.to_string_lossy(), "fabric", "0.15.11",
+    ).unwrap()).unwrap();
+    blocking(&runtime(), move || {
+        let backup = loader_switch_backup(&state, &child, &|_| None).unwrap();
+        write_version(&root, &parent("0.16.9"));
+        sync_version_instances(&state).unwrap();
+        assert_eq!(current(&state, &child.id).loader_version, "0.16.9");
+        let result = restore_inner(&state, &child.id, &backup.id);
+        assert_eq!(result.err().unwrap().code, "backup.loaderChanged");
+        assert_eq!(current(&state, &child.id).loader_version, "0.16.9");
+        write_version(&root, &parent("0.15.11"));
+        restore_inner(&state, &child.id, &backup.id).unwrap();
+    });
+}
+
+#[test]
+fn aurora_vs09_retry_detects_a_world_that_changed_since_the_first_copy() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let shared = Path::new(&pack.game_folder).join("saves/Aurora");
+    fs::create_dir_all(&shared).unwrap();
+    fs::write(shared.join("level.dat"), b"old").unwrap();
+    let isolated = Path::new(&pack.game_directory);
+    crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false).unwrap();
+    crate::instance_isolation::copy_shared_worlds(Path::new(&pack.game_folder), isolated).unwrap();
+    crate::instance_isolation::copy_shared_worlds(Path::new(&pack.game_folder), isolated).unwrap();
+    fs::write(shared.join("level.dat"), b"new").unwrap();
+    let result = crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, true, true);
+    assert_eq!(crate::errors::expected(result.unwrap_err()).code, "instance.worldCopyConflict");
+    assert!(!current(&state, &pack.id).isolated);
+    assert_eq!(fs::read(isolated.join("saves/Aurora/level.dat")).unwrap(), b"old");
+    assert_eq!(fs::read(shared.join("level.dat")).unwrap(), b"new");
+}
+
+#[test]
+fn aurora_vs10_managed_clone_keeps_the_source_owner() {
+    let holder = fixture_folder("Aurora");
+    let owner = holder.path().join("other");
+    let source = owner.join("instances/Aurora");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("options.txt"), b"Aurora").unwrap();
+    let mut original = backup_manifest("Aurora", &source, vec![]).instance;
+    original.game_folder = owner.display().to_string();
+    let state = Arc::new(fixture_state(holder.path(), &original));
+    let copy = runtime().block_on(crate::instance_creation::copy_instance_inner(
+        &state, &original.id, Some("AuroraClone"),
+    )).unwrap();
+    assert_eq!(copy.game_folder, original.game_folder);
+    assert!(owner.join("instances").join(copy.id).join("options.txt").is_file());
+}
+
+#[test]
+fn aurora_vs12_refresh_bounds_cross_folder_probes() {
+    let (holder, state, _) = named_pack_fixture();
+    let other = holder.path().join("Aurora");
+    for root in [holder.path().join("game"), other.clone()] {
+        for index in 0..12 {
+            write_version(&root, &json!({"id": format!("Aurora{index}"), "inheritsFrom": "1.21.1"}));
+        }
+    }
+    state.update(|data| {
+        data.config.normalize_game_folders();
+        data.config.game_directory = other.display().to_string();
+        data.config.normalize_game_folders();
+        Ok(())
+    }).unwrap();
+    sync_version_instances(&state).unwrap();
+    sync_version_instances_using(&state, || crate::models::FOLDER_PROBES.with(|count| count.set(0))).unwrap();
+    let probes = crate::models::FOLDER_PROBES.with(|count| count.get());
+    assert!(probes < 32, "{probes} cross-folder probes after scanning");
+    assert_eq!(state.snapshot().unwrap().instances.len(), 25);
+}
+
+#[test]
+fn aurora_vs13_cancel_a_version_copy_before_publication() {
+    let (_holder, state, pack) = named_pack_fixture();
+    write_version(Path::new(&pack.game_folder), &json!({"id": "1.21.1"}));
+    let state = Arc::new(state);
+    let worker = state.clone();
+    let root = crate::storage::configured_game_root(Path::new(&pack.game_folder)).unwrap();
+    crate::test_points::hook(&root.join("versions/Pack/Pack.json"), "entry", move || {
+        if let Some(task) = worker.control.list().first() {
+            worker.control.cancel(&task.id);
+        }
+    });
+    let result = runtime().block_on(crate::instance_creation::copy_instance_inner(
+        &state, &pack.id, Some("Aurora"),
+    ));
+    assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+    assert_eq!(state.control.list()[0].status, "cancelled");
+    assert!(!root.join("versions/Aurora").exists());
+    assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+}
+
+#[test]
+fn aurora_vs14_cancel_explicit_recovery_before_moving_files() {
+    let (_holder, state, paths, intent, before, after) = backup_intent_after_crash("Aurora", true);
+    let state = Arc::new(state);
+    blocking(&runtime(), move || {
+        let task = state.control.begin("restore", "test", "Aurora").unwrap();
+        let worker = state.clone();
+        let id = task.clone();
+        crate::test_points::hook(&paths.live.join("fixture"), "entry", move || worker.control.cancel(&id));
+        let result = recover_restore_inner(&state, &intent.before.id);
+        assert!(result.is_err());
+        assert_eq!(collect_files(&paths.live).unwrap(), after.files);
+        assert_eq!(collect_files(&paths.previous).unwrap(), before.files);
+        assert!(read_intent(&backup_folder(&state, "test").unwrap()).unwrap().is_some());
+        state.control.finish(&task, Some(crate::downloads::CANCELLED));
+        recover_restore_inner(&state, &intent.before.id).unwrap();
+    });
+}
+
+#[test]
+fn aurora_vs14_cancel_during_final_archive_inventory() {
+    let holder = fixture_folder("Aurora");
+    let source = holder.path().join("source");
+    let files = place(&source, b"Aurora");
+    let state = Arc::new(fixture_state(holder.path(), &Instance::default()));
+    let output = holder.path().join("Aurora.zip");
+    blocking(&runtime(), move || {
+        let task = state.control.begin("backup", "test", "Aurora").unwrap();
+        let worker = state.clone();
+        crate::test_points::hook(&source.join("fixture"), "entry", move || worker.control.cancel(&task));
+        let result = write_archive_controlled(&source, &output, &files, "manifest.json", b"{}", Some(&state));
+        assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+        assert!(!output.exists());
+    });
+}
+
+#[test]
+fn aurora_vs15_startup_reclaims_only_owned_partial_archives() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let folder = backup_folder(&state, &pack.id).unwrap();
+    fs::create_dir_all(&folder).unwrap();
+    let id = Uuid::new_v4();
+    let partial = folder.join(format!(".launcher-export-{id}.part"));
+    let keep = [folder.join(format!("{id}.zip")), folder.join(".launcher-export-Aurora.part"),
+        folder.join(format!(".launcher-export-{}.part", id.simple()))];
+    fs::write(&partial, b"partial").unwrap();
+    for path in &keep {
+        fs::write(path, b"keep").unwrap();
+    }
+    crate::pack_cleanup::cleanup_stale_pack_staging_at_startup(&state);
+    assert!(!partial.exists());
+    assert!(keep.iter().all(|path| path.is_file()));
+}
+
+#[test]
+fn aurora_vs16_cancel_pack_staging_discards_only_its_own_backup() {
+    let (_holder, live, record, state) = c10_setup("Aurora");
+    let state = Arc::new(state);
+    blocking(&runtime(), move || {
+        let kept = backup_inner(&state, &record).unwrap();
+        let task = state.control.begin("modpack", "test", "Aurora").unwrap();
+        let worker = state.clone();
+        crate::test_points::hook(&live, "backup", move || worker.control.cancel(&task));
+        let result = stage_pack_update(&state, &record, 0);
+        assert!(result.is_err());
+        assert_eq!(backup_files(&state, &record.id), [format!("{}.zip", kept.id)]);
+    });
+}
+
+#[test]
+fn aurora_vs11_refresh_finishes_only_a_confirmed_managed_deletion() {
+    let (holder, live, record, state) = c10_setup("Aurora");
+    let parent = live.parent().unwrap();
+    state.update(|data| {
+        data.instances[0].game_folder = data.config.game_directory.clone();
+        data.instances.push(Instance {
+            id: "Aurora".into(), name: "Aurora".into(), kind: "managed".into(),
+            game_directory: parent.join("Aurora").display().to_string(),
+            game_folder: data.config.game_directory.clone(), ..Default::default()
+        });
+        Ok(())
+    }).unwrap();
+    crate::test_points::hook(&live, "instance-removed", || panic!("interrupted before saving"));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::instance_removal::delete_instance_inner(&state, &record.id, true, true)
+    }));
+    assert!(interrupted.is_err() && !live.exists());
+    let saved: Persisted = serde_json::from_slice(&fs::read(state.data_dir.join("state.json")).unwrap()).unwrap();
+    let data_dir = state.data_dir.clone();
+    drop(state);
+    let restart = |data| LauncherState::test_fixture(data_dir.clone(), data, crate::storage::test_client());
+    let state = restart(saved.clone());
+    let offline = holder.path().join("offline");
+    fs::rename(parent, &offline).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert_eq!(state.snapshot().unwrap().instances.len(), 2);
+    fs::rename(&offline, parent).unwrap();
+    sync_version_instances(&state).unwrap();
+    let remaining = state.snapshot().unwrap().instances;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, "Aurora");
+    drop(state);
+
+    // A replacement at the same path is never removed by recovery.
+    fs::create_dir(&live).unwrap();
+    let state = restart(saved);
+    sync_version_instances(&state).unwrap();
+    assert_eq!(state.snapshot().unwrap().instances.len(), 2);
+    assert!(live.is_dir());
+}
+
+#[test]
+fn aurora_review1_rejects_colliding_ids_before_saving_either_root() {
+    let (holder, state, pack) = named_pack_fixture();
+    let other = holder.path().join("Aurora");
+    let second = write_version(&other, &json!({"id":"Pack","inheritsFrom":"1.21.1"}));
+    state.update(|data| {
+        data.instances.clear();
+        data.config.game_folders.clear();
+        data.config.game_directory.clone_from(&pack.game_folder);
+        data.config.normalize_game_folders();
+        data.config.game_directory = other.display().to_string();
+        data.config.normalize_game_folders();
+        assert_eq!(data.config.game_folder_roots().len(), 2);
+        Ok(())
+    }).unwrap();
+    // Model the IDs of two case-distinct roots on a case-sensitive volume
+    // while keeping two physically distinct directories on ordinary Windows.
+    let alias = pack.game_folder.to_ascii_uppercase();
+    assert_eq!(version_instance_id(&alias, "Pack"), pack.id);
+    let scan = || crate::instance_scan::scan_folders_once(
+        &state, &mut || {}, |_, name| version_instance_id(&alias, name),
+    );
+    assert!(scan().is_err());
+    assert!(state.snapshot().unwrap().instances.is_empty());
+    register_version_instance(&state, pack.clone()).unwrap();
+    assert!(scan().is_err());
+    let mut conflicting = build_version_instance(
+        "Pack", "Pack", &second, &other.display().to_string(), "vanilla", "",
+    ).unwrap();
+    conflicting.id.clone_from(&pack.id);
+    assert!(register_version_instance(&state, conflicting.clone()).is_err());
+    assert_eq!(current(&state, &pack.id).game_folder, pack.game_folder);
+    state.update(|data| { data.instances.push(conflicting); Ok(()) }).unwrap();
+    assert!(crate::instance_removal::delete_instance_inner(&state, &pack.id, true, true).is_err());
+    assert_eq!(state.snapshot().unwrap().instances.len(), 2);
+    assert!(second.join("Pack.json").exists());
+    assert!(Path::new(&pack.game_directory).join("Pack.json").exists());
+}
+
+#[test]
+fn aurora_review2_recreated_name_survives_restart_as_isolated() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let root = Path::new(&pack.game_folder);
+    fs::create_dir_all(root.join("saves/Aurora")).unwrap();
+    crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false).unwrap();
+    fs::rename(&pack.game_directory, root.join("removed")).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert!(current(&state, &pack.id).folder_missing_since.is_some());
+    crate::instance_profiles::write_instance_profile(&state, root, "Pack", "1.21.1", "1.21.1", "vanilla").unwrap();
+    // The launcher exits before registration.
+    let data_dir = state.data_dir.clone();
+    let saved = serde_json::from_slice(&fs::read(data_dir.join("state.json")).unwrap()).unwrap();
+    drop(state);
+    let state = LauncherState::test_fixture(data_dir, saved, crate::storage::test_client());
+    sync_version_instances(&state).unwrap();
+    let recovered = current(&state, &pack.id);
+    assert!(recovered.isolated);
+    assert_eq!(Path::new(&recovered.game_directory), Path::new(&pack.game_directory));
+    crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert!(!current(&state, &pack.id).isolated);
+}
+
+#[test]
+fn aurora_review3_parked_child_protects_unicode_parent_alias() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let root = Path::new(&pack.game_folder);
+    let parent = write_version(root, &json!({"id":"Äther", "inheritsFrom":"1.21.1"}));
+    let alias = if parent.with_file_name("äther").is_dir() { "äther" } else { "Äther" };
+    write_version(root, &json!({"id":"Pack", "inheritsFrom":alias}));
+    let record = build_version_instance("Äther", "Äther", &parent, &pack.game_folder, "vanilla", "").unwrap();
+    register_version_instance(&state, record.clone()).unwrap();
+    let live = Path::new(&pack.game_directory);
+    for file in ["mods/a.jar", "config/old.txt"] {
+        fs::create_dir_all(live.join(file).parent().unwrap()).unwrap();
+        fs::write(live.join(file), b"old").unwrap();
+    }
+    blocking(&runtime(), move || {
+        let (stage, _) = c10_prepare_intent(&state, &pack);
+        fs::rename(&pack.game_directory, &stage.paths.previous).unwrap();
+        drop(stage);
+        let result = crate::instance_removal::delete_instance_inner(&state, &record.id, true, true);
+        assert!(result.unwrap_err().contains("Pack"));
+        assert!(parent.is_dir());
+        recover_restore_inner(&state, &pack.id).unwrap();
+    });
+}
+
+#[test]
+fn aurora_review4_recorded_build_does_not_supply_an_inherited_library() {
+    let (_holder, root, _, state) = conversion_fixture("Aurora", "1.21.1");
+    let parent = |build: &str| json!({
+        "id":"AuroraParent", "inheritsFrom":"1.21.1", "mainClass":"loader.Main",
+        "libraries":[{"name":format!("net.fabricmc:fabric-loader:{build}")}]
+    });
+    write_version(&root, &parent("0.15.11"));
+    let mut profile = json!({"id":"Aurora", "inheritsFrom":"AuroraParent",
+        "launcherMetadata":{"loader":"fabric","loaderVersion":"0.15.11"}});
+    let folder = write_version(&root, &profile);
+    let child = register(&state, build_version_instance(
+        "Aurora", "Aurora", &folder, &root.to_string_lossy(), "fabric", "0.15.11",
+    ).unwrap()).unwrap();
+    blocking(&runtime(), move || {
+        let backup = loader_switch_backup(&state, &child, &|_| None).unwrap();
+        profile["libraries"] = parent("0.15.11")["libraries"].clone();
+        write_version(&root, &profile);
+        let embedded = loader_switch_backup(&state, &child, &|_| None).unwrap();
+        write_version(&root, &parent("0.16.9"));
+        assert_eq!(restore_inner(&state, &child.id, &backup.id).err().unwrap().code, "backup.loaderChanged");
+        restore_inner(&state, &child.id, &embedded.id).unwrap();
+    });
+}
+
+#[test]
+fn aurora_review5_scan_during_failed_loader_commit_preserves_vanilla() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let root = Path::new(&pack.game_folder);
+    write_version(root, &json!({"id":"1.21.1","mainClass":"net.minecraft.client.main.Main","libraries":[]}));
+    write_version(root, &json!({"id":"AuroraFabric","inheritsFrom":"1.21.1","mainClass":"loader.Main",
+        "libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}));
+    let path = root.join("versions/Pack/Pack.json");
+    let original = fs::read(&path).unwrap();
+    let result = apply_instance_loader_update_using(
+        &state, &pack.id, "AuroraFabric", "fabric", "0.16.9",
+        &crate::loader_parents::LoaderParents::default(), || {
+            assert!(state.snapshot().unwrap().pending_loader_switches.contains_key(&pack.id));
+            sync_version_instances(&state).unwrap();
+            state.set_closing(true);
+        },
+    );
+    assert_eq!(result.unwrap_err(), "Launcher is closing");
+    state.set_closing(false);
+    assert_eq!(fs::read(path).unwrap(), original);
+    state.update(|data| { recover_loader_switches(data); Ok(()) }).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert_eq!(current(&state, &pack.id).loader, "vanilla");
+}
+
+#[test]
+fn aurora_review6_installer_preserves_a_parked_childs_loader_parent() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let root = PathBuf::from(&pack.game_folder);
+    let profile = |build: &str| json!({
+        "id":"AuroraParent", "inheritsFrom":"1.21.1", "mainClass":"loader.Main",
+        "launcherMetadata":{"loader":"fabric","loaderVersion":build},
+        "libraries":[{"name":format!("net.fabricmc:fabric-loader:{build}")}]
+    });
+    let parent = write_version(&root, &profile("0.15.11")).join("AuroraParent.json");
+    let original = fs::read(&parent).unwrap();
+    write_version(&root, &json!({"id":"AuroraMiddle", "inheritsFrom":"AuroraParent"}));
+    write_version(&root, &json!({"id":"Pack", "inheritsFrom":"AuroraMiddle"}));
+    let live = Path::new(&pack.game_directory);
+    for file in ["mods/a.jar", "config/old.txt"] {
+        fs::create_dir_all(live.join(file).parent().unwrap()).unwrap();
+        fs::write(live.join(file), b"old").unwrap();
+    }
+    blocking(&runtime(), move || {
+        let (stage, _) = c10_prepare_intent(&state, &pack);
+        fs::rename(&pack.game_directory, &stage.paths.previous).unwrap();
+        drop(stage);
+        let install = |build| crate::loader_profiles::write_profile(&state, &root, &profile(build));
+        install("0.15.11").unwrap();
+        assert_eq!(install("0.16.9").unwrap_err(), crate::errors::RESTORE_PENDING);
+        assert_eq!(fs::read(&parent).unwrap(), original);
+        recover_restore_inner(&state, &pack.id).unwrap();
+        install("0.16.9").unwrap();
+    });
+}
+
+#[test]
+fn aurora_review7_cancel_after_copy_verification_prevents_publication() {
+    let (_holder, state, pack) = named_pack_fixture();
+    write_version(Path::new(&pack.game_folder), &json!({"id":"1.21.1"}));
+    let state = Arc::new(state);
+    let worker = state.clone();
+    let root = crate::storage::configured_game_root(Path::new(&pack.game_folder)).unwrap();
+    let destination = root.join("versions/Aurora");
+    crate::test_points::hook(&destination, "copy-publish", move || {
+        worker.control.cancel(&worker.control.list()[0].id);
+    });
+    let result = runtime().block_on(crate::instance_creation::copy_instance_inner(
+        &state, &pack.id, Some("Aurora"),
+    ));
+    assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+    assert!(!destination.exists());
+    assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+}
+
+#[test]
+fn aurora_review7_cancel_after_archive_verification_prevents_publication() {
+    let holder = fixture_folder("Aurora");
+    let source = holder.path().join("source");
+    let files = place(&source, b"Aurora");
+    let state = Arc::new(fixture_state(holder.path(), &Instance::default()));
+    let output = holder.path().join("Aurora.zip");
+    blocking(&runtime(), move || {
+        let task = state.control.begin("backup", "test", "Aurora").unwrap();
+        let worker = state.clone();
+        crate::test_points::hook(&output, "archive-publish", move || worker.control.cancel(&task));
+        let result = write_archive_controlled(&source, &output, &files, "manifest.json", b"{}", Some(&state));
+        assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+        assert!(!output.exists());
+    });
+}
+
+#[test]
+fn aurora_review7_cancel_after_first_hash_chunk_stops_before_the_second() {
+    let holder = fixture_folder("Aurora");
+    let path = holder.path().join("Aurora.bin");
+    fs::write(&path, vec![42; 512 * 1024]).unwrap();
+    let state = Arc::new(fixture_state(holder.path(), &Instance::default()));
+    blocking(&runtime(), move || {
+        let task = state.control.begin("backup", "test", "Aurora").unwrap();
+        let worker = state.clone();
+        let again = path.clone();
+        crate::test_points::hook(&path, "hash-chunk", move || {
+            worker.control.cancel(&task);
+            crate::test_points::hook(&again, "hash-chunk", || panic!("hashed another chunk"));
+        });
+        let result = crate::storage::sha256_with_checkpoint(&path, state.control.blocking_checkpoint());
+        crate::test_points::HOOKS.lock().unwrap().retain(|(file, _, _)| file != &path);
+        assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
     });
 }

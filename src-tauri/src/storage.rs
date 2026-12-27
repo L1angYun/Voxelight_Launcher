@@ -566,10 +566,17 @@ pub(crate) fn take_profile_reads() -> Vec<PathBuf> {
 }
 
 pub(crate) fn sha256(path: &Path) -> Result<String, String> {
+    sha256_with_checkpoint(path, || Ok(()))
+}
+
+pub(crate) fn sha256_with_checkpoint(
+    path: &Path, checkpoint: impl Fn() -> Result<(), String>,
+) -> Result<String, String> {
     let mut file = fs::File::open(path).map_err(|e| format!("无法读取实例文件：{e}"))?;
     let mut hash = Sha256::new();
     let mut buffer = [0_u8; 128 * 1024];
     loop {
+        checkpoint()?;
         let count = file
             .read(&mut buffer)
             .map_err(|e| format!("读取实例文件失败：{e}"))?;
@@ -577,6 +584,8 @@ pub(crate) fn sha256(path: &Path) -> Result<String, String> {
             break;
         }
         hash.update(&buffer[..count]);
+        #[cfg(test)]
+        crate::test_points::at(path, "hash-chunk");
     }
     Ok(format!("{:x}", hash.finalize()))
 }
