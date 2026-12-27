@@ -1498,7 +1498,7 @@ pub(crate) async fn import_launcher_source_inner(
         size: profile.len() as u64,
         sha256: crate::storage::sha256_bytes(&profile),
     });
-    crate::file_inventory::verify_staged_files(owned_stage.path(), &expected)?;
+    crate::file_inventory::verify_staged_files_controlled(state, owned_stage.path(), expected).await?;
     crate::file_inventory::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
     crate::instance_profiles::prepare_isolated_folders(owned_stage.path())?;
     state.control.checkpoint().await?;

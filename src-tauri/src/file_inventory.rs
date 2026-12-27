@@ -31,7 +31,24 @@ pub(crate) fn sync_checkpoint(state: &LauncherState) -> Result<(), String> {
 /// inventoried. A cleanup, a failed write or an external deletion between the
 /// inventory and the rename must abort before the folder is published.
 pub(crate) fn verify_staged_files(stage: &Path, expected: &[FileRecord]) -> Result<(), String> {
-    let actual = collect_files_controlled(stage, None)?;
+    verify_inventory(collect_files_controlled(stage, None)?, expected)
+}
+
+pub(crate) async fn verify_staged_files_controlled(
+    state: &LauncherState,
+    stage: &Path,
+    expected: Vec<FileRecord>,
+) -> Result<(), String> {
+    let stage = stage.to_owned();
+    let checkpoint = state.control.blocking_checkpoint();
+    tokio::task::spawn_blocking(move || {
+        let actual = collect_with_checkpoint(&stage, InventoryScope::All, &checkpoint)?;
+        verify_inventory(actual, &expected)?;
+        checkpoint()
+    }).await.map_err(|error| error.to_string())?
+}
+
+fn verify_inventory(actual: Vec<FileRecord>, expected: &[FileRecord]) -> Result<(), String> {
     let actual: BTreeMap<String, &FileRecord> = actual
         .iter()
         .map(|record| (record.relative.to_lowercase(), record))

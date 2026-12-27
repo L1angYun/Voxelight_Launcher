@@ -485,13 +485,13 @@ async fn import_inner(
     // turn into a successful registration with silently missing mods.
     let profile_relative = format!("{folder}.json");
     let profile = fs::read(safe_join(stage, &profile_relative)?).map_err(|e| e.to_string())?;
-    let mut expected_inventory = inventory.clone();
+    let mut expected_inventory = inventory;
     expected_inventory.push(crate::file_inventory::FileRecord {
         relative: profile_relative,
         size: profile.len() as u64,
         sha256: crate::storage::sha256_bytes(&profile),
     });
-    crate::file_inventory::verify_staged_files(stage, &expected_inventory)?;
+    crate::file_inventory::verify_staged_files_controlled(state, stage, expected_inventory).await?;
     crate::file_inventory::require_staged_file(stage, &format!("{folder}.json"))?;
     crate::file_inventory::require_staged_file(stage, ".launcher-pack.json")?;
     crate::instance_profiles::prepare_isolated_folders(stage)?;
@@ -603,13 +603,13 @@ async fn import_personal_backup(
     let profile_relative = format!("{folder}.json");
     let profile = fs::read(safe_join(owned_stage.path(), &profile_relative)?)
         .map_err(|e| e.to_string())?;
-    let mut expected_backup = backed_up_files.clone();
+    let mut expected_backup = backed_up_files;
     expected_backup.push(crate::file_inventory::FileRecord {
         relative: profile_relative,
         size: profile.len() as u64,
         sha256: crate::storage::sha256_bytes(&profile),
     });
-    crate::file_inventory::verify_staged_files(owned_stage.path(), &expected_backup)?;
+    crate::file_inventory::verify_staged_files_controlled(state, owned_stage.path(), expected_backup).await?;
     crate::file_inventory::require_staged_file(owned_stage.path(), &format!("{folder}.json"))?;
     crate::instance_profiles::prepare_isolated_folders(owned_stage.path())?;
     let mut instance = crate::instance_scan::build_version_instance(

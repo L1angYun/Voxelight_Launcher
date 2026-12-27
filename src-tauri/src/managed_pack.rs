@@ -239,6 +239,8 @@ pub(crate) fn hashes_controlled(
         size += n as u64;
         a.update(&buffer[..n]);
         b.update(&buffer[..n]);
+        #[cfg(test)]
+        crate::test_points::at(path, "pack-hash-chunk");
         if let Some(hash) = &mut sha256 {
             hash.update(&buffer[..n]);
         }

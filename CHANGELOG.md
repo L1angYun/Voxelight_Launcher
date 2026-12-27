@@ -25,7 +25,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Installing a modpack or loader no longer shows completion while its dependencies are still being installed.
 - The Downloads window stays responsive while the launcher saves a pause or cancellation to disk.
 - You can start another installation while a finished modpack waits for its icon.
-- Pause and Cancel now work while the launcher checks and copies cached modpack files.
+- Pause and Cancel now work while the launcher copies cached modpack files and during the final check before an import finishes.
 - Cancelling a shared pack preview now stops the file scan, even while it checks a large world.
 - Cancelling a Minecraft installation now stops the final client file check or copy, even when the file is already installed.
 - Imported packs stay visible in the Library when another instance still refers to a missing loader folder with the same name.

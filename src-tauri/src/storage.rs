@@ -585,6 +585,8 @@ pub(crate) fn sha256_controlled(
             break;
         }
         hash.update(&buffer[..count]);
+        #[cfg(test)]
+        crate::test_points::at(path, "sha256-chunk");
     }
     Ok(format!("{:x}", hash.finalize()))
 }

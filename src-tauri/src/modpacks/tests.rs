@@ -982,8 +982,8 @@ fn imports_install_into_named_version_folders_with_verified_profiles() {
     assert!(body.contains("pack_staging_directory("), "staging is outside versions/");
     assert!(body.contains("import_folder_name("));
     assert!(body.contains("write_instance_profile_at("));
-    assert!(body.contains("verify_staged_files("), "the inventory is verified before publish");
-    assert!(body.find("verify_staged_files(").unwrap() < body.find("publish_stage(&mut owned_stage, &final_dir)").unwrap());
+    assert!(body.contains("verify_staged_files_controlled("), "the inventory is verified before publish");
+    assert!(body.find("verify_staged_files_controlled(").unwrap() < body.find("publish_stage(&mut owned_stage, &final_dir)").unwrap());
     assert!(body.contains("build_version_instance("));
     assert!(body.contains("register_version_instance("));
     let (_, personal) = source.split_once("async fn import_personal_backup(").unwrap();
@@ -4011,7 +4011,10 @@ fn aurora_preview_cancelled_during_inventory_without_mods_stops() {
     let root = Path::new(&instance.game_directory);
     let task = state.control.begin("export", &instance.id, "Aurora").unwrap();
     let cancel = state.clone();
-    hook(&root.join("saves/Example/level.dat"), "entry", move || cancel.control.cancel(&task));
+    let file = root.join("saves/Example/level.dat");
+    fs::write(&file, vec![7; 384 * 1024]).unwrap();
+    hook(&file, "sha256-chunk", move || cancel.control.cancel(&task));
+    hook(&file, "sha256-chunk", || panic!("continued hashing the world after cancellation"));
     let result = block_on(build_shared_export_plan(&state, &instance, root, Default::default()));
     assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
 }
@@ -4022,14 +4025,16 @@ fn aurora_cancelled_cache_hit_does_not_stage_a_file() {
     let state = import_fixture(holder.path());
     let directory = state.data_dir.join("pack-cache");
     fs::create_dir_all(&directory).unwrap();
-    let bytes = b"Aurora";
+    let bytes = &vec![7u8; 384 * 1024];
     let sha512 = format!("{:x}", Sha512::digest(bytes));
     let cache = directory.join(format!("{sha512}.bin"));
     fs::write(&cache, bytes).unwrap();
     let expected = BTreeMap::from([("sha512".to_owned(), sha512)]);
     let target = holder.path().join("game/versions/Aurora/mods/a.jar");
     let task = state.control.begin("modpack", "Aurora", "Aurora").unwrap();
-    state.control.cancel(&task);
+    let cancel = state.clone();
+    hook(&cache, "pack-hash-chunk", move || cancel.control.cancel(&task));
+    hook(&cache, "pack-hash-chunk", || panic!("continued hashing the cache after cancellation"));
     let result = block_on(fetch_verified(&state, &[], &target, bytes.len() as u64, &expected));
     assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
     assert!(!target.exists() && cache.is_file());
@@ -4058,4 +4063,34 @@ fn aurora_late_icon_cannot_attach_to_a_replacement() {
     block_on(keep_project_icon(&state, &mut result, Some(request)));
     assert!(state.snapshot().unwrap().instances[0].icon_path.is_none());
     assert!(!dir.join("icon.png").exists());
+}
+
+#[test]
+fn aurora_final_pack_inventory_stops_on_the_first_cancelled_chunk() {
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(fixture.path());
+    let game = fixture.path().join("game");
+    let archive = fixture.path().join("Aurora.mrpack");
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Aurora",
+        "files": [], "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}
+    });
+    write_zip_entries(&archive, &[
+        ("modrinth.index.json", index.to_string().as_bytes()),
+        ("overrides/config/large.dat", &vec![7; 384 * 1024]),
+    ]);
+    let task = state.control.begin("modpack", "Aurora", "Aurora").unwrap();
+    let cancel = state.clone();
+    let root = game.clone();
+    set_import_install(move |deps| {
+        let stage = fs::read_dir(root.join(PACK_STAGING_DIRECTORY)).unwrap()
+            .flatten().map(|entry| entry.path()).find(|path| path.is_dir()).unwrap();
+        let file = stage.join("config/large.dat");
+        hook(&file, "sha256-chunk", move || cancel.control.cancel(&task));
+        hook(&file, "sha256-chunk", || panic!("continued verifying after cancellation"));
+        import_fabric_install(root)(deps)
+    });
+    let result = block_on(import_inner(None, &state, &archive, None, None, false, None));
+    assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+    assert!(!game.join("versions/Aurora").exists());
 }
