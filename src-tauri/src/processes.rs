@@ -373,7 +373,12 @@ fn recover_games_once(app: &AppHandle, state: &Arc<LauncherState>) -> bool {
     }, |id, pid, process| {
         let (app, state) = (app.clone(), state.clone());
         tauri::async_runtime::spawn(async move {
-            finish_game(&app, &state, &id, pid, process.wait().await, None, None, None);
+            let exit = process.wait().await;
+            let at = Instant::now();
+            tauri::async_runtime::spawn_blocking(move || {
+                state.games.mark_exited(&id, at);
+                finish_game(&app, &state, &id, pid, exit, None, None, None);
+            });
         });
     })
 }

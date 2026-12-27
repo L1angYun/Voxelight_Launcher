@@ -1126,9 +1126,12 @@ pub(crate) async fn launch_prepared(
         let exited_at = std::time::Instant::now();
         let finalizing = output.exiting();
         drop(watcher);
-        state_for_exit.games.mark_exited(&id_for_exit, exited_at);
+        let mark = state_for_exit.games.record_exit(id_for_exit.clone(), exited_at);
         let elapsed = exited_at.saturating_duration_since(started);
         let mut status = drain_game_output(running, readers, output, writer).await;
+        if let Err(error) = mark.await {
+            eprintln!("[voxelight/game] could not record exit time: {error}");
+        }
         // Final writes for one game must not occupy a pipe reader's runtime
         // thread for another game. Keep the close guard through publication.
         tauri::async_runtime::spawn_blocking(move || {
@@ -1232,6 +1235,35 @@ async fn drain_game_output(
 mod output_tests {
     use super::*;
     use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn aurora_exit_during_a_stalled_checkpoint_keeps_the_only_pipe_worker_free() {
+        let games = Arc::new(crate::running_games::GameRegistry::default());
+        games.fixture_running_directory(std::path::Path::new(r"D:\Aurora\Game"), None);
+        let (locked, ready) = std::sync::mpsc::channel();
+        let (sent, wait) = std::sync::mpsc::channel();
+        let registry = games.clone();
+        let checkpoint = std::thread::spawn(move || {
+            let _guard = registry.games.lock().unwrap();
+            locked.send(()).unwrap();
+            wait.recv_timeout(Duration::from_secs(3)).is_ok()
+        });
+        ready.recv().unwrap();
+        let at = std::time::Instant::now();
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            let (mut source, mut pipe) = tokio::io::duplex(32);
+            let producer = tokio::spawn(async move {
+                source.write_all(&vec![b'x'; 128 * 1024]).await.unwrap();
+                let _ = sent.send(());
+            });
+            let reader = tokio::spawn(async move { tokio::io::copy(&mut pipe, &mut tokio::io::sink()).await.unwrap() });
+            games.record_exit("fixture-canonical-game".into(), at).await.unwrap();
+            producer.await.unwrap();
+            assert_eq!(reader.await.unwrap(), 128 * 1024);
+        });
+        assert!(checkpoint.join().unwrap(), "exit stalled the pipe reader");
+        assert_eq!(games.games.lock().unwrap()["fixture-canonical-game"].exited_at, Some(at));
+    }
 
     #[test]
     fn aurora_a_stalled_registration_allows_a_full_pipe_to_drain_on_one_worker() {

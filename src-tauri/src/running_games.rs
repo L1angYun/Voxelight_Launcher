@@ -56,6 +56,13 @@ pub struct GameRegistry {
 }
 
 impl GameRegistry {
+    // Checkpoint storage may hold the registry lock. Start this alongside
+    // the pipe drain and carry the time the watcher observed, even if delayed.
+    pub(crate) fn record_exit(self: &Arc<Self>, id: String, at: Instant) -> tokio::task::JoinHandle<()> {
+        let registry = self.clone();
+        tokio::task::spawn_blocking(move || registry.mark_exited(&id, at))
+    }
+
     pub(crate) fn mark_exited(&self, game_id: &str, at: Instant) {
         if let Some(game) = self.games.lock().unwrap_or_else(|e| e.into_inner()).get_mut(game_id) {
             game.exited_at.get_or_insert(at);
