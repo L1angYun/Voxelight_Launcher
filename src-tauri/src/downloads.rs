@@ -134,6 +134,9 @@ pub struct DownloadJob {
     pub result_game_folder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pack_installation: Option<PackInstallation>,
+    // A digest of the resolved resource path and registration, never a path supplied by the UI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resource_destination: Option<String>,
     #[serde(skip)]
     pack_deferred: bool,
     pub status: String,
@@ -243,6 +246,16 @@ fn retry_plan(job: &DownloadJob, jobs: &[DownloadJob]) -> Result<RetryRequest, &
     if job.superseded == Some(true) || jobs.iter().any(|other| other.retried_from.as_deref() == Some(job.id.as_str())) {
         return Err(ALREADY_RETRIED);
     }
+    let request = retry_payload(job)?;
+    if matches!(&request, RetryRequest::Resource { request } if matches!(request.target, ResourceTarget::Existing { .. }))
+        && job.resource_destination.is_none()
+    {
+        return Err(RETRY_UNSUPPORTED);
+    }
+    Ok(request)
+}
+
+fn retry_payload(job: &DownloadJob) -> Result<RetryRequest, &'static str> {
     // Rows from before payloads were recorded: an install is retried by its target.
     let request = match job.retry_request() {
         Some(request) => request,
@@ -516,6 +529,7 @@ fn snapshot_of(state: &Scheduler) -> DownloadSnapshot {
             payload.remove("gameFolder");
         }
         task.pack_installation = None;
+        task.resource_destination = None;
         task.superseded = None; // The journal flag is private to the scheduler.
         task.inherited_parts.clear();
         task.cause = task.error.as_deref().map(crate::errors::expected).filter(|cause| cause.code != "internal.unexpected");
@@ -551,6 +565,9 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         display_target: job.display_target.map(str::to_owned),
         result_instance_id: None,
         pack_installation: None,
+        resource_destination: job.retried_from.as_ref()
+            .and_then(|parent| state.jobs.iter().find(|row| &row.id == parent))
+            .and_then(|row| row.resource_destination.clone()),
         pack_deferred: false,
         result_game_folder: None,
         status: if job.start_now { "running" } else { "queued" }.into(),
@@ -895,6 +912,25 @@ impl DownloadControl {
         state.jobs.iter().find(|job| job.id == id)?.retry_request()
     }
 
+    /// Called under the operation lock. Bind a new installation once, including
+    /// the conversion from Create. A retry without a verifiable binding must
+    /// go back through target selection, even if the folder name still matches.
+    pub(crate) fn bind_resource_destination(
+        &self, id: &str, destination: String, created: Option<ResourceRequest>,
+    ) -> Result<(), String> {
+        self.mutate(true, |state| {
+            let job = state.jobs.iter_mut().find(|job| job.id == id)?;
+            if let Some(request) = created {
+                job.retry = Some(RetryRequest::Resource { request }.stored());
+            } else if job.retried_from.is_some() && job.resource_destination.as_ref() != Some(&destination) {
+                job.retry = None;
+                return Some(Err(RETRY_UNSUPPORTED.to_owned()));
+            }
+            job.resource_destination = Some(destination);
+            Some(Ok(()))
+        }).ok_or(RETRY_UNSUPPORTED)?
+    }
+
     /// Replaces (or clears) the payload, e.g. once "latest" is resolved, or when
     /// a failure kept files that a second run would duplicate.
     pub(crate) fn set_retry(&self, id: &str, request: Option<RetryRequest>) {
@@ -998,7 +1034,8 @@ impl DownloadControl {
         jobs.iter()
             .filter(|job| job.status == "failed" && job.retryable)
             .filter_map(|job| {
-                let request = retry_plan(job, &jobs).ok()?;
+                // Eligibility was computed on the private job before redaction.
+                let request = retry_payload(job).ok()?;
                 Some((job.clone(), (job.id.clone(), request.digest())))
             })
             .unzip()
@@ -1652,6 +1689,29 @@ impl DownloadControl {
         }).await
     }
 
+    /// Atomically leave the cancellable phase before spawning or publishing.
+    /// A pause requires a fresh preflight after the task resumes.
+    pub(crate) fn claim_start(&self, task_id: &str, paused: &mut bool) -> Result<(), String> {
+        let state = self.scheduler.lock().map_err(|_| CANCELLED)?;
+        if state.active.as_deref() != Some(task_id) {
+            return Err(CANCELLED.into());
+        }
+        let task = state.live.get(task_id).ok_or(CANCELLED)?;
+        // Lumen can also cancel independently of the scheduler lock.
+        if task.signal.send_if_modified(|current| {
+            *paused = *current == RunSignal::Paused;
+            if *current != RunSignal::Ready {
+                return false;
+            }
+            *current = RunSignal::Starting;
+            true
+        }) {
+            Ok(())
+        } else {
+            Err(CANCELLED.into())
+        }
+    }
+
     /// Keep the task cancellable during final verification and account admission.
     /// Claim once, immediately before spawn. A pause repeats the checks on resume.
     pub(crate) async fn start_game_checked<T>(
@@ -1665,24 +1725,7 @@ impl DownloadControl {
             let mut paused = false;
             let result = verify(&mut || {
                 self.check_spawn(task_id)?;
-                let state = self.scheduler.lock().map_err(|_| CANCELLED)?;
-                if state.active.as_deref() != Some(task_id) {
-                    return Err(CANCELLED.into());
-                }
-                let task = state.live.get(task_id).ok_or(CANCELLED)?;
-                // Lumen can also cancel independently of the scheduler lock.
-                if task.signal.send_if_modified(|current| {
-                    paused = *current == RunSignal::Paused;
-                    if *current != RunSignal::Ready {
-                        return false;
-                    }
-                    *current = RunSignal::Starting;
-                    true
-                }) {
-                    Ok(())
-                } else {
-                    Err(CANCELLED.into())
-                }
+                self.claim_start(task_id, &mut paused)
             });
             if !paused {
                 return result;

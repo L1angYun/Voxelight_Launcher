@@ -1029,7 +1029,8 @@ export function useWorkspaceContent(versionId: string, instanceId?: string, opti
         const imported = Array.isArray(copied) ? copied : [];
         const names = paths.map((path) => path.split(/[\\/]/).at(-1) ?? path);
         setUnfinished({
-          done: imported.length, total: paths.length, names: names.filter((name) => !imported.includes(name)),
+          // Files flagged for inspection have no confirmed completion count.
+          done: 0, total: paths.length, names: imported.length ? [] : names,
           completed: { action: "imported", names: imported },
         });
       }

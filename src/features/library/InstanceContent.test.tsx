@@ -948,7 +948,7 @@ describe("instance content workspace", () => {
       expect(container.querySelector('[role="alert"]')?.textContent).toContain("0 of 2 done. Left as they were: a.jar, b.zip.");
     });
 
-    it("rereads and names files copied before a single import group failed", async () => {
+    it("names uncertain Aurora files without counting them as completed", async () => {
       const normal = commandMock.getMockImplementation()!;
       commandMock.mockImplementation(async (name, args) => {
         if (name === "import_local_resources") {
@@ -964,7 +964,8 @@ describe("instance content workspace", () => {
       const alert = container.querySelector('[role="alert"]')!;
       expect(alert.textContent).not.toContain("Nothing was imported");
       expect(alert.textContent).toContain("copied.jar");
-      expect(alert.textContent).toContain("1 of 2 done. Left as they were: later.jar.");
+      expect(alert.textContent).toContain("Check copied.jar before trying again.");
+      expect(alert.textContent).not.toContain("of 2 done");
     });
 
     it("keeps the offending file in a localized import error", async () => {

@@ -123,7 +123,7 @@ fn a4_pinned_create_writers_keep_reservation_preflight_and_same_root_order() {
     ]);
     ordered(&section(mr, "async fn create_resource_instance_then_install<"), &[
         "state.control.checkpoint().await", "create_instance_from_version_impl(", "into_instance(request, &instance)",
-        "state.control.set_retry(task,", "state.control.checkpoint().await", "install(instance.clone()).await",
+        "bind_install_target(state, task,", "state.control.checkpoint().await", "install(instance.clone()).await",
     ]);
 }
 
@@ -2482,6 +2482,12 @@ fn aurora_one_update_selection_keeps_only_successes_and_undoes_them_together() {
     ]);
     let endpoints = Endpoints::set(&state, &api, &cdn);
     let runtime = c8_runtime();
+    let during = state.clone();
+    crate::resource_history::batch::DURING_PUBLICATION.set(Some(Box::new(move || {
+        let task = during.control.list().into_iter().find(|job| job.kind == "resource-update").unwrap();
+        during.control.set_paused(&task.id, true);
+        during.control.cancel(&task.id);
+    })));
     let requests = [("Aurora.jar", "bright"), ("Sky.jar", "unknown"), ("Night.jar.disabled", "dark")];
     let updates = requests.iter().map(|(file, id)| serde_json::from_value(serde_json::json!({
         "fileName": file, "resourceType": "mod", "newVersionId": id, "source": "modrinth",
@@ -2492,6 +2498,7 @@ fn aurora_one_update_selection_keeps_only_successes_and_undoes_them_together() {
     assert_eq!(failures, [1]);
     let task = state.control.list().into_iter().find(|job| job.kind == "resource-update").unwrap();
     assert_eq!(task.target, "batch:3:1");
+    assert_eq!(task.status, "failed");
     assert_eq!(fs::read(directory.join("bright.jar")).unwrap(), b"bright");
     assert_eq!(fs::read(directory.join("dark.jar.disabled")).unwrap(), b"dark");
     assert_eq!(fs::read(directory.join("Sky.jar")).unwrap(), b"unchanged");
@@ -2529,6 +2536,64 @@ fn aurora_pin(version: &mut serde_json::Value, id: &str) {
     }]);
 }
 
+#[test]
+fn aurora_cancel_while_staging_discards_earlier_updates() {
+    let (root, state) = resource_fixture();
+    let directory = mods(&state);
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("a1.jar"), b"a1").unwrap();
+    fs::write(directory.join("n1.jar"), b"n1").unwrap();
+    let before = c8_snapshot(&directory);
+    let cdn = RangeServer::new(vec![Scripted::ok(b"a2", "\"a\""), Scripted::silent()]);
+    let a2 = aurora_version("a2", "Aurora", 2, &cdn);
+    let n2 = aurora_version("n2", "Night", 2, &cdn);
+    let local = json(serde_json::json!({
+        format!("{:x}", Sha512::digest(b"a1")): aurora_version("a1", "Aurora", 1, &cdn),
+        format!("{:x}", Sha512::digest(b"a2")): a2,
+        format!("{:x}", Sha512::digest(b"n1")): aurora_version("n1", "Night", 1, &cdn),
+    }));
+    let api = RangeServer::new(vec![local.clone(), json(a2), local, json(n2)]);
+    let endpoints = Endpoints::set(&state, &api, &cdn);
+    let updates = vec![aurora_request("a1.jar", "a2"), aurora_request("n1.jar", "n2")];
+    let (result, ()) = c8_runtime().block_on(async {
+        let update = crate::resource_updates::update_resources_for_state(&state, "fabric-test".into(), None, updates);
+        let cancel = async {
+            tokio::time::timeout(Duration::from_secs(60), async {
+                while cdn.count() < 2 { tokio::time::sleep(Duration::from_millis(10)).await; }
+            }).await.unwrap();
+            let job = state.control.list().into_iter().find(|job| job.kind == "resource-update").unwrap();
+            state.control.cancel(&job.id);
+        };
+        futures_util::future::join(update, cancel).await
+    });
+    let after = c8_snapshot(&directory);
+    drop(endpoints);
+    drop(state);
+    cleanup_fixture(root);
+    assert_eq!(after, before);
+    assert_eq!(result.err().unwrap().code, "download.cancelled");
+}
+
+#[test]
+fn aurora_undo_respects_pins_of_the_version_being_restored() {
+    for night_first in [false, true] {
+        let (failed, shared) = aurora_pair(night_first, "old-pin", None);
+        assert!(failed.is_empty());
+        assert_eq!(shared, [!night_first, night_first]);
+    }
+}
+
+#[test]
+fn aurora_undo_respects_old_exclusions_in_either_order() {
+    for night_first in [false, true] {
+        for relation in ["old-exclusion", "old-project-exclusion"] {
+            let (failed, shared) = aurora_pair(night_first, relation, None);
+            assert!(failed.is_empty());
+            assert_eq!(shared, [!night_first, night_first]);
+        }
+    }
+}
+
 fn aurora_pair(night_first: bool, relation: &str, pin: Option<&str>) -> (Vec<usize>, Vec<bool>) {
     let (root, state) = resource_fixture();
     let directory = mods(&state);
@@ -2542,13 +2607,27 @@ fn aurora_pair(night_first: bool, relation: &str, pin: Option<&str>) -> (Vec<usi
         updates.reverse();
     }
     let cdn = RangeServer::new(order.iter().map(|id| Scripted::ok(id.as_bytes(), "\"a\"")).collect());
-    let a1 = aurora_version("a1", "Aurora", 1, &cdn);
+    let mut a1 = aurora_version("a1", "Aurora", 1, &cdn);
     let mut a2 = aurora_version("a2", "Aurora", 2, &cdn);
     let n1 = aurora_version("n1", "Night", 1, &cdn);
     let n2 = aurora_version("n2", "Night", 2, &cdn);
-    a2["dependencies"] = serde_json::json!([{
-        "project_id": "Night", "version_id": pin, "dependency_type": relation
-    }]);
+    if relation == "old-project-exclusion" {
+        a1["dependencies"] = serde_json::json!([{
+            "project_id": "Night", "dependency_type": "incompatible"
+        }]);
+    } else if relation == "old-exclusion" {
+        a1["dependencies"] = serde_json::json!([{
+            "project_id": "Night", "version_id": "n2", "dependency_type": "incompatible"
+        }]);
+    } else if relation == "old-pin" {
+        a1["dependencies"] = serde_json::json!([{
+            "project_id": "Night", "version_id": "n1", "dependency_type": "required"
+        }]);
+    } else {
+        a2["dependencies"] = serde_json::json!([{
+            "project_id": "Night", "version_id": pin, "dependency_type": relation
+        }]);
+    }
     let local = json(serde_json::json!({
         format!("{:x}", Sha512::digest(b"a1")): a1,
         format!("{:x}", Sha512::digest(b"a2")): a2,
@@ -2574,6 +2653,14 @@ fn aurora_pair(night_first: bool, relation: &str, pin: Option<&str>) -> (Vec<usi
     )).unwrap();
     let rows = resource_transactions::history(&directory).unwrap();
     let shared = rows[0].items.iter().map(|item| item.shared).collect();
+    if relation.starts_with("old-") {
+        let game = directory.parent().unwrap();
+        let id = rows[0].update_id.strip_prefix("batch/").unwrap();
+        assert!(crate::resource_history::batch::rollback(game, id, Some(usize::from(night_first))).is_err());
+        crate::resource_history::batch::rollback(game, id, None).unwrap();
+        assert_eq!(fs::read(directory.join("a1.jar")).unwrap(), b"a1");
+        assert_eq!(fs::read(directory.join("n1.jar")).unwrap(), b"n1");
+    }
     if relation == "incompatible" && pin == Some("n1") {
         assert!(crate::resource_history::batch::rollback(
             directory.parent().unwrap(), rows[0].update_id.strip_prefix("batch/").unwrap(), Some(0),
@@ -3495,6 +3582,58 @@ fn u0256_a_curseforge_retry_installs_the_file_the_first_run_chose() {
     assert_eq!(fs::read(mods(&state).join("newer.jar")).unwrap(), newer);
     drop(state);
     cleanup_fixture(root);
+}
+
+#[test]
+fn aurora_retry_refuses_a_recreated_registration() {
+    aurora_changed_target(false);
+}
+
+#[test]
+fn aurora_retry_leaves_redirected_deletions_alone() {
+    aurora_changed_target(true);
+}
+
+fn aurora_changed_target(redirect: bool) {
+    let (root, state) = resource_fixture();
+    let cdn = RangeServer::new(vec![Scripted::status(404), Scripted::ok(b"newer", "\"n\"")]);
+    let version = modrinth_version("newer", 2, &cdn, b"newer");
+    let api = RangeServer::new(vec![
+        modrinth_project(), json(serde_json::json!([version])),
+        modrinth_project(), json(version),
+    ]);
+    let endpoints = Endpoints::set(&state, &api, &cdn).preparing("fabric-test");
+    let create = create_request(ResourceSource::Modrinth, "mod", None, None);
+    let task = state.control.reserve_resource(create.clone()).unwrap();
+    assert_eq!(run(&state, &task, create).err().unwrap().code, "resource.installAfterCreate");
+    let (retry, crate::downloads::RetryRequest::Resource { request }) =
+        state.control.queue_retry(&task).unwrap() else { panic!("expected resource retry") };
+    if redirect {
+        state.update(|data| {
+            let instance = &mut data.instances[0];
+            instance.isolated = false;
+            instance.game_directory = data.config.game_directory.clone();
+            Ok(())
+        }).unwrap();
+        interrupted_delete_stage(&root.join("mods"));
+    } else {
+        let original = state.snapshot().unwrap().instances.remove(0);
+        fs::rename(&original.game_directory, root.join("Aurora-away")).unwrap();
+        let replacement = crate::instance_creation::create_instance_from_version_inner(
+            &state, Some(original.version_id.clone()), "fabric-test".into(),
+        ).unwrap();
+        assert_eq!(replacement.id, original.id);
+        assert_eq!(replacement.game_directory, original.game_directory);
+    }
+    let result = run(&state, &retry, request);
+    assert!(!root.join("mods/A.jar").exists(), "must not recover a redirected deletion");
+    let row = task_row(&state, &retry);
+    drop(endpoints);
+    drop(state);
+    cleanup_fixture(root);
+    assert_eq!(api.count(), 2, "changed target must be rejected before lookup");
+    assert_eq!(result.err().unwrap().code, "download.retryUnsupported");
+    assert!(!row.retryable);
 }
 
 #[test]

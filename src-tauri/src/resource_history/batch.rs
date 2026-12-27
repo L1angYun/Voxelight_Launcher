@@ -12,6 +12,11 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, BufReader, Read, Write}, path::{Path, PathBuf}};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DURING_PUBLICATION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) const PREFIX: &str = "batch/";
 const INVALID: &str = "Invalid resource update history";
 const KINDS: [ResourceKind; 3] = [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader];
@@ -31,6 +36,9 @@ pub(crate) struct Batch {
     folders: BTreeMap<String, Folder>,
     /// Set only during a single-item undo. None means all remaining items.
     selected: Option<usize>,
+    /// Successful moves back to live during this call only.
+    #[serde(skip)]
+    restored: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -47,6 +55,8 @@ pub(crate) struct Item {
     pub projects: Vec<String>,
     paths: BTreeSet<String>,
     kept: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    restore_with: BTreeSet<String>,
     #[serde(skip)]
     plan: crate::resource_catalog::BatchPlan,
     pub undone: bool,
@@ -117,7 +127,7 @@ impl Batch {
     pub(crate) fn new(id: String) -> Self {
         Self {
             id, created_at: chrono::Utc::now().to_rfc3339(), status: "staged".into(),
-            items: Vec::new(), folders: BTreeMap::new(), selected: None,
+            items: Vec::new(), folders: BTreeMap::new(), selected: None, restored: 0,
         }
     }
 
@@ -150,7 +160,7 @@ impl Batch {
         self.items.push(Item {
             name: name.into(), file_name: format!("{folder}/{file_name}"), projects,
             paths, plan, kept: kept.into_iter().collect(),
-            shared: false, undone: false,
+            restore_with: BTreeSet::new(), shared: false, undone: false,
         });
         Ok(true)
     }
@@ -170,6 +180,7 @@ impl Batch {
             let paths = &self.items[index].paths;
             let shared = self.items.iter().enumerate().any(|(other, item)| {
                 !item.undone && other != index && (!paths.is_disjoint(&item.paths)
+                    || !self.items[index].restore_with.is_disjoint(&item.paths)
                     || other > index && !paths.is_disjoint(&item.kept))
             });
             self.items[index].shared = shared;
@@ -214,6 +225,22 @@ impl Batch {
             }
         }
         super::remove_folder(&work).map_err(io_error)?;
+        // Resolve old pins and exclusions after all plans are known, in either
+        // selection order. Persist only the paths required for undo.
+        let removed: BTreeMap<_, _> = self.items.iter().flat_map(|item| &item.plan.removed)
+            .map(|(_, version, path)| (version.clone(), path.clone())).collect();
+        let replacements: Vec<_> = self.items.iter().flat_map(|item| item.plan.replacements.iter().cloned()).collect();
+        for item in &mut self.items {
+            for (project, version, path) in &replacements {
+                if item.plan.restore_excludes.iter().any(|(id, pin)| {
+                    (id.is_some() || pin.is_some()) && id.as_ref().is_none_or(|id| id == project)
+                        && pin.as_ref().is_none_or(|pin| pin == version)
+                }) {
+                    item.restore_with.insert(path.clone());
+                }
+            }
+            item.restore_with.extend(item.plan.restore_pins.iter().filter_map(|id| removed.get(id).cloned()));
+        }
         self.refresh_links();
         self.created_at = chrono::Utc::now().to_rfc3339();
         Ok(())
@@ -296,19 +323,19 @@ impl Batch {
     pub(crate) fn publish(
         &mut self, game: &Path, transaction: &Path,
         require_no_pending: impl Fn(&Path) -> Result<(), String>,
+        begin_commit: impl FnOnce() -> Result<(), String>,
     ) -> AppResult<()> {
-        self.apply(game, transaction, None, require_no_pending, move_file)
+        self.apply(game, transaction, None, require_no_pending, begin_commit, move_file)
     }
 
     pub(crate) fn restored_files(&self) -> usize {
-        let undone: BTreeSet<_> = self.items.iter().filter(|item| item.undone).flat_map(|item| &item.paths).collect();
-        self.folders.iter().map(|(folder, state)| state.before.iter()
-            .filter(|file| undone.contains(&format!("{folder}/{}", file.relative))).count()).sum()
+        self.restored
     }
 
     fn apply(
         &mut self, game: &Path, transaction: &Path, selected: Option<usize>,
         require_no_pending: impl Fn(&Path) -> Result<(), String>,
+        begin_commit: impl FnOnce() -> Result<(), String>,
         mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
     ) -> AppResult<()> {
         let undo = match self.status.as_str() {
@@ -340,14 +367,18 @@ impl Batch {
                 step.verify(self, &step.saved)?;
             }
         }
+        begin_commit()?;
         // From this durable intent through the final journal write there is
         // no cancellation. On any error the very same recovery runs now.
         self.status = if undo { "rollingBack" } else { "committing" }.into();
         self.save(transaction)?;
         let commit = || -> AppResult<()> {
             block_launch(game, transaction, &self.id)?;
+            #[cfg(test)]
+            if let Some(action) = DURING_PUBLICATION.take() { action(); }
             for step in moves {
                 step.execute(self, &mut rename)?;
+                if undo && !step.park { self.restored += 1; }
             }
             if undo {
                 for (index, item) in self.items.iter_mut().enumerate() {
@@ -426,7 +457,7 @@ pub(crate) fn rollback(game: &Path, id: &str, selected: Option<usize>) -> AppRes
     require_idle(game)?;
     let (mut batch, transaction) = Batch::read(game, id)?;
     if batch.status != "committed" { return Err(INVALID.into()); }
-    batch.apply(game, &transaction, selected, |_| Ok(()), move_file)?;
+    batch.apply(game, &transaction, selected, |_| Ok(()), || Ok(()), move_file)?;
     Ok(batch)
 }
 
@@ -469,6 +500,7 @@ fn compensate(game: &Path, id: &str) -> AppResult<Batch> {
         // prevent reversal of the other moves.
         if saved != step.park {
             step.execute(&batch, &mut move_file)?;
+            if !step.park { batch.restored += 1; }
         }
     }
     batch.selected = None;

@@ -25,6 +25,9 @@ pub(crate) struct Journal {
     pub(crate) before_exists: bool,
     pub(crate) before: Vec<FileRecord>,
     pub(crate) after: Vec<FileRecord>,
+    // A failed Undo must return this exact parked inventory, including late edits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) returning_inventory: Option<String>,
 }
 
 pub(crate) fn history_root(directory: &Path) -> Result<PathBuf, String> {

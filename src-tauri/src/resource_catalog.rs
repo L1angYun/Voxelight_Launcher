@@ -24,6 +24,10 @@ pub(crate) struct BatchPlan {
     pub excludes: Vec<(String, Option<String>)>,
     pub enabled: Vec<(String, String)>,
     pub removed: Vec<(String, String, String)>,
+    /// Exact Modrinth version IDs needed when restoring removed files.
+    pub restore_pins: Vec<String>,
+    pub restore_excludes: Vec<(Option<String>, Option<String>)>,
+    pub replacements: Vec<(String, String, String)>,
 }
 
 impl BatchPlan {
@@ -271,6 +275,24 @@ pub(crate) fn resource_context(
         game_version,
         loader,
     })
+}
+
+/// Version-folder IDs can be reused. A replacement registration gets a new
+/// creation time, and changing isolation changes the resolved content path.
+pub(crate) fn bind_install_target(
+    state: &LauncherState, task: &str, request: &ResourceRequest, created: bool,
+) -> AppResult<()> {
+    let ReservedTarget::Existing { version_id, instance_id, .. } = &request.target else {
+        return Err(crate::downloads::RETRY_UNSUPPORTED.into());
+    };
+    let data = state.snapshot()?;
+    let instance = crate::instance_paths::target_instance(&data, version_id, instance_id.as_deref())?;
+    let registration = instance.map(|item| (&item.id, &item.created_at));
+    let kind = ResourceKind::parse(&request.resource_type)?;
+    let directory = resource_directory(&data, version_id, instance_id.as_deref(), kind)?;
+    let identity = serde_json::to_vec(&(directory, registration)).map_err(|error| error.to_string())?;
+    state.control.bind_resource_destination(task, crate::storage::sha256_bytes(&identity), created.then(|| request.clone()))?;
+    Ok(())
 }
 
 /// The file a request for the latest one resolved to.

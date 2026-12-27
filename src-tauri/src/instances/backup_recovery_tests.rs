@@ -5255,7 +5255,7 @@ fn put_update_history(game: &Path, status: &str) -> String {
         status: status.into(),
         directory: mods.to_string_lossy().into_owned(),
         projects: vec![],
-        before_exists: true,
+        before_exists: true, returning_inventory: None,
         before: collect_files(&kept).unwrap(),
         after: vec![],
     })

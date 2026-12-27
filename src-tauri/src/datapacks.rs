@@ -6,7 +6,7 @@ use crate::{
     instance_guards::stopped_game_root,
     local_import::{LocalImport, import_verified_files},
     path_grants::PathGrants, state::LauncherState,
-    storage::{remove_emptied_dir, rename_owned_directory, retry_transient_io, safe_join, sha256_bytes, validate_id},
+    storage::{publish_archive_file, remove_emptied_dir, rename_owned_directory, retry_transient_io, safe_join, sha256_bytes, validate_id},
 };
 use serde::Serialize;
 use std::{collections::{HashSet, VecDeque}, fs, io::Read, path::{Path, PathBuf}, sync::Arc};
@@ -530,7 +530,20 @@ pub(crate) fn import_world_datapacks_in_root(
     root: &Path,
     world_folder: &str,
     paths: Vec<String>,
-) -> Result<Vec<WorldDatapack>, String> {
+) -> AppResult<Vec<WorldDatapack>> {
+    let task = state.control.begin("local-resource-import", world_folder, "导入本地资源")?;
+    let result = import_datapack_files(state, root, world_folder, paths);
+    let failure = result.as_ref().err().map(|error| error.detail.as_deref().unwrap_or(&error.code));
+    state.control.finish(&task, failure);
+    result
+}
+
+fn import_datapack_files(
+    state: &LauncherState,
+    root: &Path,
+    world_folder: &str,
+    paths: Vec<String>,
+) -> AppResult<Vec<WorldDatapack>> {
     if paths.is_empty() || paths.len() > 100 {
         return Err(DATAPACK_INVALID.into());
     }
@@ -544,7 +557,9 @@ pub(crate) fn import_world_datapacks_in_root(
     }
     let mut plan = Vec::with_capacity(paths.len());
     let mut seen = HashSet::new();
+    let cancellation = state.control.task_cancellation();
     for raw in paths {
+        cancellation.check()?;
         let source = crate::storage::checked_absolute(Path::new(&raw))?;
         let meta = fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
         if crate::storage::linked(&meta)
@@ -591,7 +606,7 @@ pub(crate) fn import_world_datapacks_in_root(
             }
             read_datapack_entry(temporary, &item.name)?.ok_or_else(|| DATAPACK_INVALID.to_string())
         },
-    ).map_err(|(error, _)| error)
+    ).map_err(|(error, imported)| expected(error).with_param("imported", imported))
 }
 
 pub(crate) fn toggle_failure() -> String {
@@ -653,9 +668,9 @@ pub(crate) fn toggle_datapack_dir(datapacks: &Path, source: &Path, file_name: &s
     } else {
         (&manifests.active, &manifests.disabled)
     };
-    retry_transient_io(|| fs::rename(from, to)).map_err(|_| toggle_failure())?;
-    if target_name != file_name && retry_transient_io(|| fs::rename(source, &target)).is_err() {
-        let _ = retry_transient_io(|| fs::rename(to, from));
+    retry_transient_io(|| publish_archive_file(from, to)).map_err(|_| toggle_failure())?;
+    if target_name != file_name && retry_transient_io(|| rename_owned_directory(source, &target)).is_err() {
+        let _ = retry_transient_io(|| publish_archive_file(to, from));
         return Err(toggle_failure());
     }
     Ok(target_name)
@@ -693,7 +708,13 @@ pub(crate) fn toggle_world_datapack_in_root(
             return Err(DATAPACK_NOT_FOUND.into());
         };
         let (target, target_name) = toggle_target(&datapacks, &source, file_name, target_name)?;
-        retry_transient_io(|| fs::rename(&source, &target)).map_err(|_| toggle_failure())?;
+        retry_transient_io(|| {
+            if file_name.eq_ignore_ascii_case(&target_name) && same_file(&source, &target) {
+                fs::rename(&source, &target)
+            } else {
+                publish_archive_file(&source, &target)
+            }
+        }).map_err(|_| toggle_failure())?;
         target_name
     };
     let target = safe_join(&datapacks, &target_name)?;
@@ -760,7 +781,6 @@ pub async fn import_world_datapacks(
             })
             .await
             .map_err(|e| expected(e.to_string()))?
-            .map_err(expected)
         })
         .await
 }

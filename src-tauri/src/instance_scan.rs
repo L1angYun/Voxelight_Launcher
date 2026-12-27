@@ -542,6 +542,9 @@ pub(crate) fn register_version_instance(
             data.pending_named_isolations.remove(&existing.id);
             existing.hidden = false;
             existing.folder_missing_since = None;
+            // Explicit registration brings new files, even when the folder ID
+            // and imported creation time match the previous instance.
+            existing.created_at = chrono::Utc::now().to_rfc3339();
             set_version_directory(existing, &value.game_directory);
             if value.icon_path.is_some() && existing.icon_path.as_deref().is_none_or(|path| {
                 crate::instance_records::pack_icon_relative(Path::new(&existing.game_directory), Path::new(path)).is_some()

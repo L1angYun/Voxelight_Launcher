@@ -373,6 +373,7 @@
     "resource.fileInvalid": "{{file}} は有効な JAR または ZIP ファイルではありません。",
     "resource.typeUnknown": "{{file}} が MOD、リソースパック、シェーダーパックのどれか判別できません。種類を選んでからインポートしてください。",
     "resource.deleteIncomplete": "ファイルを削除できず、一部は元の場所に戻せませんでした。次の場所に残してあります：{{path}}",
+    "world.reservedName": "ワールドのフォルダー名には .world-import- で始まらない名前を指定してください。",
     "datapack.invalid": "データパックは pack.mcmeta を含む有効な .zip アーカイブである必要があります。",
     "datapack.exists": "同じ名前のデータパックがすでに存在するため、ファイルは上書きされませんでした。",
     "datapack.notFound": "選択したデータパックが見つかりませんでした。",

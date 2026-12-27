@@ -38,6 +38,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - During restore or modpack update recovery, the launcher blocks deletion or replacement of a required parent version, even if the instance uses different capitalization for its name.
 - If a resource update was interrupted, recover it before copying the instance or changing its game directory. This keeps the original mods available for recovery.
 - Copying an instance stops if its game folder is unavailable, so a same-named instance in another folder keeps its files private.
+- If a world folder starts with `.world-import-`, Retry now lets you edit the name so the imported world stays visible.
+- You can cancel a world data pack import from Downloads. If any files need checking, you’ll see their names when you reopen that world’s data packs.
+- World backups with large, repetitive files can now be imported again.
+- If a local import fails, the launcher keeps files replaced by another app and lists anything you should check before trying again. Files that need checking no longer count as successful imports.
+- When you undo a Modrinth update, the launcher checks which library versions the older mod requires or rules out. You can undo related updates together.
+- Cancelling a batch before installation leaves all selected files unchanged. Once installation starts, Downloads shows the result even if you press Cancel.
+- After restoring an instance backup, you can finish undoing the first mod installed into an empty folder.
+- Retrying a failed install now stops before touching a replacement instance or a different game folder. If the original destination was never saved, choose it again to start a new install.
+- Toggling a world data pack now keeps any ZIP or manifest that appears while the launcher waits for a file to unlock.
+- Undo stops if the resource folder changes during its checks. If a file lock prevents the launcher from putting your files back, you can finish recovery after it unlocks.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
 - When a model declines an image, Lumen offers to send just the text even if the service returned several answers out of order.

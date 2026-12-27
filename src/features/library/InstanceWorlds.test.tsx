@@ -376,6 +376,18 @@ describe("instance worlds workspace", () => {
     expect(commandMock).toHaveBeenCalledWith("import_world", expect.objectContaining({ path: "Aurora.zip" }));
   });
 
+  it("returns to the editable name on Retry for a reserved Aurora world folder", async () => {
+    await render();
+    pickLauncherPathMock.mockResolvedValueOnce("Aurora.zip");
+    commandMock.mockRejectedValueOnce({ code: "world.reservedName" });
+    await act(async () => buttons().find(button => button.textContent === "Import world")!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")]
+      .find(button => button.textContent === "Import world")!.click());
+    await act(async () => buttons().find(button => button.textContent === "Retry")!.click());
+    expect(document.querySelector("dialog[open] input")).not.toBeNull();
+    expect(pickLauncherPathMock).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the name field in the import dialog, not in the toolbar", async () => {
     await render();
     const toolbar = container.querySelector<HTMLElement>(".vx-worlds__toolbar")!;
@@ -430,6 +442,28 @@ describe("instance worlds workspace", () => {
     const dialog = container.querySelector("dialog[open]")!;
     expect(dialog.textContent).toContain("No data packs in this world");
     expect(dialog.textContent).toContain("Data packs must be valid .zip archives containing pack.mcmeta.");
+  });
+
+  it("keeps an Aurora cancellation warning when the data pack dialog closes", async () => {
+    await openDataPacks();
+    const pending = deferred();
+    commandMock.mockReturnValueOnce(pending.promise);
+    pickLauncherPathsMock.mockResolvedValue(["D:\\Aurora\\Aurora.zip", "D:\\Aurora\\Night.zip"]);
+    await act(async () => buttons().find(button => button.textContent === "Import data packs")!.click());
+    await act(async () => buttons().find(button => button.textContent === "Close")!.click());
+    expect(container.querySelector("dialog[open]")).toBeNull();
+    await act(async () => pending.reject({ code: "download.cancelled", params: { imported: ["Aurora.zip"] } }));
+    await openDataPacks();
+    expect(container.querySelector("dialog[open]")?.textContent).toContain("Check Aurora.zip before trying again.");
+  });
+
+  it("names Aurora packs that need checking after an incomplete import", async () => {
+    await openDataPacks();
+    commandMock.mockRejectedValueOnce({ code: "datapack.exists", params: { imported: ["Aurora.zip"] } });
+    pickLauncherPathsMock.mockResolvedValue(["D:\\Aurora\\Aurora.zip", "D:\\Aurora\\Night.zip"]);
+    await act(async () => buttons().find((button) => button.textContent === "Import data packs")!.click());
+    await flush();
+    expect(container.querySelector("dialog[open]")?.textContent).toContain("Check Aurora.zip before trying again.");
   });
 
   it("imports, toggles and deletes a data pack for the open world", async () => {

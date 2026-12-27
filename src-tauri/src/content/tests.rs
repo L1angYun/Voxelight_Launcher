@@ -538,8 +538,17 @@ fn world_backup_and_import_roundtrip_never_replace_original_world() {
     });
 }
 
+fn aurora_level() -> Vec<u8> {
+    fastnbt::to_bytes(&std::collections::HashMap::from([(
+        "Data".to_string(),
+        fastnbt::Value::Compound(std::collections::HashMap::from([(
+            "LevelName".into(), fastnbt::Value::String("Aurora".into()),
+        )])),
+    )])).unwrap()
+}
+
 #[test]
-fn world_backup_accepts_highly_compressible_files_but_import_still_refuses_ratio() {
+fn aurora_world_backup_round_trips_highly_compressible_files() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let root = root();
         let game = root.join("game");
@@ -547,7 +556,7 @@ fn world_backup_accepts_highly_compressible_files_but_import_still_refuses_ratio
         fs::create_dir_all(&data).unwrap();
         let world = game.join("saves/Zeros");
         fs::create_dir_all(&world).unwrap();
-        fs::write(world.join("level.dat"), b"nbt").unwrap();
+        fs::write(world.join("level.dat"), aurora_level()).unwrap();
         fs::write(world.join("region.bin"), vec![0u8; 4 * 1024 * 1024]).unwrap();
         let state = Arc::new(LauncherState::test_fixture(
             data,
@@ -567,19 +576,32 @@ fn world_backup_accepts_highly_compressible_files_but_import_still_refuses_ratio
         assert_eq!(backup.files, 2);
         let mut archive = ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
         let entry = archive.by_name("Zeros/region.bin").unwrap();
-        assert!(
-            entry.size() / entry.compressed_size() > 1000,
-            "fixture precondition: the backed-up file exceeds the import ratio limit"
-        );
+        assert_eq!(entry.compression(), zip::CompressionMethod::Stored);
         drop(entry);
         drop(archive);
-        let error = import_world_inner(&state, &game, &output, Some("Imported".into()))
-            .err()
-            .expect("importing a high-ratio archive must be refused");
-        assert_eq!(error, "ZIP 压缩比例异常，拒绝解压");
+        let copy = state.clone();
+        let game_copy = game.clone();
+        tokio::task::spawn_blocking(move || {
+            import_world_inner(&copy, &game_copy, &output, Some("Aurora".into()))
+        }).await.unwrap().unwrap();
+        assert_eq!(fs::read(game.join("saves/Aurora/region.bin")).unwrap(), vec![0u8; 4 * 1024 * 1024]);
         drop(state);
         fs::remove_dir_all(root).unwrap();
     });
+}
+
+#[test]
+fn aurora_world_import_refuses_hidden_staging_names() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let fixture = crate::state::SameRootFixture::new();
+    let archive = fixture.root().join("Aurora.zip");
+    write_zip_file(&archive, &[(".world-import-Aurora/level.dat", &aurora_level())]);
+    for name in [None, Some(".world-import-Aurora".into())] {
+        let error = import_world_inner(&fixture.state, &fixture.game, &archive, name).err().unwrap();
+        assert_eq!(crate::errors::expected(error).code, "world.reservedName");
+        assert!(!fixture.game.join("saves/.world-import-Aurora").exists());
+    }
 }
 
 #[test]
@@ -1173,6 +1195,57 @@ fn local_import_failure_leaves_no_part_of_the_batch() {
     assert!(tree_snapshot(&fixture.game.join("mods")).is_empty());
 }
 
+#[cfg(windows)]
+#[test]
+fn aurora_import_keeps_a_replacement_during_rollback_retry() {
+    use crate::storage::ON_SHARING_VIOLATION;
+    use std::os::windows::fs::OpenOptionsExt;
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let fixture = crate::state::SameRootFixture::new();
+    let plan = ["Aurora.zip", "Night.zip"].map(|name| {
+        let source = fixture.root().join(name);
+        fs::write(&source, b"pack").unwrap();
+        LocalImport { source, destination: fixture.game.join(name), name: name.into(), size: 4 }
+    });
+    fs::write(&plan[1].destination, b"collision").unwrap();
+    crate::local_import::PUBLISHED.set(Some(Box::new(|path| {
+        let first = path.to_owned();
+        let held = fs::OpenOptions::new().read(true).share_mode(1).open(path).unwrap();
+        ON_SHARING_VIOLATION.set(Some(Box::new(move || {
+            drop(held);
+            fs::remove_file(&first).unwrap();
+            fs::write(first, b"replacement").unwrap();
+        })));
+    })));
+    let result = import_verified_files(&fixture.state, &plan, "datapack", |_| DATAPACK_EXISTS.into(), |_, _| Ok(()));
+    assert!(ON_SHARING_VIOLATION.take().is_none());
+    assert_eq!(fs::read(&plan[0].destination).unwrap(), b"replacement");
+    assert_eq!(result.unwrap_err(), (DATAPACK_EXISTS.into(), vec!["Aurora.zip".into()]));
+}
+
+#[test]
+fn aurora_import_reports_unverifiable_files_left_after_a_conflict() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let fixture = crate::state::SameRootFixture::new();
+    let plan = ["Aurora.zip", "Night.zip"].map(|name| {
+        let source = fixture.root().join(name);
+        fs::write(&source, b"pack").unwrap();
+        LocalImport { source, destination: fixture.game.join(name), name: name.into(), size: 4 }
+    });
+    let result = import_verified_files(&fixture.state, &plan, "datapack", |_| DATAPACK_EXISTS.into(), |item, temp| {
+        if item.name == "Aurora.zip" {
+            fs::write(temp, b"external").unwrap();
+        } else {
+            fs::write(&item.destination, b"collision").unwrap();
+        }
+        Ok(())
+    });
+    assert_eq!(fs::read(&plan[0].destination).unwrap(), b"external");
+    assert_eq!(result.unwrap_err(), (DATAPACK_EXISTS.into(), vec!["Aurora.zip".into()]));
+}
+
 #[test]
 fn local_import_publication_conflict_keeps_only_the_racing_file() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
@@ -1259,6 +1332,41 @@ fn local_import_cleans_temps_on_last_check_and_never_overwrites_a_racing_file() 
 }
 
 #[test]
+fn aurora_datapack_import_finishes_its_download_task_even_on_error() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let fixture = crate::state::SameRootFixture::new();
+    let world = fixture.game.join("saves/Aurora");
+    fs::create_dir_all(&world).unwrap();
+    fs::write(world.join("level.dat"), b"level").unwrap();
+    let path = fixture.root().join("Aurora.zip");
+    write_zip_file(&path, &[("pack.mcmeta", br#"{"pack":{}}"#)]);
+    let import = || import_world_datapacks_in_root(&fixture.state, &fixture.game, "Aurora",
+        vec![path.to_string_lossy().into_owned()]);
+    import().unwrap();
+    assert!(import().is_err());
+    let mut statuses: Vec<_> = fixture.state.control.list().into_iter()
+        .filter(|job| job.kind == "local-resource-import").map(|job| job.status).collect();
+    statuses.sort();
+    assert_eq!(statuses, ["completed", "failed"]);
+
+    fs::remove_file(world.join("datapacks/Aurora.zip")).unwrap();
+    let state = Arc::new(fixture.state);
+    let weak = Arc::downgrade(&state);
+    state.control.set_emitter(move |_| {
+        let state = weak.upgrade().unwrap();
+        if let Some(task) = state.control.list().iter().find(|job| job.status == "running") {
+            state.control.cancel(&task.id);
+        }
+    });
+    let cancelled = import_world_datapacks_in_root(&state, &fixture.game, "Aurora",
+        vec![path.to_string_lossy().into_owned()]);
+    assert_eq!(cancelled.unwrap_err().code, "download.cancelled");
+    assert!(state.control.list().iter().any(|job| job.status == "cancelled"));
+    assert!(!world.join("datapacks/Aurora.zip").exists());
+}
+
+#[test]
 fn rejected_datapack_entry_leaves_no_part_of_the_batch() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
@@ -1272,7 +1380,7 @@ fn rejected_datapack_entry_leaves_no_part_of_the_batch() {
         source.to_string_lossy().into_owned()
     });
     let result = import_world_datapacks_in_root(&fixture.state, &fixture.game, "World", paths.into());
-    assert_eq!(result.unwrap_err(), DATAPACK_INVALID);
+    assert_eq!(result.unwrap_err().code, DATAPACK_INVALID);
     assert_eq!(crate::parts::file_count(world.join("datapacks")), 0);
 }
 
@@ -1294,7 +1402,7 @@ fn datapack_import_requires_bounded_pack_objects_but_listing_is_tolerant() {
         let result = import_world_datapacks_in_root(
             &fixture.state, &fixture.game, "World", vec![source.to_string_lossy().into_owned()],
         );
-        assert_eq!(result.unwrap_err(), DATAPACK_INVALID);
+        assert_eq!(result.unwrap_err().code, DATAPACK_INVALID);
         assert!(!packs.join(&name).exists());
         fs::copy(&source, packs.join(name)).unwrap();
     }
@@ -1350,7 +1458,7 @@ fn u2_datapacks_list_import_toggle_and_delete_roundtrip() {
                     "Survival",
                     vec![invalid_zip.to_string_lossy().into_owned()],
                 );
-                assert_eq!(bad.unwrap_err(), DATAPACK_INVALID);
+                assert_eq!(bad.unwrap_err().code, DATAPACK_INVALID);
                 assert!(!world.join("datapacks/NotADatapack.zip").exists());
 
                 let imported = import_world_datapacks_in_root(
@@ -1401,7 +1509,7 @@ fn u2_datapacks_list_import_toggle_and_delete_roundtrip() {
                     "Survival",
                     vec![valid_zip.to_string_lossy().into_owned()],
                 );
-                assert_eq!(dup.unwrap_err(), DATAPACK_EXISTS);
+                assert_eq!(dup.unwrap_err().code, DATAPACK_EXISTS);
 
                 let listed = list_world_datapacks_in_root(&fixture.game, "Survival").unwrap();
                 assert_eq!(listed.len(), 3);
@@ -1533,6 +1641,34 @@ fn datapack_states(world: &Path) {
         &world.join("datapacks/Off.zip.disabled"),
         &[("pack.mcmeta", br#"{"pack":{"pack_format":15,"description":"Off"}}"#)],
     );
+}
+
+#[cfg(windows)]
+#[test]
+fn aurora_datapack_toggle_keeps_files_that_arrive_during_retry() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let fixture = crate::state::SameRootFixture::new();
+    let world = fixture.game.join("saves/Aurora");
+    datapack_states(&world);
+    for (name, file) in [
+        ("Off.zip.disabled", "Off.zip"),
+        ("HalfOn", "HalfOn/pack.mcmeta"),
+    ] {
+        let target = world.join("datapacks").join(file);
+        let source = world.join("datapacks").join(format!("{file}.disabled"));
+        let original = fs::read(&source).unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&source).unwrap();
+        let appeared = target.clone();
+        crate::storage::ON_SHARING_VIOLATION.set(Some(Box::new(move || {
+            fs::write(appeared, b"external").unwrap();
+        })));
+        let result = crate::storage::with_transient_lock(lock, || {
+            toggle_world_datapack_in_root(&fixture.game, "Aurora", name)
+        });
+        assert!(result.is_err());
+        assert_eq!(fs::read(source).unwrap(), original);
+        assert_eq!(fs::read(target).unwrap(), b"external");
+    }
 }
 
 #[cfg(windows)]

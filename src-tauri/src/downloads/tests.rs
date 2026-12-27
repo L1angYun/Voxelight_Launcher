@@ -602,6 +602,36 @@ fn u0256_an_unknown_payload_loads_as_not_retryable_without_losing_history() {
 }
 
 #[test]
+fn aurora_resource_retries_keep_the_destination_across_restarts() {
+    let journal = Journal::new(serde_json::Value::Null);
+    let request = ResourceRequest {
+        source: ResourceSource::Modrinth,
+        project_id: "Aurora".into(),
+        resource_type: "mod".into(),
+        target: ResourceTarget::Existing {
+            version_id: "1.21.1".into(), instance_id: Some("Aurora".into()),
+            file_id: None, resource_version_id: None,
+        },
+    };
+    let task = {
+        let control = journal.load();
+        let task = control.reserve_resource(request).unwrap();
+        control.bind_resource_destination(&task, "original".into(), None).unwrap();
+        task
+    };
+    let retry = {
+        let control = journal.load();
+        let (retry, _) = control.queue_retry(&task).unwrap();
+        control.bind_resource_destination(&retry, "original".into(), None).unwrap();
+        retry
+    };
+    let control = journal.load();
+    let (next, _) = control.queue_retry(&retry).unwrap();
+    assert_eq!(control.bind_resource_destination(&next, "replacement".into(), None).unwrap_err(), RETRY_UNSUPPORTED);
+    assert!(control.retry_of(&next).is_none());
+}
+
+#[test]
 fn u0256_payloads_survive_a_restart_and_an_interrupted_task_retries_with_them() {
     let journal = Journal::new(serde_json::Value::Null);
     let request = RetryRequest::Loader { loader: "fabric".into(), game_version: "1.20.1".into(), loader_version: "0.15.11".into() };
@@ -653,9 +683,21 @@ fn u0256_retry_refuses_live_missing_and_unsupported_tasks() {
         resource_type: "mod".into(),
         target: ResourceTarget::Existing { version_id: "1.20.1".into(), instance_id: None, file_id: None, resource_version_id: Some("abc".into()) },
     };
+    let legacy = control.reserve_resource(request.clone()).unwrap();
+    control.finish(&legacy, Some("failed"));
+    let reopened = journal.load();
+    assert!(!job(&reopened, &legacy).retryable);
+    assert!(!reopened.failed_retry_snapshot().0.iter().any(|row| row.id == legacy));
+    assert_eq!(reopened.queue_retry(&legacy).unwrap_err(), RETRY_UNSUPPORTED);
+    let unbound = control.reserve_resource(request.clone()).unwrap();
+    control.cancel(&unbound);
+    assert!(!job(&control, &unbound).retryable);
+    assert_eq!(control.queue_retry(&unbound).unwrap_err(), RETRY_UNSUPPORTED);
     let resource = control.reserve_resource(request.clone()).unwrap();
+    control.bind_resource_destination(&resource, "Aurora".into(), None).unwrap();
     control.finish(&resource, Some("failed"));
     assert!(job(&control, &resource).retryable);
+    assert!(control.failed_retry_snapshot().0.iter().any(|row| row.id == resource));
     let (retried, planned) = control.queue_retry(&resource).unwrap();
     assert_eq!(planned, RetryRequest::Resource { request: request.clone() });
     let row = job(&control, &retried);
@@ -1415,7 +1457,7 @@ fn u0256_a_replaced_payload_is_saved_at_once() {
         },
         ..create
     };
-    control.set_retry(&task, Some(RetryRequest::Resource { request: existing.clone() }));
+    control.bind_resource_destination(&task, "Aurora".into(), Some(existing.clone())).unwrap();
     // Read back as a restarted launcher would, while the task is still live.
     let reloaded = journal.load();
     let row = job(&reloaded, &task);

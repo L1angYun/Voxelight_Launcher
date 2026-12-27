@@ -387,6 +387,9 @@ fn recorded_retries_require_the_original_game_folder_after_restart() {
     let mut ids = Vec::new();
     for request in requests {
         let id = state.control.begin_recorded("fixture", "target", "Retry", None, request.clone()).unwrap();
+        if matches!(&request, RetryRequest::Resource { request } if matches!(request.target, ResourceTarget::Existing { .. })) {
+            state.control.bind_resource_destination(&id, "Aurora".into(), None).unwrap();
+        }
         if let RetryRequest::Loader { loader, game_version, .. } = request {
             state.control.set_retry(&id, Some(RetryRequest::Loader { loader, game_version, loader_version: "0.15.11".into() }));
         }
@@ -395,6 +398,7 @@ fn recorded_retries_require_the_original_game_folder_after_restart() {
     }
     let instance = state.control.begin_recorded("resource", "target", "Retry", None, existing(None)).unwrap();
     state.control.set_retry(&instance, Some(existing(Some("registered".into()))));
+    state.control.bind_resource_destination(&instance, "Aurora instance".into(), None).unwrap();
     state.control.finish(&instance, Some("failed"));
     drop(state);
     let state = LauncherState::load_from(primary).unwrap();

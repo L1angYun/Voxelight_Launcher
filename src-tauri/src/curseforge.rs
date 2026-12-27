@@ -1561,6 +1561,7 @@ pub(crate) async fn install_curseforge(
     crate::resource_tasks::with_reserved_resource_task(state, task_id, request, async {
         let id = crate::resource_request::project_id(&project_id)?;
         let kind = ResourceKind::parse(&resource_type)?;
+        crate::resource_catalog::bind_install_target(state, task_id, &retry, false)?;
         crate::resource_deletion::require_resource_stopped(state, &version_id, instance_id.as_deref())?;
         let target =
             crate::resource_catalog::resource_target(state, &version_id, instance_id.as_deref(), kind)?;
