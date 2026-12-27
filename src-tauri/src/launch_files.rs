@@ -40,6 +40,8 @@ impl PatchedLwjgl {
 
 #[derive(Clone, Debug, Default, Serialize, serde::Deserialize)]
 pub(crate) struct SessionFiles {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) directory: Option<String>,
     pub(crate) before: Option<LaunchFiles>,
     pub(crate) after: Option<LaunchFiles>,
 }

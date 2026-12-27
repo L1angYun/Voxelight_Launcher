@@ -151,8 +151,8 @@ fn save_launch_history(
             }
             if let Some(end) = data.shared_session_ends.get(&row.id) {
                 ends.insert(row.id.clone(), *end);
-            } else if crate::models::same_game_folder_path(&row.game_directory, &directory)
-                || configured.is_some_and(|path| crate::models::same_game_folder_path(&row.game_directory, path))
+            } else if crate::models::same_game_folder_path(session_directory(data, row), &directory)
+                || configured.is_some_and(|path| crate::models::same_game_folder_path(session_directory(data, row), path))
             {
                 let end = next_shared_launch(data, Some(row))
                     .map(chrono::DateTime::<chrono::Utc>::from)
@@ -166,7 +166,7 @@ fn save_launch_history(
         data.shared_session_ends = ends;
         data.session_files.retain(|id, _| data.instances.iter().any(|row| &row.id == id));
         if let Some(instance) = data.instances.iter_mut().find(|i| Some(i.id.as_str()) == id) {
-            data.session_files.insert(instance.id.clone(), SessionFiles { before: Some(files), after: None });
+            data.session_files.insert(instance.id.clone(), SessionFiles { directory: Some(directory), before: Some(files), after: None });
             instance.last_played = Some(game.started_at.clone());
             instance.last_patched_lwjgl.clone_from(&game.patched_lwjgl);
         }
@@ -1005,6 +1005,18 @@ fn launch_time(instance: &Instance) -> Option<SystemTime> {
     chrono::DateTime::parse_from_rfc3339(instance.last_played.as_deref()?).ok().map(SystemTime::from)
 }
 
+fn session_directory<'a>(data: &'a crate::models::Persisted, row: &'a Instance) -> &'a str {
+    data.session_files.get(&row.id).and_then(|files| files.directory.as_deref())
+        .unwrap_or(&row.game_directory)
+}
+
+// The stored path is only an identity check. Never open files through it.
+fn matches_session(root: &Path, files: Option<&SessionFiles>) -> bool {
+    files.and_then(|files| files.directory.as_deref()).is_none_or(|saved| {
+        crate::models::same_game_folder_path(saved, &crate::storage::display_profile_path(root))
+    })
+}
+
 // A shared directory can hold crash reports from several instances. Do not
 // assign another instance's report to a launch using a different library.
 fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instance>) -> Option<SystemTime> {
@@ -1015,7 +1027,7 @@ fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instanc
     }
     // Profiles written before session cutoffs were saved only have lastPlayed.
     data.instances.iter()
-        .filter(|row| crate::models::same_game_folder_path(&row.game_directory, &selected.game_directory))
+        .filter(|row| crate::models::same_game_folder_path(session_directory(data, row), session_directory(data, selected)))
         .filter_map(launch_time)
         .filter(|time| *time > start)
         .min()
@@ -1070,8 +1082,9 @@ pub(crate) fn diagnose_instance_inner(
     // dedicated directory, not the global isolation flag, is read.
     let instance = crate::instance_paths::target_instance(&data, &version_id, instance_id.as_deref())?;
     let root = crate::instance_paths::game_directory(&data.config, &version_id, instance)?;
-    let crashes = safe_join(&root, "crash-reports")?;
-    let latest = safe_join(&root, "logs/latest.log").ok().and_then(|path| {
+    let files = instance.and_then(|row| data.session_files.get(&row.id));
+    let same = matches_session(&root, files);
+    let latest = same.then(|| safe_join(&root, "logs/latest.log").ok()).flatten().and_then(|path| {
         let metadata = path.metadata().ok()?;
         metadata.is_file().then_some((metadata.modified().ok()?, path))
     });
@@ -1079,11 +1092,11 @@ pub(crate) fn diagnose_instance_inner(
     let session_start = instance.and_then(launch_time);
     // The fallback cutoff already includes the allowance for coarse timestamps.
     let fallback_start = latest.as_ref().and_then(|(time, _)| time.checked_sub(ROUNDING));
-    let files = instance.and_then(|row| data.session_files.get(&row.id));
     let latest = latest.filter(|(time, path)| current_file(path, *time, true, session_start, session_end, files))
         .map(|(_, path)| path);
     let mut candidates = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(crashes) {
+    let crashes = same.then(|| safe_join(&root, "crash-reports")).transpose()?;
+    if let Some(entries) = crashes.and_then(|path| std::fs::read_dir(path).ok()) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().is_some_and(|e| e == "txt")
@@ -1115,7 +1128,7 @@ pub(crate) fn diagnose_instance_inner(
     };
     let (report, report_cut) = crash.as_deref().map(read).transpose()?.unwrap_or_default();
     let (log, log_cut) = latest.as_deref().map(read).transpose()?.unwrap_or_default();
-    let native = native_report(&root, session_start, session_end, files);
+    let native = same.then(|| native_report(&root, session_start, session_end, files)).flatten();
     let output = instance.and_then(|row| crate::java_output::read(&state.data_dir, &row.id, row.last_played.as_deref()?));
     let (native_text, output_text) = (native.as_ref().map_or("", |(_, text)| text), output.as_ref().map_or("", |(_, text)| text));
     let normal = |text: &str| crate::redaction::redact(&text.replace("\r\n", "\n"));
@@ -1357,7 +1370,11 @@ pub(crate) fn read_game_log_inner(
     let patched = instance.and_then(|row| row.last_patched_lwjgl.as_ref());
     let start = instance.and_then(launch_time);
     let files = instance.and_then(|row| data.session_files.get(&row.id));
-    let mut log = read_game_log_file(&root, start, next_shared_launch(&data, instance), files)?;
+    let mut log = if matches_session(&root, files) {
+        read_game_log_file(&root, start, next_shared_launch(&data, instance), files)?
+    } else {
+        GameLog::default()
+    };
     // latest.log belongs to Minecraft. Keep the header in the launcher's
     // view and copied log, including when Minecraft never opened that file.
     if let Some(build) = patched {

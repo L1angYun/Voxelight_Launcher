@@ -823,7 +823,7 @@ fn a_java_crash_file_from_just_before_a_start_is_known() {
     let before = LaunchFiles::capture(&fixture.game, start);
     started_instance(&fixture, start);
     fixture.state.update(|data| {
-        data.session_files.insert("pack".into(), crate::launch_files::SessionFiles { before: Some(before), after: None });
+        data.session_files.insert("pack".into(), crate::launch_files::SessionFiles { directory: None, before: Some(before), after: None });
         Ok(())
     }).unwrap();
     let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap();
@@ -2531,5 +2531,29 @@ fn aurora_admitted_launch_can_save_while_closing() {
     drop(starting);
     assert!(state.wait_for_save());
     assert_eq!(state.snapshot().unwrap().instances[0].last_played.as_ref(), Some(&game.started_at));
+    fixture.cleanup();
+}
+
+#[test]
+fn aurora_switching_isolation_does_not_borrow_shared_crashes() {
+    let fixture = patched_session(Some(b"another launch"));
+    let isolated = fixture.game.join("versions/1.21.1");
+    std::fs::create_dir_all(&isolated).unwrap();
+    fixture.state.update(|data| {
+        data.instances[0].game_directory = isolated.display().to_string();
+        Ok(())
+    }).unwrap();
+    let game = RunningGame::new("Aurora", 1, "1.21.1", Some("pack".into()), &isolated, &fixture.game);
+    save_launch_history(&fixture.state, &fixture.state.admit_file_write().unwrap(), &game, LaunchFiles::default()).unwrap();
+    let reports = fixture.game.join("crash-reports");
+    std::fs::create_dir(&reports).unwrap();
+    std::fs::write(reports.join("other.txt"), "ModResolutionException").unwrap();
+    fixture.state.update(|data| {
+        data.instances[0].game_directory = fixture.game.display().to_string();
+        Ok(())
+    }).unwrap();
+    assert!(fixture.read().unwrap().lines.is_empty());
+    let diagnosis = diagnose_instance_inner(&fixture.state, "1.21.1".into(), Some("pack".into())).unwrap();
+    assert!(diagnosis.log_path.is_none());
     fixture.cleanup();
 }
