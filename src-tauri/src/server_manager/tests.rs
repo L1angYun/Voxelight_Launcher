@@ -2038,3 +2038,47 @@ fn aurora_server_is_invisible_until_all_initial_files_are_ready() {
     drop(state);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn aurora_review_retry_stop_only_before_delivery() {
+    use std::{io, pin::Pin, task::{Context, Poll}};
+    struct Writer {
+        accepted: Vec<u8>,
+        first: usize,
+        rejected: bool,
+    }
+    impl tokio::io::AsyncWrite for Writer {
+        fn poll_write(mut self: Pin<&mut Self>, _: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+            if !self.rejected {
+                if self.first > 0 && self.accepted.is_empty() {
+                    let n = self.first;
+                    self.accepted.extend_from_slice(&buf[..n]);
+                    return Poll::Ready(Ok(n));
+                }
+                self.rejected = true;
+                return Poll::Ready(Err(io::ErrorKind::WouldBlock.into()));
+            }
+            self.accepted.extend_from_slice(buf);
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+    run(async {
+        for first in [2, 0] {
+            let mut writer = Writer { accepted: Vec::new(), first, rejected: false };
+            let result = ServerRegistry::write_line(&mut writer, "stop", true).await;
+            if first == 0 {
+                result.unwrap();
+                assert_eq!(writer.accepted, b"stop\n");
+            } else {
+                assert!(result.is_err());
+                assert_eq!(writer.accepted, b"st");
+            }
+        }
+    });
+}

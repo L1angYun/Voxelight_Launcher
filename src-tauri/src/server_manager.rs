@@ -496,10 +496,10 @@ impl ServerRegistry {
             }
         };
         let grace = deadline - FORCE_STOP_RESERVE.min(budget);
-        // Keep our place in the stdin queue for the entire grace period. Once
-        // writing starts a timeout is ambiguous, so never send a second stop.
+        // One deadline covers queueing, rejected first writes and flushing.
+        // A timeout may mean partial delivery, so never restart the command.
         futures_util::future::join_all(ids.iter().map(|id| async move {
-            let result = tokio::time::timeout_at(grace, self.write_console(id, "stop", None)).await;
+            let result = tokio::time::timeout_at(grace, self.write_console(id, "stop", None, true)).await;
             if let Ok(Some(entry)) = self.process(id) {
                 if !entry.alive.load(Ordering::SeqCst) { return; }
                 match result {
@@ -836,10 +836,10 @@ impl ServerRegistry {
         }
     }
     async fn write_command(&self, id: &str, command: &str, turn: Option<&crate::turn_signal::Signal>) -> Result<(), String> {
-        tokio::time::timeout(Duration::from_secs(5), self.write_console(id, command, turn))
+        tokio::time::timeout(Duration::from_secs(5), self.write_console(id, command, turn, false))
             .await.map_err(|_| CONSOLE_TIMEOUT)?
     }
-    async fn write_console(&self, id: &str, command: &str, turn: Option<&crate::turn_signal::Signal>) -> Result<(), String> {
+    async fn write_console(&self, id: &str, command: &str, turn: Option<&crate::turn_signal::Signal>, retry: bool) -> Result<(), String> {
         let command = validate_console_command(command)?;
         let entry = self
             .process(id)?
@@ -866,10 +866,27 @@ impl ServerRegistry {
             entry.stdin.lock().await
         };
         let stdin = stdin.as_mut().ok_or("服务端控制台已关闭")?;
-        stdin
-            .write_all(format!("{command}\n").as_bytes())
-            .await
-            .map_err(|_| "无法写入服务端控制台")?;
+        Self::write_line(stdin, &command, retry).await
+    }
+
+    async fn write_line(
+        stdin: &mut (impl tokio::io::AsyncWrite + Unpin),
+        command: &str,
+        retry: bool,
+    ) -> Result<(), String> {
+        use std::io::ErrorKind::{Interrupted, ResourceBusy, TimedOut, WouldBlock};
+        let line = format!("{command}\n");
+        let mut remaining = line.as_bytes();
+        while !remaining.is_empty() {
+            match stdin.write(remaining).await {
+                Err(error) if retry && remaining.len() == line.len()
+                    && matches!(error.kind(), WouldBlock | Interrupted | TimedOut | ResourceBusy) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                Err(_) | Ok(0) => return Err("无法写入服务端控制台".into()),
+                Ok(count) => remaining = &remaining[count..],
+            }
+        }
         stdin
             .flush()
             .await
