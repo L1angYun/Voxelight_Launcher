@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
 - Closing the launcher or installing an update waits for Lumen to finish saving images, even if a reply arrives while you decide whether to stop a Discover queue. If the save fails while you wait, the launcher stays open.
 - If Discover can’t read a version for matching, you can retry or turn off matching. Earlier results stay inactive while a search is retried or after it fails.
 - On CurseForge, choose a game version before filtering mods by loader. Discover remembers your loader when you switch back to Modrinth.

@@ -19,7 +19,7 @@ import {
   type LeaveGuardSaveHandler,
   type LeaveGuardSaveResult,
 } from "./leaveGuard";
-import { historyRows, saveRows, useImageHistory } from "../features/assistant/imageHistory";
+import { historyRows, pendingHistoryWrites, saveRows, useImageHistory, useSaveChat } from "../features/assistant/imageHistory";
 import { AppShell } from "./App";
 import { Dialog } from "../components/ui/Dialog";
 
@@ -401,6 +401,65 @@ function beginImageWrite() {
 }
 
 describe("leave guard", () => {
+  it("replaces the whole Aurora chat after an overlapping question save aborts", async () => {
+    const transactions: { put: ReturnType<typeof vi.fn>; oncomplete: () => void; onabort: () => void }[] = [];
+    const db = { transaction() {
+      const put = vi.fn();
+      const tx = { put, objectStore: () => ({ put, delete: vi.fn() }), oncomplete() {}, onabort() {} };
+      transactions.push(tx);
+      return tx;
+    } } as unknown as IDBDatabase;
+    const question = { role: "user", content: "Aurora?", images: [{ id: 1, url: "Aurora" }] };
+    const warn = vi.fn();
+    function Chat({ answered }: { answered: boolean }) {
+      useSaveChat(db, 1, undefined, answered ? [question, { role: "assistant", content: "Yes" }] : [question], warn);
+      return null;
+    }
+    vi.stubGlobal("IDBKeyRange", { bound: vi.fn() });
+    try {
+      await render(<Chat answered={false} />);
+      await render(<Chat answered />);
+      const opened = transactions.length;
+      const done = vi.fn();
+      void pendingHistoryWrites()!.then(done);
+      await act(async () => transactions[0].onabort());
+      expect(warn).toHaveBeenCalledOnce();
+      expect(done).not.toHaveBeenCalled();
+      await act(async () => transactions[1].oncomplete());
+      expect(done).toHaveBeenCalledWith(false);
+      expect(transactions[1].put.mock.calls.map(([row]) => row.content)).toEqual(["Aurora?", "Yes"]);
+      expect(opened).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each(["close", "install"])("blocks Aurora %s after a save aborts inside Discover confirmation", async kind => {
+    close.enabled = true;
+    close.finish.mockClear();
+    close.stage.mockClear();
+    const decision = deferred<boolean>();
+    const confirm = vi.fn(() => decision.promise);
+    const result = vi.fn();
+    function ChatAndQueue() {
+      useImageHistory();
+      useLeaveConfirmation(true, confirm);
+      const { requestLeave } = useLeaveGuardController();
+      return <button onClick={() => void requestLeave("install").then(result)}>Install</button>;
+    }
+    await render(<LeaveGuardProvider><ChatAndQueue /></LeaveGuardProvider>);
+    if (kind === "close") await act(async () => { close.listen.mock.calls.at(-1)![0](); });
+    else await click(namedButton(container, "Install"));
+    expect(confirm).toHaveBeenCalledOnce();
+    const tx = beginImageWrite();
+    await act(async () => tx.onabort());
+    await act(async () => decision.resolve(true));
+    if (kind === "close") {
+      expect(close.finish).not.toHaveBeenCalled();
+      expect(close.stage).toHaveBeenLastCalledWith("cancel");
+    } else expect(result).toHaveBeenCalledWith(false);
+  });
+
   it("cancels closing Aurora when a pending Lumen image write aborts", async () => {
     close.enabled = true;
     close.finish.mockClear();

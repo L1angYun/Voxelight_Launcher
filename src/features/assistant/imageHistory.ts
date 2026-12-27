@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
+import { pendingWrites as pendingHistoryWrites, trackWrite } from "../../app/exitWrites";
 import { useLeaveGuard } from "../../app/leaveGuard";
 import type { DraftImage } from "./useImageDraft";
 import { MAX_IMAGE_BYTES, MAX_IMAGES } from "./useImageDraft";
@@ -98,20 +99,7 @@ export function historyRows(thread: number, entries: readonly DisplayRow[]): Rec
   return rows;
 }
 
-// The deck outlives individual tabs. A close must wait for their deletes too.
-const writes = new Set<Promise<void>>();
-function trackWrite(write: Promise<void>) {
-  writes.add(write);
-  const finished = () => { writes.delete(write); };
-  void write.then(finished, finished);
-  return write;
-}
-
-export function pendingHistoryWrites() {
-  // The guard can probe running() without awaiting it. Even an aborted
-  // transaction must settle every probe without an unhandled rejection.
-  return writes.size ? Promise.allSettled([...writes]).then(results => results.every(result => result.status === "fulfilled")) : null;
-}
+export { pendingHistoryWrites };
 
 function unchanged(row: RecordRow, old: RecordRow | undefined) {
   return old && row.index === old.index && row.role === old.role && row.content === old.content
@@ -121,11 +109,11 @@ function unchanged(row: RecordRow, old: RecordRow | undefined) {
 
 // Reconcile visible rows, independent of transient dividers or busy state.
 // An omitted previous snapshot forces a full replacement after a failed write.
-export function saveRows(db: IDBDatabase, thread: number, rows: RecordRow[], previous?: RecordRow[]) {
+function commitRows(db: IDBDatabase, thread: number, rows: RecordRow[], previous?: RecordRow[]) {
   let from = 0;
   while (previous && from < rows.length && unchanged(rows[from], previous[from])) from++;
   if (from === rows.length && from === previous?.length) return Promise.resolve();
-  return trackWrite(new Promise<void>((resolve, reject) => {
+  return new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE, "readwrite");
     const store = tx.objectStore(STORE);
     tx.oncomplete = () => resolve();
@@ -136,7 +124,38 @@ export function saveRows(db: IDBDatabase, thread: number, rows: RecordRow[], pre
     for (let i = from; i < rows.length; i++) {
       if (!unchanged(rows[i], previous?.[i])) store.put(rows[i]);
     }
-  }));
+  });
+}
+
+// A tab can close before its last write completes. Queue its delete on the
+// same connection and thread, and diff only against a committed transaction.
+type Writer = { committed?: RecordRow[]; tail?: Promise<void> };
+const connections = new WeakMap<IDBDatabase, Map<number, Writer>>();
+
+export function saveRows(db: IDBDatabase, thread: number, rows: RecordRow[], initial?: RecordRow[]) {
+  let writers = connections.get(db);
+  if (!writers) connections.set(db, writers = new Map());
+  const writer = writers.get(thread) ?? { committed: initial };
+  if (!writer.tail && writer.committed?.length === 0 && !rows.length) return Promise.resolve();
+  writers.set(thread, writer);
+  const commit = async () => {
+    try {
+      await commitRows(db, thread, rows, writer.committed);
+      writer.committed = rows;
+    } catch (error) {
+      writer.committed = undefined;
+      throw error;
+    }
+  };
+  const write = writer.tail ? writer.tail.then(commit, commit) : commit();
+  writer.tail = write;
+  const finish = () => {
+    if (writer.tail !== write) return;
+    writer.tail = undefined;
+    if (writer.committed?.length === 0) writers.delete(thread);
+  };
+  void write.then(finish, finish);
+  return trackWrite(write);
 }
 
 export interface History {
@@ -197,15 +216,9 @@ export function useSaveChat(
   db: IDBDatabase | undefined, threadId: number, saved: SavedChat | undefined,
   entries: readonly DisplayRow[], onStorageError: () => void,
 ) {
-  const stored = useRef<RecordRow[] | undefined>(saved?.rows ?? []);
   useLayoutEffect(() => {
     if (!db) return;
     const rows = historyRows(threadId, entries);
-    const write = saveRows(db, threadId, rows, stored.current);
-    stored.current = rows;
-    void write.catch(() => {
-      stored.current = undefined;
-      onStorageError();
-    });
+    void saveRows(db, threadId, rows, saved?.rows ?? []).catch(onStorageError);
   }, [db, threadId, entries, onStorageError]);
 }

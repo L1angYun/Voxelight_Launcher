@@ -10,6 +10,7 @@ import {
   type ReactNode,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { writeFailures } from "./exitWrites";
 import { closeStage, useWindowClose } from "./useWindowClose";
 import { useToast } from "../components/ui/ToastProvider";
 import { Button } from "../components/ui/Button";
@@ -228,8 +229,9 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
   }, [blocking, openPrompt, waitSilently]);
 
   const requestAll = useCallback(async (kind: LeaveKind) => {
+    const failures = writeFailures();
     if (confirming.current || !await requestLeaveWithin(everything, kind)) return false;
-    if (!confirmations.size) return true;
+    if (!confirmations.size) return failures === writeFailures();
     if (confirming.current) return false;
     confirming.current = true;
     if (kind === "close") closeStage("decision");
@@ -239,7 +241,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
       }
       // A reply can start saving images while Discover waits for a decision.
       // Check saves again without asking the same confirmation twice.
-      return await requestLeaveWithin(everything, kind);
+      return await requestLeaveWithin(everything, kind) && failures === writeFailures();
     } finally {
       confirming.current = false;
     }
