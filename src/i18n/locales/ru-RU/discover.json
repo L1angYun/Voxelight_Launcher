@@ -75,12 +75,14 @@
     "earlier": "Показаны предыдущие результаты"
   },
   "filter": {
+    "applied": "Фильтр: {{filters}}",
     "gameVersion": "Версия: {{value}}",
     "loader": "Загрузчик: {{value}}"
   },
   "loadMore": "Показать ещё {{count}}",
   "loadMoreVersions": "Загрузить больше версий",
   "fits": {
+    "filtered": "Подходит для {{name}} ({{filters}})",
     "label": "Подходит для {{name}}",
     "more": " и ещё {{count}}",
     "onlyMine": "Только версии для моих экземпляров",

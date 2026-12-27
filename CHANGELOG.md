@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Discover now shows the game version and loader you filtered by on each result. Changing filters no longer makes a project look compatible with a different instance.
 - Update history lists every selected mod, including those installed as dependencies. Mods that changed together share one undo action.
 - Update all allows compatible library upgrades in either order and checks for conflicts even when only one mod lists them. Rollback respects those conflicts too.
 - If Windows blocks cleanup after an update, retry cleanup in Update history without reinstalling or undoing anything.

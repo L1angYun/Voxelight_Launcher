@@ -75,12 +75,14 @@
     "earlier": "Showing earlier results"
   },
   "filter": {
+    "applied": "Filtered by {{filters}}",
     "gameVersion": "Version: {{value}}",
     "loader": "Loader: {{value}}"
   },
   "loadMore": "Show {{count}} more",
   "loadMoreVersions": "Load more versions",
   "fits": {
+    "filtered": "Fits {{name}} ({{filters}})",
     "label": "Fits {{name}}",
     "more": ", and {{count}} more",
     "onlyMine": "Only versions for my instances",

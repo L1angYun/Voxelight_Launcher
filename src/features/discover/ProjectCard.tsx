@@ -25,10 +25,12 @@ export function ProjectArt({ iconUrl, className }: { iconUrl: string | null; cla
   );
 }
 
-export function ProjectCard({ project, targetName, gameVersion, targetLoader, instances = [], selected = false, bound = false, added = false, installing = false, landed = false, waiting = false, queued, onQueue, favorite, onFavorite, onOpen, onInstall }: {
+export function ProjectCard({ project, targetName, filterSummary, gameVersion, targetLoader, instances = [], selected = false, bound = false, added = false, installing = false, landed = false, waiting = false, queued, onQueue, favorite, onFavorite, onOpen, onInstall }: {
   project: ResourceProject;
   targetName: string;
-  /** The resolved game version of the install target; drives the compatibility mark. */
+  /** A search match alone does not establish compatibility with an install target. */
+  filterSummary?: string;
+  /** Only set when the list was filtered to the target. */
   gameVersion?: string;
   /** The install target's loader: null or "vanilla" for a target that cannot load mods, undefined when unknown. */
   targetLoader?: string | null;
@@ -76,14 +78,24 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
   const listSeparator = /^(?:zh|ja)/i.test(i18n.language) ? "、" : ", ";
   const loaderNames = declaredLoaders.map(loader => loaderDisplayName(loader, t)).join(listSeparator);
   const fit = isModpack ? { state: "unknown" as const } : projectTargetFit(project, gameVersion, targetLoader);
-  const compatibility = fit.state === "fits"
-    ? { state: "ok" as const, text: t("discover:fits.label", { name: targetName }) }
-    : fit.state === "needsLoader"
-      ? { state: "warning" as const, text: fit.loader ? t("discover:needs", { loader: loaderDisplayName(fit.loader, t) }) : t("discover:needsLoader") }
-      : fit.state === "needsVersion"
-        ? { state: "unknown" as const, text: t("discover:noVersionFor", { version: fit.version }) }
-        : undefined;
-  const fittingInstances = !isModpack && instances.length > 0 ? instancesFittingProject(project, instances) : [];
+  const compatibility = (() => {
+    if (isModpack) return;
+    if (fit.state === "fits") {
+      const text = filterSummary
+        ? t("discover:fits.filtered", { name: targetName, filters: filterSummary })
+        : t("discover:fits.label", { name: targetName });
+      return { state: "ok" as const, text };
+    }
+    if (fit.state === "needsLoader") {
+      const reason = fit.loader ? t("discover:needs", { loader: loaderDisplayName(fit.loader, t) }) : t("discover:needsLoader");
+      return { state: "warning" as const, text: filterSummary ? `${filterSummary} — ${reason}` : reason };
+    }
+    if (fit.state === "needsVersion") {
+      return { state: "unknown" as const, text: t("discover:noVersionFor", { version: filterSummary || fit.version }) };
+    }
+    if (filterSummary) return { state: "unknown" as const, text: t("discover:filter.applied", { filters: filterSummary }) };
+  })();
+  const fittingInstances = fit.state === "fits" && instances.length > 0 ? instancesFittingProject(project, instances) : [];
   const fittingTitle = (() => {
     if (!fittingInstances.length) return undefined;
     const names = fittingInstances.slice(0, 5).map((item) => item.name);
@@ -116,7 +128,7 @@ export function ProjectCard({ project, targetName, gameVersion, targetLoader, in
         <div className="vx-project-card__meta">
           <span className="vx-project-card__downloads" title={t("downloads:title")}><ArrowDownToLine size={ICON.xs} aria-hidden="true" />{formatNumber(project.downloads, i18n.language, { notation: "compact" })}</span>
           {loaderNames ? <span className="vx-project-card__loaders" title={loaderNames}>{loaderNames}</span> : null}
-          {compatibility ? <span className="vx-project-card__compatibility" data-compatible={fit.state === "fits" ? "true" : "false"} title={fit.state === "fits" ? fittingTitle ?? compatibility.text : compatibility.text}>
+          {compatibility ? <span className="vx-project-card__compatibility" data-compatible={fit.state === "unknown" ? undefined : fit.state === "fits"} title={fit.state === "fits" ? fittingTitle ?? compatibility.text : compatibility.text}>
             <StatusMark state={compatibility.state} />
             <span>{compatibility.text}</span>
           </span> : null}

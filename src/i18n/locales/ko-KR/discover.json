@@ -75,12 +75,14 @@
     "earlier": "이전 결과를 표시하는 중"
   },
   "filter": {
+    "applied": "적용된 필터: {{filters}}",
     "gameVersion": "게임 버전: {{value}}",
     "loader": "로더: {{value}}"
   },
   "loadMore": "{{count}}개 더 보기",
   "loadMoreVersions": "버전 더 불러오기",
   "fits": {
+    "filtered": "{{name}}({{filters}})에 맞음",
     "label": "{{name}}에 맞음",
     "more": ", {{count}}개 더",
     "onlyMine": "내 인스턴스에 맞는 버전만 표시",

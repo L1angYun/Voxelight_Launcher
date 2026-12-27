@@ -75,12 +75,14 @@
     "earlier": "正在显示之前的结果"
   },
   "filter": {
+    "applied": "筛选条件：{{filters}}",
     "gameVersion": "游戏版本：{{value}}",
     "loader": "加载器：{{value}}"
   },
   "loadMore": "再显示 {{count}} 项",
   "loadMoreVersions": "加载更多版本",
   "fits": {
+    "filtered": "适合 {{name}}（{{filters}}）",
     "label": "适合 {{name}}",
     "more": "，另有 {{count}} 个",
     "onlyMine": "仅显示适合我的实例的版本",

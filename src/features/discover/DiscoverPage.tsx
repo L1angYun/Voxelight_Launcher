@@ -122,7 +122,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const {
     source, setSource, resourceType, setResourceType, query, setQuery, search, setSearch,
     sort, setSort, resources, loading, loadingMore, loadMore, loadMoreError, hasMore, total, focusId, clearFocus,
-    stale, resultKey, error, selectedProject, details, detailsLoading, detailsError,
+    stale, resultKey, filters, matchedTarget, error, selectedProject, details, detailsLoading, detailsError,
     versionsHasMore, versionsLoading, versionsError, loadMoreVersions,
     modpack, closeModpack, loadProject, closeProject, installProject, installed,
     targetFlow, closeTarget, installInto, createAndInstall, cancelInstall, context,
@@ -155,6 +155,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
       ? t("discover:results.count", { shown: formatNumber(resources.length, i18n.language), total: formatNumber(reachableTotal, i18n.language) })
       : resources.length ? t("discover:results.showing", { shown: formatNumber(resources.length, i18n.language) }) : ""
     : "";
+  const filterSummary = [filters?.gameVersion, filters?.loader && loaderDisplayName(filters.loader, t)].filter(Boolean).join(" + ");
   const supportsLoader = resourceType === "mod";
   const loader = supportsLoader ? discover.loader : "";
   const chips = matchInstance || resourceType === "modpack" ? [] : [
@@ -405,7 +406,8 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                 const key = `${source}:${project.project_id}`;
                 const added = Boolean(boundInstance) && isInstalled(project);
                 const entry = queueItem(project, source, resourceType);
-                return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances}
+                return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} instances={fittableInstances}
+                  filterSummary={filterSummary} gameVersion={matchedTarget?.gameVersion} targetLoader={matchedTarget?.loader}
                   selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key} landed={isLanded(project)}
                   waiting={installingKey !== undefined && installingKey !== key}
                   favorite={saved?.some(item => item.project_id === project.project_id)} onFavorite={() => favorite(project)}

@@ -36,6 +36,7 @@ export const DEFAULT_SORT: Record<ResourceSource, DiscoverSort> = {
 };
 
 interface SearchPage { hits: ResourceProject[]; totalHits?: number; nextOffset?: number }
+interface SearchFilters { gameVersion?: string; loader?: string; gameVersionOnly?: boolean }
 interface DiscoverResult {
   key: string;
   source?: ResourceSource;
@@ -44,35 +45,31 @@ interface DiscoverResult {
   /** The raw index after the hits the source returned, not the shown count. */
   nextOffset?: number;
   hasMore: boolean;
-  context?: ResourceContext;
-  /** The game version and loader the source was asked for; the next page uses the same pair. */
-  searchGameVersion?: string;
-  searchLoader?: string;
+  /** Only a search locked to a named instance can claim a fit for that instance. */
+  matchedTarget?: ResourceContext;
+  /** The same effective filters drive the first request, subsequent pages and row labels. */
+  filters?: SearchFilters;
 }
 
-async function fetchSearchPage(request: {
+function searchFilters(source: ResourceSource, type: DiscoverType, gameVersion?: string, loader?: string | null): SearchFilters {
+  return {
+    // A modpack brings its own game version and loader.
+    gameVersion: type === "modpack" ? undefined : gameVersion || undefined,
+    loader: type === "mod" ? modLoader(loader) || undefined : undefined,
+    ...(source === "modrinth" && type === "mod" && loader?.toLowerCase() === "optifine"
+      ? { gameVersionOnly: true } : {}),
+  };
+}
+
+async function fetchSearchPage({ source, ...args }: SearchFilters & {
   source: ResourceSource;
   query: string;
   resourceType: DiscoverType;
-  gameVersion?: string;
-  loader?: string;
   sort: DiscoverSort;
   offset: number;
   limit: number;
 }): Promise<SearchPage> {
-  const args = {
-    query: request.query,
-    resourceType: request.resourceType,
-    // A modpack brings its own game version and loader; the target instance does not filter it.
-    gameVersion: request.resourceType === "modpack" ? undefined : request.gameVersion,
-    loader: request.resourceType === "mod" ? modLoader(request.loader) || undefined : undefined,
-    ...(request.source === "modrinth" && request.resourceType === "mod" && request.loader === "optifine"
-      ? { gameVersionOnly: true } : {}),
-    offset: request.offset,
-    limit: request.limit,
-    sort: request.sort,
-  };
-  return request.source === "modrinth"
+  return source === "modrinth"
     ? command<SearchPage>("search_modrinth", args)
     : command<SearchPage>("search_curseforge", args);
 }
@@ -319,27 +316,25 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       // Keep the last answer for this destination until a retry resolves it.
       setResolvedContext(previous => !value && previous?.profileKey === profileKey
         ? previous : { key: selectionKey, profileKey, value });
-      // Matching keeps the source query on the target's resolved pair; unlocked filters use their own values.
-      const searchGameVersion = bound || matchInstance ? value?.gameVersion ?? "" : gameVersion;
-      const selectedLoader = bound || matchInstance ? value?.loader ?? "vanilla" : loader;
-      const searchLoader = selectedLoader.toLowerCase();
+      const matching = bound || matchInstance;
+      const filters = matching
+        ? searchFilters(source, resourceType, value?.gameVersion, value?.loader)
+        : searchFilters(source, resourceType, gameVersion, loader);
+      const matchedTarget = matching && targetInstanceId ? value : undefined;
       if (favoritesOnly) {
         const needle = search.toLowerCase();
         const items = (saved ?? []).filter(item => [item.title, item.author, item.slug].some(value => value?.toLowerCase().includes(needle)));
-        setResult({ key: contextKey, source, items, total: items.length, hasMore: false, context: value });
+        setResult({ key: contextKey, source, items, total: items.length, hasMore: false, filters, matchedTarget });
         return;
       }
       const page = await fetchSearchPage({
         source, query: search, resourceType, sort, offset: 0, limit: SEARCH_PAGE_SIZE,
-        gameVersion: searchGameVersion || undefined,
-        loader: searchLoader || undefined,
+        ...filters,
       });
       if (current()) setResult({
         key: contextKey, source, items: page.hits, total: page.totalHits,
         nextOffset: page.nextOffset ?? page.hits.length,
-        hasMore: pageHasMore(page, 0, SEARCH_PAGE_SIZE), context: value,
-        searchGameVersion: searchGameVersion || undefined,
-        searchLoader: searchLoader || undefined,
+        hasMore: pageHasMore(page, 0, SEARCH_PAGE_SIZE), filters, matchedTarget,
       });
     })().catch(cause => {
       if (current()) setRequestState({ key: contextKey, pending: false, error: normalizeError(cause).code });
@@ -363,8 +358,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     try {
       const page = await fetchSearchPage({
         source, query: search, resourceType, sort, offset, limit,
-        gameVersion: result.searchGameVersion,
-        loader: result.searchLoader,
+        ...result.filters,
       });
       if (request !== pageGeneration.current || latestContext.current !== key) return;
       const nextOffset = page.nextOffset ?? offset + page.hits.length;
@@ -762,6 +756,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     loader, setLoader: setLoaderFilter, clearFilters,
     resources, loading, loadingMore, loadMore, loadMoreError, hasMore, total, focusId, clearFocus,
     stale, resultKey: result.key, error, notice, feedback, clearFeedback, context,
+    filters: stale ? undefined : result.filters, matchedTarget: stale ? undefined : result.matchedTarget,
     selectedProject, details, detailsLoading, detailsError, versionsHasMore, versionsLoading, versionsError, loadMoreVersions,
     modpack, closeModpack, targetFlow, closeTarget, installInto, createAndInstall, cancelInstall,
     loadProject, closeProject, installProject, installed: completed, clearNotice,
