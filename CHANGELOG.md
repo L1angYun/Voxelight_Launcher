@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Restoring a backup now warns you if the parent version can no longer provide the loader build the instance used.
+
 - Opening a missing version folder no longer creates an empty folder that blocks restore recovery.
 
 - Refreshing the library during a loader switch no longer puts the old loader back in the instance settings.

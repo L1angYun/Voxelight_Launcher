@@ -505,6 +505,7 @@
     "loader.installerFailed": "The official {{loader}} installer stopped with exit code {{code}} before it finished. This is most often a download that broke off. Retry the task in Downloads; if it keeps failing, check your network connection and proxy settings.",
     "loader.installerFailedNoCode": "The official {{loader}} installer stopped before it finished and reported no exit code. This is most often a download that broke off. Retry the task in Downloads; if it keeps failing, check your network connection and proxy settings.",
     "loader.installerTimeout": "The official {{loader}} installer ran for more than {{minutes}} minutes and was stopped. The network is probably too slow. Retry the task in Downloads, or check your network connection and proxy settings.",
+    "backup.loaderChanged": "This backup needs a different loader in its parent version. Restore the original parent before trying again. Your instance is unchanged.",
     "backup.kindMismatch": "This backup was made of the instance in another form (for example before it was converted to a standard version folder), so it cannot be restored in place. The instance was not changed; you can import the backup ZIP as a new instance.",
     "instance.recycleFailed": "The folder could not be moved to the Recycle Bin: {{reason}}. Nothing was deleted.",
     "instance.recycleUnavailable": "This folder can’t be moved to the Recycle Bin ({{reason}}). Nothing was deleted. To remove it permanently, choose “Delete permanently” and confirm.",

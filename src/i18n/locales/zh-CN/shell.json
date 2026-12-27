@@ -504,6 +504,7 @@
     "loader.installerFailed": "{{loader}} 官方安装程序没有完成，退出码 {{code}}。最常见的原因是下载中途断开。请在下载页重试这个任务；如果一直失败，请检查网络连接和代理设置。",
     "loader.installerFailedNoCode": "{{loader}} 官方安装程序没有完成，也没有返回退出码。最常见的原因是下载中途断开。请在下载页重试这个任务；如果一直失败，请检查网络连接和代理设置。",
     "loader.installerTimeout": "{{loader}} 官方安装程序运行超过 {{minutes}} 分钟，已停止。多半是网络太慢。请在下载页重试这个任务，或检查网络连接和代理设置。",
+    "backup.loaderChanged": "此备份依赖的父版本加载器已变更或缺失。请先还原原来的父版本再重试。实例未更改。",
     "backup.kindMismatch": "此备份创建于实例的另一种形式（例如转换为标准版本文件夹之前），无法原地恢复。实例未改变；可以将备份 ZIP 作为新实例导入。",
     "instance.recycleFailed": "无法将文件夹移到回收站：{{reason}}。未删除任何内容。",
     "instance.recycleUnavailable": "此文件夹无法移到回收站：{{reason}}。未删除任何内容。如确认要永久删除，请使用单独确认的永久删除操作。",

@@ -5664,3 +5664,28 @@ fn aurora_vs07_open_version_requires_an_existing_directory() {
     assert!(lookup().is_err());
     assert!(!live.exists());
 }
+
+#[test]
+fn aurora_vs08_restore_refuses_a_changed_inherited_loader() {
+    let (_holder, root, _, state) = conversion_fixture("Aurora", "1.21.1");
+    let parent = |build: &str| json!({
+        "id": "fabric-loader-0.16.9-1.21.1", "inheritsFrom": "1.21.1", "mainClass": "loader.Main",
+        "libraries": [{ "name": format!("net.fabricmc:fabric-loader:{build}") }]
+    });
+    write_version(&root, &parent("0.15.11"));
+    let folder = write_version(&root, &json!({ "id": "Aurora", "inheritsFrom": "fabric-loader-0.16.9-1.21.1" }));
+    let child = register(&state, build_version_instance(
+        "Aurora", "Aurora", &folder, &root.to_string_lossy(), "fabric", "0.15.11",
+    ).unwrap()).unwrap();
+    blocking(&runtime(), move || {
+        let backup = loader_switch_backup(&state, &child, &|_| None).unwrap();
+        write_version(&root, &parent("0.16.9"));
+        sync_version_instances(&state).unwrap();
+        assert_eq!(current(&state, &child.id).loader_version, "0.16.9");
+        let result = restore_inner(&state, &child.id, &backup.id);
+        assert_eq!(result.err().unwrap().code, "backup.loaderChanged");
+        assert_eq!(current(&state, &child.id).loader_version, "0.16.9");
+        write_version(&root, &parent("0.15.11"));
+        restore_inner(&state, &child.id, &backup.id).unwrap();
+    });
+}

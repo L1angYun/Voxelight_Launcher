@@ -837,6 +837,34 @@ pub(crate) fn recover_layout(
     Ok(())
 }
 
+/// An automatic switch backup can reuse an ordinary backup. Check the
+/// archived dependency against the staged child and the parent it would
+/// actually use before touching the live files.
+fn check_inherited_loader(backup: &BackupManifest, current: &Instance, stage: &Path) -> AppResult<()> {
+    let expected = crate::instance_dependencies::dependencies(&backup.dependencies)
+        .ok().and_then(|(_, loader)| loader)
+        .or_else(|| {
+            let saved = &backup.instance;
+            (backup.loader_switch && !saved.loader_version.is_empty())
+                .then(|| (saved.loader.clone(), saved.loader_version.clone()))
+        });
+    let Some((kind, build)) = expected else { return Ok(()) };
+    let id = &current.version_id;
+    let bytes = crate::storage::read_local_profile(&safe_join(stage, &format!("{id}.json"))?, id)?;
+    let profile = crate::merged_profile::normalized(crate::sources::parse_json(&bytes)?);
+    let Some(parent) = crate::merged_profile::parent(&profile, id) else { return Ok(()) };
+    if crate::version_context::profile_loader(&profile).is_some_and(|(_, version)| !version.is_empty()) {
+        return Ok(());
+    }
+    let root = crate::storage::configured_game_root(Path::new(&current.game_folder))?;
+    if !crate::version_context::installed_version(&root, parent)
+        .is_ok_and(|(_, loader, version)| loader == kind && version == build)
+    {
+        return Err(AppError::new("backup.loaderChanged"));
+    }
+    Ok(())
+}
+
 pub(crate) fn restore_inner(
     state: &LauncherState,
     instance_id: &str,
@@ -922,6 +950,10 @@ pub(crate) fn restore_inner_using(
     )?;
     if collect_files_controlled(staging.path(), Some(state))? != metadata.files {
         return Err(AppError::new("backup.invalid"));
+    }
+
+    if current.is_version_folder() {
+        check_inherited_loader(&metadata, &current, staging.path())?;
     }
 
     let (previous_backup, original) = if directory_present(&paths.live)? {
