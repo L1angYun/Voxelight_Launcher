@@ -190,6 +190,19 @@ export function isFullyPainted(metadata: TextContrastMetadata): boolean {
   return metadata.regions.length > 0 && metadata.regions.every(region => !region.nominalOnly && region.paintVisible && region.paintOpacity >= .999);
 }
 
+export function introWindowMissed(
+  frames: readonly { timestampEpochMs: number }[], observations: readonly TextContrastMetadata[],
+  final: TextContrastMetadata | undefined,
+): boolean {
+  // DOM observations and compositor swaps use independent clocks. A
+  // healthy stream can skip the entire interval between painted samples.
+  if (!frames.length) return false;
+  if (!observations.length) return true;
+  const first = observations[0].epochMs;
+  const last = (final ?? observations[observations.length - 1]).epochMs;
+  return !frames.some(frame => frame.timestampEpochMs >= first && frame.timestampEpochMs <= last);
+}
+
 export interface IntroBracketCandidate<Frame> {
   frame: Frame;
   before: TextContrastMetadata;

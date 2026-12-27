@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 import assert from "node:assert/strict";
 import test from "node:test";
-import { bracketIntroFrames, isFullyPainted } from "../e2e/helpers/world-contrast-probe.ts";
+import { bracketIntroFrames, introWindowMissed, isFullyPainted } from "../e2e/helpers/world-contrast-probe.ts";
 
 function region(overrides = {}) {
   return { name: "title", text: "Synthetic world", selector: ".vx-home__console-name", minimum: 4.5,
@@ -97,4 +97,15 @@ test("a sliding target still has its color checked and leaves the still targets 
 test("a frame cannot be bracketed by the same observation on both sides", () => {
   const candidates = bracketIntroFrames([frame(1000)], [observation(1000)], undefined, 1100);
   assert.equal(candidates.length, 0);
+});
+
+test("Aurora can miss every swap between two painted intro observations", () => {
+  const painted = [observation(1000), observation(1020)];
+  const trailing = revealed(1040);
+  const frames = [frame(990), frame(1050)];
+  assert.equal(bracketIntroFrames(frames, painted, trailing, 1030).length, 0);
+  assert.equal(introWindowMissed(frames, painted, trailing), true);
+  assert.equal(introWindowMissed([frame(1010)], painted, trailing), false);
+  assert.equal(introWindowMissed([frame(1035)], painted, trailing), false);
+  assert.equal(introWindowMissed([], painted, trailing), false);
 });

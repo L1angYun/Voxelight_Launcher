@@ -2,7 +2,7 @@
 import type { Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { analyzeTextContrast, bracketIntroFrames, collectTextContrastMetadata,
-  glyphHidingStyle, isFullyPainted,
+  glyphHidingStyle, introWindowMissed, isFullyPainted,
   type ContrastTarget, type TextContrastMetadata, type WorldContrastReport, type WorldContrastState } from "./world-contrast-probe";
 
 interface IntroStore {
@@ -24,10 +24,9 @@ interface ScreencastFrame {
 }
 /**
  * The entrance shows its console stage for a fixed time and the text reveal
- * has to finish inside it. On a loaded machine the reveal can end one frame
- * before the entrance does, leaving a single fully painted sample, and no
- * compositor frame can be bracketed by two. That says nothing about contrast,
- * so it gets its own error and one more cold load (see captureIntroOnLoad).
+ * has to finish inside it. Even with two painted observations, the compositor
+ * can skip the interval between them. Only a missed sampling window gets
+ * another cold load. A failed measurement is reported immediately.
  */
 export class IntroWindowMissed extends Error {}
 export interface IntroContrastCapture {
@@ -166,9 +165,11 @@ export async function prepareIntroContrast(page: Page, targets: ContrastTarget[]
         const timedFrames = frames.filter(frame => Number.isFinite(frame.metadata.timestamp))
           .map(frame => ({ frame, timestampEpochMs: frame.metadata.timestamp! * 1000 }));
         const candidates = bracketIntroFrames(timedFrames, observed.observations, observed.final, observed.offAt!);
-        const Failure = observed.observations.length < 2 ? IntroWindowMissed : Error;
+        const missed = !observed.metadataErrors.length && introWindowMissed(timedFrames, observed.observations, observed.final);
+        const Failure = missed ? IntroWindowMissed : Error;
         if (!candidates.length) throw new Failure(`No real compositor frame is bracketed by a fully painted console-stage observation: ${JSON.stringify({
           frames: frames.length, introObservations: observed.observations.length, offAt: observed.offAt,
+          firstPaintedAt: observed.observations[0]?.epochMs, lastFrameAt: timedFrames.at(-1)?.timestampEpochMs,
           finalAt: observed.final?.epochMs, lastState: observed.lastState, metadataErrors: observed.metadataErrors })}`);
         const analyzed = candidates.map(candidate => {
           const geometry = candidate.frame.frame.metadata;
