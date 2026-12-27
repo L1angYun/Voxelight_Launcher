@@ -654,15 +654,16 @@ impl ServerRegistry {
             &app,
         );
         self.emit_state(&id, &app);
+        let mut readers = Vec::new();
         if let Some(stdout) = stdout {
             let registry = self.clone();
             let id = id.clone();
             let dir = dir.clone();
             let app = app.clone();
             let entry = entry.clone();
-            tokio::spawn(async move {
+            readers.push(tokio::spawn(async move {
                 registry.pump(stdout, entry, id, dir, "stdout", app).await;
-            });
+            }));
         }
         if let Some(stderr) = stderr {
             let registry = self.clone();
@@ -670,15 +671,15 @@ impl ServerRegistry {
             let dir = dir.clone();
             let app = app.clone();
             let entry = entry.clone();
-            tokio::spawn(async move {
+            readers.push(tokio::spawn(async move {
                 registry.pump(stderr, entry, id, dir, "stderr", app).await;
-            });
+            }));
         }
         let registry = self.clone();
         let monitor_id = id.clone();
         tokio::spawn(async move {
             registry
-                .monitor(child, receiver, entry, monitor_id, dir, app)
+                .monitor(child, receiver, entry, monitor_id, dir, app, readers)
                 .await;
         });
         Ok(ServerStateEvent {
@@ -765,6 +766,7 @@ impl ServerRegistry {
         id: String,
         dir: PathBuf,
         app: Option<AppHandle>,
+        readers: Vec<tokio::task::JoinHandle<()>>,
     ) {
         let outcome = wait_for_confirmed_exit(
             &mut child,
@@ -790,9 +792,17 @@ impl ServerRegistry {
             },
         )
         .await;
+        // Helpers can inherit either pipe. Give both readers one shared drain
+        // interval, then join even an aborted task before releasing this session.
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(750);
+        for mut reader in readers {
+            if tokio::time::timeout_at(deadline, &mut reader).await.is_err() {
+                reader.abort();
+                let _ = reader.await;
+            }
+        }
         // Retire the record before a restart can publish another one at this path.
         let report = finish_monitored_exit(&outcome, entry.record.as_deref());
-        entry.alive.store(false, Ordering::SeqCst);
         *entry.stdin.lock().await = None;
         if self.current_session(&id, &entry) {
             entry.transition_status(report.status);
@@ -800,6 +810,9 @@ impl ServerRegistry {
                 *value = report.exit_code;
             }
             self.log(&id, &dir, "launcher", &report.message, &app);
+        }
+        entry.alive.store(false, Ordering::SeqCst);
+        if self.current_session(&id, &entry) {
             self.emit_state(&id, &app);
         }
     }

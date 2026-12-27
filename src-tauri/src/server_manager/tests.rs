@@ -1242,7 +1242,7 @@ fn exit_stops_servers_once_and_forces_only_the_one_that_does_not_exit() {
         assert!(started.elapsed() < budget * 2);
         assert!(!registry.any_running());
         assert!(!registry.request_exit(|| panic!("final exit must proceed")));
-        wait_for(|| ids.iter().all(|id| logged(id, "服务端已退出"))).await;
+        assert!(ids.iter().all(|id| logged(id, "服务端已退出")));
         for id in &ids {
             assert!(logged(id, "SAVED"));
             assert!(!dir.join(format!("{id}.json")).exists());
@@ -1600,10 +1600,12 @@ fn old_monitor_finishing_after_replacement_writes_nothing_to_new_session() {
         let id = uuid::Uuid::new_v4().to_string();
         let registry = Arc::new(ServerRegistry::default());
         let (kill, _requests) = mpsc::channel(1);
+        let record = dir.join("Aurora.json");
+        fs::write(&record, b"record").unwrap();
         let old = Arc::new(OwnedServer {
             pid: 1,
             binding: server_binding(&ServerSettings::default(), 25565),
-            record: None,
+            record: Some(record.clone()),
             alive: AtomicBool::new(true),
             stdin: tokio::sync::Mutex::new(None),
             kill,
@@ -1612,6 +1614,12 @@ fn old_monitor_finishing_after_replacement_writes_nothing_to_new_session() {
         });
         registry.processes.lock().unwrap().insert(id.clone(), old.clone());
         let held_stdin = old.stdin.lock().await;
+        // A helper still owns the write end, so this reader cannot see EOF.
+        let (mut pipe, _helper) = tokio::io::duplex(64);
+        let reader = tokio::spawn(async move {
+            let _ = pipe.read_u8().await;
+        });
+        let reader_status = reader.abort_handle();
         let mut command = Command::new("powershell.exe");
         command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"]);
         let child = command.spawn().unwrap();
@@ -1622,16 +1630,17 @@ fn old_monitor_finishing_after_replacement_writes_nothing_to_new_session() {
             let id = id.clone();
             let dir = dir.clone();
             async move {
-                registry.monitor(child, receiver, old, id, dir, None).await;
+                registry.monitor(child, receiver, old, id, dir, None, vec![reader]).await;
             }
         });
         tokio::time::timeout(FIXTURE_TIMEOUT, async {
-            while old.alive.load(Ordering::SeqCst) {
+            while record.exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
         .expect("the old monitor did not observe the child exit");
+        assert!(reader_status.is_finished(), "a helper kept the old reader alive");
         let (kill, _requests) = mpsc::channel(1);
         let replacement = Arc::new(OwnedServer {
             pid: 2,
@@ -1963,6 +1972,29 @@ fn aurora_verification_read_error_cancels_the_settings_intent() {
     let root = state.data_dir.clone();
     drop(state);
     fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn aurora_server_stays_busy_until_final_console_publication() {
+    run(async {
+        let dir = fixture_directory();
+        let registry = Arc::new(ServerRegistry::default());
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "[void][Console]::ReadLine(); exit 0"]);
+        registry.spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25570), command, None, || Ok(())).unwrap();
+        let entry = registry.process(&id).unwrap().unwrap();
+        let busy = entry.stdin.lock().await;
+        entry.kill.try_send(()).unwrap();
+        wait_for(|| !dir.join(format!("{id}.json")).exists()).await;
+        assert!(registry.any_running());
+        drop(busy);
+        wait_for(|| !registry.any_running()).await;
+        assert!(registry.logs.lock().unwrap()[&id].iter().any(|row| row.message.contains("服务端已退出")));
+        cleanup(&dir);
+    });
 }
 
 #[test]
