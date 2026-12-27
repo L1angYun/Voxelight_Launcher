@@ -2540,6 +2540,24 @@ describe("library and instance details", () => {
       expect(attempted.at(-1)).toBe("alpha-mod.jar.disabled");
     });
 
+    it("keeps Aurora's resource filter choice through the first file scan", async () => {
+      let finish!: () => void;
+      const scan = new Promise<void>(resolve => { finish = resolve; });
+      commandMock.mockImplementation(async (name, args) => {
+        if (name !== "list_local_resources") return [];
+        await scan;
+        const kind = (args as { resourceType: string }).resourceType;
+        return kind === "mod" ? [localFile("Aurora Mod", { kind })] : kind === "resourcepack" ? [localFile("Aurora Pack")] : [];
+      });
+      await render(createElement(InstanceContent, { versionId: "1.21.1", instanceId: instance.id }));
+
+      expect(kindSelect().disabled).toBe(false);
+      await chooseKind("mod");
+      await act(async () => finish());
+
+      expect(rowNames()).toEqual(["Aurora Mod"]);
+    });
+
     it("clears the search and selection when the resource kind changes", async () => {
       const packs = [localFile("Alpha Pack"), localFile("Beta Pack")];
       const mods = [localFile("Delta Mod", { kind: "mod" })];

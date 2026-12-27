@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- You can choose Mods, resource packs or shaders while the Content tab is still scanning files.
 - In smaller windows, Russian navigation buttons stay clickable and the instance Content search field keeps room for typing. Long names no longer crowd Quick Play, and the last-played time can wrap.
 - Discover keeps the Filters heading visible in short English windows. Spanish sort and download labels and the Japanese Library sort label have more room.
 - Selected Lumen chats, sign-in steps, help and purchase links, Quick Play and Discover author names are easier to read.

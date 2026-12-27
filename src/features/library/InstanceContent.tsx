@@ -502,7 +502,7 @@ export function InstanceContent({
           className="vx-content-kinds-select vx-resource-kind-select"
           aria-label={t("library:resourceKind")}
           value={kind}
-          disabled={Boolean(busy)}
+          disabled={Boolean(busy) && busy !== "files"}
           onChange={changeKind}
           options={kindOptions}
         />

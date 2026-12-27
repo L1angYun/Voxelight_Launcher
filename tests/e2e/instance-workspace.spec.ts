@@ -288,7 +288,9 @@ test("switching Content filters replays vx-row-arrive on every row without blank
   await openFirstInstance(page);
   await page.locator('[role="tab"][data-tab="content"]').click();
   await expect(page.locator(".vx-content-row")).toHaveCount(14);
-  await page.locator(".vx-content-kinds").getByRole("button", { name: "Mods (12)" }).click();
+  const filter = page.getByRole("combobox", { name: "Resource type" });
+  await filter.click();
+  await page.getByRole("option", { name: "Mods (12)", exact: true }).click();
   await expect(page.locator(".vx-content-row")).toHaveCount(12);
   const waitArriveIdle = () => page.evaluate(() => new Promise<void>((resolve) => {
     const check = () => {
@@ -313,26 +315,30 @@ test("switching Content filters replays vx-row-arrive on every row without blank
     document.getAnimations().filter((a) => (a as CSSAnimation).animationName === "vx-row-arrive" && a.playState === "running").length);
   expect(afterToggle).toBe(0);
 
-  const sampleSwitch = (targetLabel: string, expectedCount: number) => page.evaluate(async ({ targetLabel, expectedCount }) => {
-    const button = [...document.querySelectorAll<HTMLButtonElement>(".vx-content-kinds button")]
-      .find((b) => b.textContent?.includes(targetLabel))!;
-    const oldRows = new Set(document.querySelectorAll(".vx-content-row"));
-    button.click();
-    let rows: Element[] = [];
-    for (const end = performance.now() + 5000; performance.now() < end;) {
-      const current = [...document.querySelectorAll(".vx-content-row")];
-      if (current.length === expectedCount && !oldRows.has(current[0])) {
-        rows = current;
-        break;
+  const sampleSwitch = async (targetLabel: string, expectedCount: number) => {
+    await filter.click();
+    const option = page.getByRole("option", { name: targetLabel, exact: true });
+    await expect(option).toBeVisible();
+    // Start watching for the new rows in the same browser task as the choice.
+    return option.evaluate(async (item, expectedCount) => {
+      const oldRows = new Set(document.querySelectorAll(".vx-content-row"));
+      (item as HTMLElement).click();
+      let rows: Element[] = [];
+      for (const end = performance.now() + 5000; performance.now() < end;) {
+        const current = [...document.querySelectorAll(".vx-content-row")];
+        if (current.length === expectedCount && !oldRows.has(current[0])) {
+          rows = current;
+          break;
+        }
+        await new Promise(requestAnimationFrame);
       }
-      await new Promise(requestAnimationFrame);
-    }
-    return rows.slice(0, 10).map((row) => {
-      const firstCell = row.firstElementChild!;
-      const anim = firstCell.getAnimations().find((a) => (a as CSSAnimation).animationName === "vx-row-arrive");
-      return anim ? Number(anim.effect!.getTiming().delay) : -1;
-    });
-  }, { targetLabel, expectedCount });
+      return rows.slice(0, 10).map((row) => {
+        const firstCell = row.firstElementChild!;
+        const anim = firstCell.getAnimations().find((a) => (a as CSSAnimation).animationName === "vx-row-arrive");
+        return anim ? Number(anim.effect!.getTiming().delay) : -1;
+      });
+    }, expectedCount);
+  };
 
   // Switch Mods -> All: every row (including reused mod rows) arrives together with row 1 at 0 ms and cap at step 7.
   const modToAll = await sampleSwitch("All (14)", 14);
@@ -509,12 +515,17 @@ test("Aurora keeps the file columns when Mods is chosen during the first scan", 
   await page.goto("/");
   await openFirstInstance(page);
   await page.locator('[role="tab"][data-tab="content"]').click();
-  const filters = page.locator(".vx-content-kinds");
-  await filters.getByRole("button", { name: "Mods (0)" }).click();
+  const filter = page.getByRole("combobox", { name: "Resource type" });
+  await expect(filter).toBeEnabled();
+  await filter.click();
+  await page.getByRole("option", { name: "Mods (0)", exact: true }).click();
   await page.evaluate(() => (window as unknown as { finishScan(): void }).finishScan());
   const rows = page.locator(".vx-resource-file-row");
   await expect(rows).toHaveCount(47);
-  await expect(filters.getByRole("button", { name: "All (56)" })).toBeVisible();
+  await expect(filter).toContainText("Mods (47)");
+  await filter.click();
+  await expect(page.getByRole("option", { name: "All (56)", exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
   await expect.poll(() => rows.first().evaluate(row => row.getAnimations().length)).toBe(0);
   await page.screenshot({ path: info.outputPath("aurora-scan.png") });
   const first = await rows.first().evaluate(row => {

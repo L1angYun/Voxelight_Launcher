@@ -181,7 +181,8 @@ test("resource and world writes keep every command scoped to its selected instan
     await page.getByRole("tab", { name: "内容", exact: true }).click();
     // The fixture answers every resource kind, so narrow to the resource-pack
     // row before toggling; the command must still carry that kind and instance.
-    await page.locator(".vx-content-kinds").getByRole("button", { name: /资源包/ }).click();
+    await page.getByRole("combobox", { name: "资源类型" }).click();
+    await page.getByRole("option", { name: /资源包/ }).click();
     // The outgoing rows stay mounted until the filter transition ends.
     const pack = page.locator(".vx-resource-row").filter({ hasText: "fixture.zip" });
     await expect(pack).toHaveCount(1);
