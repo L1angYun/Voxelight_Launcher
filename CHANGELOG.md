@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - On CurseForge, choose a game version before filtering mods by loader. Discover remembers your loader when you switch back to Modrinth.
 - Discover now shows the game version and loader you filtered by on each result. Changing filters no longer makes a project look compatible with a different instance.
 - Discover keeps the filters available when there’s no version to match. “Browse all mods” clears the search text, game version and loader, and the loader menu only offers mod loaders you can search for.
-- Discover now filters session favorites by game version and loader. You can sort favorites by downloads or name without changing the sort order for searches.
+- Discover filters session favorites by game version and loader. Mods with missing loader information stay visible without a compatibility claim. You can sort favorites by downloads or name without changing the sort order for searches.
 - Discover still offers the next page when CurseForge skips all the results on one page. Empty modpack searches no longer suggest removing filters that don’t apply.
 - Update history lists every selected mod, including those installed as dependencies. Mods that changed together share one undo action.
 - Update all allows compatible library upgrades in either order and checks for conflicts even when only one mod lists them. Rollback respects those conflicts too.

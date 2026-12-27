@@ -6,7 +6,7 @@ import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import type { DiscoverType, ResourceContext, ResourceCreateRequest, ResourceInstallResult, ResourceInstanceResult, ResourceProjectDetails, ResourceSource, ResourceTargetFlow, ResourceTargetPlan, ResourceTaskTarget, ResourceVersionPage, TargetRow } from "./types";
-import { modLoader, projectDeclaredLoaders, projectTargetFit, type FittableInstance } from "./versionFits";
+import { matchesProjectFilters, modLoader, projectTargetFit, type FittableInstance } from "./versionFits";
 
 const targetErrors = new Set(["resource.loaderRequired", "resource.noCompatibleVersion", "resource.versionMissing"]);
 
@@ -345,8 +345,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       if (favoritesOnly) {
         const needle = search.toLowerCase();
         const items = (saved ?? []).filter(item => {
-          if (filters.gameVersion && !item.versions.includes(filters.gameVersion)) return false;
-          if (filters.loader && !projectDeclaredLoaders(item).includes(filters.loader)) return false;
+          if (!matchesProjectFilters(item, filters.gameVersion, filters.loader)) return false;
           return [item.title, item.author, item.slug].some(value => value?.toLowerCase().includes(needle));
         });
         items.sort(sort === "name"

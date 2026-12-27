@@ -235,6 +235,18 @@ it.each(["modrinth", "curseforge"] as const)("filters Aurora session favorites b
   expect(searchMock).not.toHaveBeenCalled();
 });
 
+it("retains an Aurora favorite with no loader declarations under unchanged filters", async () => {
+  const unknown = { ...project, versions: ["1.21.1"] };
+  searchMock.mockResolvedValue(page([unknown]));
+  await render();
+  await act(async () => current.favorite(unknown));
+  await act(async () => current.setFavoritesOnly(true));
+  expect(current.resources).toEqual([unknown]);
+  await act(async () => current.setMatchInstance(false));
+  await act(async () => current.setGameVersion(""));
+  expect(current.resources).toEqual([unknown]);
+});
+
 it("sorts Aurora favorites locally and restores the source sort on return", async () => {
   const alpha = { ...project, title: "Aurora A", downloads: 10 };
   const beta = { ...second, title: "Aurora B", downloads: 50 };

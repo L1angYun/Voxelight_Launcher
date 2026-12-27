@@ -468,6 +468,46 @@ describe("Aurora Discover filters", () => {
     expect(container.querySelector(".vx-discover-load-more button")).toBeNull();
   });
 
+  it.each(["Modrinth", "CurseForge"] as const)("keeps a %s mod with missing loader data visible and unverified in favorites", async source => {
+    mockLauncher.selectedVersionId = fabricVersion;
+    searchMock.mockResolvedValue(searchPage([project]));
+    await render(true, "en-US");
+    await chooseSource(source);
+    const checkUnknown = () => {
+      expect(container.querySelector('[data-project-id="sodium"]')).not.toBeNull();
+      expect(badge()?.textContent).toContain("1.21.1 + Fabric");
+      expect(badge()?.dataset.compatible).toBeUndefined();
+      expect(badge()?.textContent).not.toContain("Fits");
+    };
+    checkUnknown();
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Star Sodium"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    checkUnknown();
+    expect(container.querySelector(".vx-discover-heading")?.textContent).toContain("1 of 1");
+  });
+
+  it("filters Aurora favorites by file pairs and leaves unpaired combinations unverified", async () => {
+    instanceContexts["fixture-world"] = { versionId: "1.21.1", context: { gameVersion: "1.20.4", loader: "forge" } };
+    const unpaired = { ...project, versions: ["1.20.4", "26.4.1"], loaders: ["fabric", "forge"] };
+    const paired = { ...unpaired, project_id: "paired", title: "Aurora",
+      loaders_by_version: { "1.20.4": ["fabric"], "26.4.1": ["forge"] } };
+    searchMock.mockResolvedValue(searchPage([paired, unpaired]));
+    await render(true, "en-US");
+    await chooseCurseForge();
+    await act(async () => match().click());
+    await chooseFilter("Loader", "fabric");
+    for (const name of ["Aurora", "Sodium"]) {
+      await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="Star ${name}"]`)!.click());
+    }
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    expect(container.querySelector('[data-project-id="paired"]')).not.toBeNull();
+    await act(async () => match().click());
+    expect(container.querySelector('[data-project-id="paired"]')).toBeNull();
+    expect(container.querySelector('[data-project-id="sodium"]')).not.toBeNull();
+    expect(badge()?.textContent).toContain("1.20.4 + Forge");
+    expect(badge()?.dataset.compatible).toBeUndefined();
+  });
+
   it("shows 26.4.1 on the rows when the version folder still uses 1.20.4", async () => {
     mockLauncher.selectedInstance = undefined;
     mockLauncher.selectedVersionId = "fabric-1.20.4";
@@ -1207,7 +1247,7 @@ describe("DiscoverPage", () => {
 
   it("renders only the target compatibility mark instead of the full version snapshot", async () => {
     instanceContexts["fixture-world"] = { versionId: "1.21.1", context: { gameVersion: "1.21.1", loader: "fabric" } };
-    searchMock.mockResolvedValue(searchPage([{ ...project, versions: ["1.21.1", "1.20.1", "1.19.4", "1.18.2"] }]));
+    searchMock.mockResolvedValue(searchPage([{ ...project, versions: ["1.21.1", "1.20.1", "1.19.4", "1.18.2"], loaders: ["fabric"] }]));
     await render(true, "en-US");
     const card = container.querySelector('[data-project-id="sodium"]')!;
     const badge = card.querySelector('.vx-project-card__compatibility')!;
