@@ -9,7 +9,7 @@ use crate::{
     loader_switch::release_loader_parent,
     models::{Instance, matches_version_folder, same_version_folder},
     state::LauncherState,
-    storage::{checked_absolute, safe_join, validate_id},
+    storage::{safe_join, validate_id},
 };
 use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 
@@ -83,7 +83,7 @@ pub(crate) fn sync_version_instances_using(
     mut scanned: impl FnMut(),
 ) -> Result<InstanceScanReport, String> {
     for _ in 0..4 {
-        if let Some(report) = scan_folders_once(state, &mut scanned)? {
+        if let Some(report) = scan_folders_once(state, &mut scanned, version_instance_id)? {
             return Ok(report);
         }
     }
@@ -103,6 +103,7 @@ fn scan_inputs(data: &crate::models::Persisted) -> impl Iterator<Item = [&str; 8
 pub(crate) fn scan_folders_once(
     state: &LauncherState,
     scanned: &mut impl FnMut(),
+    make_id: impl Fn(&str, &str) -> String,
 ) -> Result<Option<InstanceScanReport>, String> {
     let mut snapshot = state.snapshot()?;
     if !snapshot.pending_managed_deletions.is_empty() {
@@ -118,9 +119,14 @@ pub(crate) fn scan_folders_once(
     // each stored spelling once, before taking the state writer lock.
     let mut owners = HashMap::new();
     let mut registrations: HashMap<(usize, String), Vec<usize>> = HashMap::new();
-    let mut by_id = HashMap::new();
-    for (index, record) in snapshot.instances.iter().enumerate().filter(|(_, item)| item.is_version_folder()) {
-        by_id.entry(record.id.as_str()).or_insert(index);
+    let mut ids = std::collections::HashSet::new();
+    for (index, record) in snapshot.instances.iter().enumerate() {
+        if !ids.insert(record.id.clone()) {
+            return Err(crate::errors::INSTANCE_FOLDER_UNSAFE.into());
+        }
+        if !record.is_version_folder() {
+            continue;
+        }
         let owner = owners.entry(record.game_folder.as_str()).or_insert_with(|| {
             folders.iter().position(|folder| crate::models::same_game_folder_path(&record.game_folder, folder))
         });
@@ -227,37 +233,38 @@ pub(crate) fn scan_folders_once(
                 let index = if let Some(index) = existing {
                     index
                 } else {
-                    let id = version_instance_id(&scan.configured, &name);
-                    if let Some(&index) = by_id.get(id.as_str()) {
-                        index
-                    } else {
-                        let (isolated, directory) =
-                            decide_version_isolation(root, &name, data.config.version_isolation)?;
-                        let loader = version.loader.clone();
-                        let loader_version = version.loader_version.clone();
-                        let instance = Instance {
-                            id,
-                            name: name.clone(),
-                            version_id: name.clone(),
-                            game_directory: crate::storage::display_profile_path(&directory),
-                            created_at: now.to_rfc3339(),
-                            last_played: None,
-                            category: "normal".into(),
-                            loader,
-                            loader_version,
-                            kind: "version".into(),
-                            game_folder: scan.configured.clone(),
-                            isolated,
-                            hidden: false,
-                            folder_missing_since: None,
-                            issue: version.reason_code.clone(),
-                            derived_from: None,
-                            ..Default::default()
-                        };
-                        data.instances.push(instance);
-                        changed = true;
-                        data.instances.len() - 1
+                    let id = make_id(&scan.configured, &name);
+                    // Legacy IDs fold ASCII case. Only the physical owner match
+                    // above can authorize reuse, including within this scan.
+                    if !ids.insert(id.clone()) {
+                        return Err(crate::errors::INSTANCE_FOLDER_UNSAFE.into());
                     }
+                    let (isolated, directory) =
+                        decide_version_isolation(root, &name, data.config.version_isolation)?;
+                    let loader = version.loader.clone();
+                    let loader_version = version.loader_version.clone();
+                    let instance = Instance {
+                        id,
+                        name: name.clone(),
+                        version_id: name.clone(),
+                        game_directory: crate::storage::display_profile_path(&directory),
+                        created_at: now.to_rfc3339(),
+                        last_played: None,
+                        category: "normal".into(),
+                        loader,
+                        loader_version,
+                        kind: "version".into(),
+                        game_folder: scan.configured.clone(),
+                        isolated,
+                        hidden: false,
+                        folder_missing_since: None,
+                        issue: version.reason_code.clone(),
+                        derived_from: None,
+                        ..Default::default()
+                    };
+                    data.instances.push(instance);
+                    changed = true;
+                    data.instances.len() - 1
                 };
                 let record = &mut data.instances[index];
                 seen.insert(record.id.clone());
@@ -274,21 +281,6 @@ pub(crate) fn scan_folders_once(
                         set_version_directory(record, &crate::storage::display_profile_path(&directory));
                     }
                     record.version_id.clone_from(&name);
-                    changed = true;
-                }
-                if existing.is_none() && !crate::models::same_game_folder_path(&record.game_folder, &scan.configured) {
-                    // The configured spelling changed; keep the same record and
-                    // re-root its stored game directory under the new spelling.
-                    if let Some(relative) = crate::storage::directory_tail(
-                        Path::new(&record.game_directory),
-                        Path::new(&record.game_folder),
-                    ) {
-                        if let Ok(rebased) = checked_absolute(&root.join(relative)) {
-                            record.game_directory =
-                                crate::storage::display_profile_path(&rebased);
-                        }
-                    }
-                    record.game_folder = scan.configured.clone();
                     changed = true;
                 }
                 // Publication may have replaced a deleted shared version before
@@ -507,6 +499,15 @@ pub(crate) fn build_version_instance(
     })
 }
 
+pub(crate) fn require_version_owner(
+    instances: &[Instance], id: &str, folder: &str, version: &str,
+) -> Result<(), String> {
+    if instances.iter().any(|item| item.id == id && !matches_version_folder(item, folder, version)) {
+        return Err(crate::errors::INSTANCE_FOLDER_UNSAFE.into());
+    }
+    Ok(())
+}
+
 /// Register an imported version-folder instance. A hidden record for the same
 /// folder (kept while its folder was missing) is revived with the new files.
 pub(crate) fn register_version_instance(
@@ -515,8 +516,9 @@ pub(crate) fn register_version_instance(
 ) -> Result<Instance, String> {
     require_no_pending_conversion(state, &value)?;
     state.update(|data| {
+        require_version_owner(&data.instances, &value.id, &value.game_folder, &value.version_id)?;
         if let Some(existing) = data.instances.iter_mut().find(|item| {
-            item.id == value.id || matches_version_folder(item, &value.game_folder, &value.version_id)
+            matches_version_folder(item, &value.game_folder, &value.version_id)
         }) {
             existing.hidden = false;
             existing.folder_missing_since = None;

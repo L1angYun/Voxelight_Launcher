@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- If two game folders give different instances the same ID, refreshing the library stops before mixing their files or settings. Deleting an ambiguous entry is blocked.
 - If deletion of an older managed instance was interrupted after its files were removed, refreshing the library now clears the leftover entry once the drive is available.
 - Cancelling a modpack update during preparation no longer leaves an extra full backup. Backups needed for recovery stay in place.
 - After an interrupted backup, the next startup clears the unfinished archive to free disk space.

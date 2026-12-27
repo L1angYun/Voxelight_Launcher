@@ -205,9 +205,9 @@ where
                 return Ok(existing.clone());
             }
             let id = crate::instance_records::version_instance_id(&config.game_directory, &name);
-            // A stale record with the same identity belongs to a folder that
-            // once used this name; replace it instead of duplicating the id.
-            data.instances.retain(|instance| instance.id != id);
+            if data.instances.iter().any(|instance| instance.id == id) {
+                return Err(crate::errors::INSTANCE_FOLDER_UNSAFE.into());
+            }
             let instance = Instance {
                 id,
                 name: name.clone(),
@@ -429,6 +429,9 @@ fn copy_and_register(
     let name_for_record = name;
     let registered = state.update(|data| {
         let id = crate::instance_records::version_instance_id(&source_for_record.game_folder, &name_for_record);
+        crate::instance_scan::require_version_owner(
+            &data.instances, &id, &source_for_record.game_folder, &name_for_record,
+        )?;
         // A stale record for a folder that vanished keeps this id for its
         // 30-day grace period. Replace it instead of storing a duplicate id.
         data.instances.retain(|instance| instance.id != id);

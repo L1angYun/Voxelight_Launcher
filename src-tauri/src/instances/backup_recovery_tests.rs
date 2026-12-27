@@ -5878,3 +5878,42 @@ fn aurora_vs11_refresh_finishes_only_a_confirmed_managed_deletion() {
     assert_eq!(state.snapshot().unwrap().instances.len(), 2);
     assert!(live.is_dir());
 }
+
+#[test]
+fn aurora_review1_rejects_colliding_ids_before_saving_either_root() {
+    let (holder, state, pack) = named_pack_fixture();
+    let other = holder.path().join("Aurora");
+    let second = write_version(&other, &json!({"id":"Pack","inheritsFrom":"1.21.1"}));
+    state.update(|data| {
+        data.instances.clear();
+        data.config.game_folders.clear();
+        data.config.game_directory.clone_from(&pack.game_folder);
+        data.config.normalize_game_folders();
+        data.config.game_directory = other.display().to_string();
+        data.config.normalize_game_folders();
+        assert_eq!(data.config.game_folder_roots().len(), 2);
+        Ok(())
+    }).unwrap();
+    // Model the IDs of two case-distinct roots on a case-sensitive volume
+    // while keeping two physically distinct directories on ordinary Windows.
+    let alias = pack.game_folder.to_ascii_uppercase();
+    assert_eq!(version_instance_id(&alias, "Pack"), pack.id);
+    let scan = || crate::instance_scan::scan_folders_once(
+        &state, &mut || {}, |_, name| version_instance_id(&alias, name),
+    );
+    assert!(scan().is_err());
+    assert!(state.snapshot().unwrap().instances.is_empty());
+    register_version_instance(&state, pack.clone()).unwrap();
+    assert!(scan().is_err());
+    let mut conflicting = build_version_instance(
+        "Pack", "Pack", &second, &other.display().to_string(), "vanilla", "",
+    ).unwrap();
+    conflicting.id.clone_from(&pack.id);
+    assert!(register_version_instance(&state, conflicting.clone()).is_err());
+    assert_eq!(current(&state, &pack.id).game_folder, pack.game_folder);
+    state.update(|data| { data.instances.push(conflicting); Ok(()) }).unwrap();
+    assert!(crate::instance_removal::delete_instance_inner(&state, &pack.id, true, true).is_err());
+    assert_eq!(state.snapshot().unwrap().instances.len(), 2);
+    assert!(second.join("Pack.json").exists());
+    assert!(Path::new(&pack.game_directory).join("Pack.json").exists());
+}

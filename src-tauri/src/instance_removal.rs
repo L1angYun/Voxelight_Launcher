@@ -174,12 +174,11 @@ pub(crate) fn delete_instance_with_owner(
         .try_lock()
         .map_err(|_| "已有安装或启动准备任务运行，请等待完成后删除实例")?;
     let data = state.snapshot()?;
-    let instance = data
-        .instances
-        .iter()
-        .find(|item| item.id == instance_id)
-        .cloned()
-        .ok_or_else(|| crate::errors::INSTANCE_FOLDER_UNSAFE.to_string())?;
+    let mut matches = data.instances.iter().filter(|item| item.id == instance_id);
+    let instance = matches.next().cloned().ok_or(crate::errors::INSTANCE_FOLDER_UNSAFE)?;
+    if matches.next().is_some() {
+        return Err(crate::errors::INSTANCE_FOLDER_UNSAFE.into());
+    }
     let config = data.config.clone();
     let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     let root_identity = crate::storage::canonical_game_directory(&root)?;
