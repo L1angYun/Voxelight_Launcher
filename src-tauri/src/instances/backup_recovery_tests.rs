@@ -5836,3 +5836,45 @@ fn aurora_vs16_cancel_pack_staging_discards_only_its_own_backup() {
         assert_eq!(backup_files(&state, &record.id), [format!("{}.zip", kept.id)]);
     });
 }
+
+#[test]
+fn aurora_vs11_refresh_finishes_only_a_confirmed_managed_deletion() {
+    let (holder, live, record, state) = c10_setup("Aurora");
+    let parent = live.parent().unwrap();
+    state.update(|data| {
+        data.instances[0].game_folder = data.config.game_directory.clone();
+        data.instances.push(Instance {
+            id: "Aurora".into(), name: "Aurora".into(), kind: "managed".into(),
+            game_directory: parent.join("Aurora").display().to_string(),
+            game_folder: data.config.game_directory.clone(), ..Default::default()
+        });
+        Ok(())
+    }).unwrap();
+    crate::test_points::hook(&live, "instance-removed", || panic!("interrupted before saving"));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        crate::instance_removal::delete_instance_inner(&state, &record.id, true, true)
+    }));
+    assert!(interrupted.is_err() && !live.exists());
+    let saved: Persisted = serde_json::from_slice(&fs::read(state.data_dir.join("state.json")).unwrap()).unwrap();
+    let data_dir = state.data_dir.clone();
+    drop(state);
+    let restart = |data| LauncherState::test_fixture(data_dir.clone(), data, crate::storage::test_client());
+    let state = restart(saved.clone());
+    let offline = holder.path().join("offline");
+    fs::rename(parent, &offline).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert_eq!(state.snapshot().unwrap().instances.len(), 2);
+    fs::rename(&offline, parent).unwrap();
+    sync_version_instances(&state).unwrap();
+    let remaining = state.snapshot().unwrap().instances;
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].id, "Aurora");
+    drop(state);
+
+    // A replacement at the same path is never removed by recovery.
+    fs::create_dir(&live).unwrap();
+    let state = restart(saved);
+    sync_version_instances(&state).unwrap();
+    assert_eq!(state.snapshot().unwrap().instances.len(), 2);
+    assert!(live.is_dir());
+}

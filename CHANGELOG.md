@@ -21,34 +21,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- If deletion of an older managed instance was interrupted after its files were removed, refreshing the library now clears the leftover entry once the drive is available.
 - Cancelling a modpack update during preparation no longer leaves an extra full backup. Backups needed for recovery stay in place.
-
 - After an interrupted backup, the next startup clears the unfinished archive to free disk space.
-
 - Pausing or cancelling now works while backups and interrupted restores are being verified, including during checks of large files.
-
 - Version-folder copies now appear in Downloads. You can pause or cancel a copy before it finishes.
-
 - Refreshing a library spread across several game folders spends less time checking the same paths, especially on slower drives.
-
 - Copies of older managed instances stay in the original game folder even when another folder is active.
-
 - Copying shared worlds now stops if a world with the same name has different files. Both saves are kept, so you can choose which to play.
-
 - Restoring a backup now warns you if the parent version can no longer provide the loader build the instance used.
-
 - Opening a missing version folder no longer creates an empty folder that blocks restore recovery.
-
 - Refreshing the library during a loader switch no longer puts the old loader back in the instance settings.
-
 - New named instances appear only when their profile and separate saves and mods folders are ready. An interrupted setup no longer leaves a half-created folder blocking the name.
-
 - A parent version stays protected from deletion and loader changes while a dependent instance is waiting for restore or modpack update recovery.
-
 - If a resource update was interrupted, recover it before copying the instance or changing its game directory. This keeps the original mods available for recovery.
-
 - Copying an instance stops if its game folder is unavailable, so a same-named instance in another folder keeps its files private.
-
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
 - When a model declines an image, Lumen offers to send just the text even if the service returned several answers out of order.

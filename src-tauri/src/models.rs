@@ -542,6 +542,14 @@ impl Instance {
     }
 }
 
+/// Identity of a managed directory the user confirmed for deletion.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ManagedDeletion {
+    pub(crate) game_directory: String,
+    pub(crate) created_at: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Persisted {
@@ -559,6 +567,8 @@ pub struct Persisted {
     #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
     pub discarded_secret_folders: std::collections::BTreeSet<String>,
     pub instances: Vec<Instance>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) pending_managed_deletions: std::collections::BTreeMap<String, ManagedDeletion>,
     /// Disabling the patch invalidates outstanding failure reports from earlier launches.
     pub patched_lwjgl_generation: u64,
     /// First subsequent start in the same directory, by instance ID.
@@ -602,6 +612,7 @@ impl Default for Persisted {
             shared_session_ends: Default::default(),
             session_files: Default::default(),
             credited_game_seconds: Default::default(),
+            pending_managed_deletions: Default::default(),
             pending_loader_switches: Default::default(),
             owned_profiles: Default::default(),
             update_highest_seen: None,

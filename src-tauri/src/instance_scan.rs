@@ -104,7 +104,13 @@ pub(crate) fn scan_folders_once(
     state: &LauncherState,
     scanned: &mut impl FnMut(),
 ) -> Result<Option<InstanceScanReport>, String> {
-    let snapshot = state.snapshot()?;
+    let mut snapshot = state.snapshot()?;
+    if !snapshot.pending_managed_deletions.is_empty() {
+        if let Ok(_operation) = state.operation.try_lock() {
+            crate::instance_removal::recover_managed_deletions(state, &snapshot)?;
+            snapshot = state.snapshot()?;
+        }
+    }
     let mut config = snapshot.config.clone();
     let config_changed = config.normalize_game_folders();
     let folders = config.game_folder_roots();

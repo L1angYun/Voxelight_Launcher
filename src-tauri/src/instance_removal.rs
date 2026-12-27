@@ -264,9 +264,20 @@ pub(crate) fn delete_instance_with_owner(
     if !directory.is_dir() {
         return Err(crate::errors::INSTANCE_FOLDER_UNSAFE.into());
     }
-    if permanent {
+    // A scan cannot infer deletion from a missing managed folder. Record
+    // the exact target before either permanent removal or recycling.
+    if !instance.is_version_folder() {
+        state.update(|data| {
+            data.pending_managed_deletions.insert(instance.id.clone(), crate::models::ManagedDeletion {
+                game_directory: instance.game_directory.clone(),
+                created_at: instance.created_at.clone(),
+            });
+            Ok(())
+        })?;
+    }
+    let removed = if permanent {
         std::fs::remove_dir_all(&directory)
-            .map_err(|error| format!("无法删除实例文件夹：{error}"))?;
+            .map_err(|error| format!("无法删除实例文件夹：{error}"))
     } else {
         recycle_path(&directory, owner).map_err(|error| {
             if error.starts_with(crate::errors::INSTANCE_RECYCLE_UNAVAILABLE_PREFIX)
@@ -276,18 +287,61 @@ pub(crate) fn delete_instance_with_owner(
             } else {
                 format!("{}{error}", crate::errors::INSTANCE_RECYCLE_FAILED_PREFIX)
             }
-        })?;
-    }
-    let save = || state.update(|data| {
-        data.instances.retain(|item| item.id != instance_id);
-        if let Some(parent) = &instance.derived_from {
-            crate::loader_switch::release_loader_parent(data, parent, &instance.game_folder);
+        })
+    };
+    if let Err(error) = removed {
+        if !instance.is_version_folder() {
+            let _ = state.update(|data| {
+                data.pending_managed_deletions.remove(instance_id);
+                Ok(())
+            });
         }
+        return Err(error);
+    }
+    crate::test_points::at(&directory, "instance-removed");
+    let save = || state.update(|data| {
+        forget_deleted_instance(data, &instance);
         Ok(data.instances.clone())
     });
     let instances = save().or_else(|_| save())?;
     crate::instance_backups::release_unused_icon(state, instance.icon_path.as_deref());
     Ok(instances)
+}
+
+fn forget_deleted_instance(data: &mut Persisted, instance: &Instance) {
+    data.pending_managed_deletions.remove(&instance.id);
+    data.instances.retain(|item| item.id != instance.id);
+    if let Some(parent) = &instance.derived_from {
+        crate::loader_switch::release_loader_parent(data, parent, &instance.game_folder);
+    }
+}
+
+/// Called with the operation lock. Never retry a filesystem deletion. A
+/// replacement or a still-present folder cancels the old request, and an
+/// unavailable parent leaves the decision for a later refresh.
+pub(crate) fn recover_managed_deletions(state: &LauncherState, snapshot: &Persisted) -> Result<(), String> {
+    for (id, pending) in &snapshot.pending_managed_deletions {
+        let directory = Path::new(&pending.game_directory);
+        let Some(parent) = directory.parent() else { continue };
+        let Ok(present) = crate::instance_guards::directory_present(directory) else { continue };
+        if !present && !crate::instance_guards::directory_present(parent).unwrap_or(false) {
+            continue;
+        }
+        let icon = state.update(|data| {
+            if data.pending_managed_deletions.get(id) != Some(pending) {
+                return Ok(None);
+            }
+            data.pending_managed_deletions.remove(id);
+            let Some(item) = data.instances.iter().find(|item| {
+                !present && !item.is_version_folder() && item.id == *id
+                    && item.game_directory == pending.game_directory && item.created_at == pending.created_at
+            }).cloned() else { return Ok(None) };
+            forget_deleted_instance(data, &item);
+            Ok(item.icon_path)
+        })?;
+        crate::instance_backups::release_unused_icon(state, icon.as_deref());
+    }
+    Ok(())
 }
 
 /// A stored display path is absolute; validate it the same way before using it
