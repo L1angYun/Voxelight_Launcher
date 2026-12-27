@@ -1946,6 +1946,26 @@ fn aurora_shutdown_waits_for_a_busy_console_before_sending_stop() {
 }
 
 #[test]
+fn aurora_verification_read_error_cancels_the_settings_intent() {
+    let (dir, state, mut value) = settings_fixture();
+    let file = dir.join("server.json");
+    let moved = file.clone();
+    crate::test_points::hook(&dir, "settings-intent", move || {
+        fs::rename(&moved, moved.with_extension("held")).unwrap();
+    });
+    value.settings.port = 25570;
+    value.settings.max_memory_mb = 4096;
+    assert!(save_settings(&dir, &value.settings, None).is_err());
+    fs::rename(file.with_extension("held"), &file).unwrap();
+    let servers = list_managed_servers_inner(&state, &ServerRegistry::default()).unwrap();
+    let saved = &servers[0].settings;
+    assert_eq!((saved.port, saved.max_memory_mb), (25565, 2048));
+    let root = state.data_dir.clone();
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn aurora_server_is_invisible_until_all_initial_files_are_ready() {
     let root = fixture_directory();
     let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
