@@ -270,9 +270,22 @@ fn checkpoint_games_with(
             eprintln!("[voxelight/game] cannot save play time checkpoint: {error}");
         }
     }
+    retry_final_checkpoints_with(state, save) && complete
+}
+
+#[cfg(windows)]
+pub(crate) fn retry_final_checkpoints(state: &LauncherState) -> bool {
+    retry_final_checkpoints_with(state, checkpoint_game)
+}
+
+#[cfg(windows)]
+fn retry_final_checkpoints_with(
+    state: &LauncherState,
+    mut save: impl FnMut(&Path, &RunningGame, u64) -> Result<(), String>,
+) -> bool {
     let mut pending = state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner());
     pending.retain(|_, (game, seconds)| save(&state.data_dir, game, *seconds).is_err());
-    complete && pending.is_empty()
+    pending.is_empty()
 }
 
 /// Restores the games of an earlier session from their records. Returns

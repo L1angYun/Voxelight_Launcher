@@ -1349,6 +1349,32 @@ fn an_ended_game_credits_only_its_last_checkpoint() {
 
 #[cfg(windows)]
 #[test]
+fn aurora_retries_a_late_final_checkpoint_before_approving_exit() {
+    use std::{fs, os::windows::fs::OpenOptionsExt, time::Duration};
+    let (fixture, game, path) = ended_session();
+    let state = Arc::new(fixture.state);
+    let id = game.game_id.clone();
+    state.games.track(game, None, 0, |_| {});
+    let clock = Instant::now() - Duration::from_secs(10);
+    state.games.games.lock().unwrap().get_mut(&id).unwrap().clock = clock;
+    let closing = state.clone();
+    let record = path.clone();
+    let exit = tauri::async_runtime::block_on(crate::exit_saves::prepare(&state, move |step| {
+        if step != "game-output" { return; }
+        let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&record).unwrap();
+        // Advance the game clock past the initial checkpoint without sleeping.
+        closing.games.games.lock().unwrap().get_mut(&id).unwrap().clock = clock - Duration::from_secs(1);
+        closing.games.mark_exited(&id, clock + Duration::from_secs(10));
+        assert!(unregister(&closing, &id, |_| {}).is_err());
+        assert_eq!(closing.games.final_checkpoints.lock().unwrap()[&id].1, 11);
+        drop(lock);
+    }));
+    assert!(exit.is_some());
+    assert_eq!(read_game_record(&path).unwrap().unwrap().checkpoint, Some(11));
+}
+
+#[cfg(windows)]
+#[test]
 fn aurora_close_retries_the_final_checkpoint_after_unregister() {
     use std::{fs, os::windows::fs::OpenOptionsExt, time::Duration};
     let (fixture, game, path) = ended_session();

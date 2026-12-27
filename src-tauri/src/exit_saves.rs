@@ -44,7 +44,21 @@ fn finish_saves(state: &LauncherState, step: impl Fn(&'static str)) -> bool {
         }
     }
     step("game-output");
-    state.games.output.flush()
+    loop {
+        if !state.games.output.flush() {
+            return false;
+        }
+        // Unregister can queue a newer record during the drain, when normal
+        // credit is closed. After any disk retry, check all outputs again.
+        #[cfg(windows)]
+        if !state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            if !crate::processes::retry_final_checkpoints(state) {
+                return false;
+            }
+            continue;
+        }
+        return true;
+    }
 }
 
 #[cfg(test)]
