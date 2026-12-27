@@ -5917,3 +5917,27 @@ fn aurora_review1_rejects_colliding_ids_before_saving_either_root() {
     assert!(second.join("Pack.json").exists());
     assert!(Path::new(&pack.game_directory).join("Pack.json").exists());
 }
+
+#[test]
+fn aurora_review2_recreated_name_survives_restart_as_isolated() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let root = Path::new(&pack.game_folder);
+    fs::create_dir_all(root.join("saves/Aurora")).unwrap();
+    crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false).unwrap();
+    fs::rename(&pack.game_directory, root.join("removed")).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert!(current(&state, &pack.id).folder_missing_since.is_some());
+    crate::instance_profiles::write_instance_profile(&state, root, "Pack", "1.21.1", "1.21.1", "vanilla").unwrap();
+    // The launcher exits before registration.
+    let data_dir = state.data_dir.clone();
+    let saved = serde_json::from_slice(&fs::read(data_dir.join("state.json")).unwrap()).unwrap();
+    drop(state);
+    let state = LauncherState::test_fixture(data_dir, saved, crate::storage::test_client());
+    sync_version_instances(&state).unwrap();
+    let recovered = current(&state, &pack.id);
+    assert!(recovered.isolated);
+    assert_eq!(Path::new(&recovered.game_directory), Path::new(&pack.game_directory));
+    crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false).unwrap();
+    sync_version_instances(&state).unwrap();
+    assert!(!current(&state, &pack.id).isolated);
+}

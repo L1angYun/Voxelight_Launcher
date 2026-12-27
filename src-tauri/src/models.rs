@@ -569,6 +569,9 @@ pub struct Persisted {
     pub instances: Vec<Instance>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) pending_managed_deletions: std::collections::BTreeMap<String, ManagedDeletion>,
+    /// Retained registration ID to the staged profile hash, until publication is registered.
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub(crate) pending_named_isolations: std::collections::BTreeMap<String, String>,
     /// Disabling the patch invalidates outstanding failure reports from earlier launches.
     pub patched_lwjgl_generation: u64,
     /// First subsequent start in the same directory, by instance ID.
@@ -613,6 +616,7 @@ impl Default for Persisted {
             session_files: Default::default(),
             credited_game_seconds: Default::default(),
             pending_managed_deletions: Default::default(),
+            pending_named_isolations: Default::default(),
             pending_loader_switches: Default::default(),
             owned_profiles: Default::default(),
             update_highest_seen: None,

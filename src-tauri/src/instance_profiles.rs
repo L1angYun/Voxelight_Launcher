@@ -190,9 +190,36 @@ pub(crate) fn write_instance_profile(
     // independently playable folder, including its isolation directories.
     let mut stage = crate::pack_staging::pack_staging_directory(root)?;
     prepare_isolated_folders(stage.path())?;
-    write_instance_profile_at(state, root, stage.path(), name, game_version, installed_id, loader)?;
+    let profile = instance_profile_value(root, name, game_version, installed_id, loader)?;
+    let bytes = serde_json::to_vec_pretty(&profile).map_err(|error| error.to_string())?;
+    write_instance_profile_bytes(stage.path(), name, &bytes)?;
     crate::instance_guards::require_version_available(state, root, name)?;
-    stage.publish(&directory).map_err(|error| error.to_string())
+    if directory.try_exists().map_err(|error| error.to_string())? {
+        return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
+    }
+    // A retained Shared record overrides the normal directory heuristic. Save
+    // the intended isolation with the ownership proof before the rename.
+    let key = crate::loader_switch::owned_profile_key(&safe_join(&directory, &format!("{name}.json"))?);
+    let hash = crate::storage::sha256_bytes(&bytes);
+    let pending = state.update(|data| {
+        let retained = data.instances.iter().find(|item| {
+            !item.isolated && crate::models::matches_version_folder(item, &root.to_string_lossy(), name)
+        }).map(|item| item.id.clone());
+        if let Some(id) = &retained {
+            data.pending_named_isolations.insert(id.clone(), hash.clone());
+        }
+        data.owned_profiles.insert(key, hash);
+        Ok(retained)
+    })?;
+    stage.publish(&directory).map_err(|error| {
+        if let Some(id) = pending {
+            let _ = state.update(|data| {
+                data.pending_named_isolations.remove(&id);
+                Ok(())
+            });
+        }
+        error.to_string()
+    })
 }
 
 #[cfg(test)]

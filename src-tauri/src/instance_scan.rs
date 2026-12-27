@@ -208,6 +208,7 @@ pub(crate) fn scan_folders_once(
         if data.config.game_directory != snapshot.config.game_directory
             || data.config.game_folders != snapshot.config.game_folders
             || data.owned_profiles != snapshot.owned_profiles
+            || data.pending_named_isolations != snapshot.pending_named_isolations
             || !data.pending_loader_switches.keys().eq(snapshot.pending_loader_switches.keys())
             || !scan_inputs(data).eq(scan_inputs(&snapshot))
         {
@@ -271,6 +272,17 @@ pub(crate) fn scan_folders_once(
                 // Recovery validates the exact identity saved before the swap.
                 if !matches!(backup_folder(state, &record.id).and_then(|folder| read_intent(&folder)), Ok(None)) {
                     continue;
+                }
+                if let Some(expected) = data.pending_named_isolations.remove(&record.id) {
+                    let directory = safe_join(root, &format!("versions/{name}"))?;
+                    let path = safe_join(&directory, &format!("{name}.json"))?;
+                    let bytes = crate::storage::read_local_profile(&path, &name)?;
+                    if crate::storage::sha256_bytes(&bytes) == expected {
+                        record.hidden = false;
+                        record.isolated = true;
+                        set_version_directory(record, &crate::storage::display_profile_path(&directory));
+                    }
+                    changed = true;
                 }
                 if record.folder_missing_since.take().is_some() {
                     changed = true;
@@ -386,7 +398,9 @@ pub(crate) fn scan_folders_once(
             release_loader_parent(data, &parent, &folder);
         }
         for index in expired.into_iter().rev() {
-            if let Some(icon) = data.instances.remove(index).icon_path {
+            let expired = data.instances.remove(index);
+            data.pending_named_isolations.remove(&expired.id);
+            if let Some(icon) = expired.icon_path {
                 expired_icons.push(icon);
             }
             changed = true;
@@ -520,6 +534,7 @@ pub(crate) fn register_version_instance(
         if let Some(existing) = data.instances.iter_mut().find(|item| {
             matches_version_folder(item, &value.game_folder, &value.version_id)
         }) {
+            data.pending_named_isolations.remove(&existing.id);
             existing.hidden = false;
             existing.folder_missing_since = None;
             set_version_directory(existing, &value.game_directory);

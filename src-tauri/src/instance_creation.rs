@@ -193,6 +193,7 @@ where
             if let Some(existing) = data.instances.iter_mut().find(|instance| {
                 crate::models::matches_version_folder(instance, &config.game_directory, &name)
             }) {
+                data.pending_named_isolations.remove(&existing.id);
                 existing.hidden = false;
                 existing.folder_missing_since = None;
                 existing.version_id.clone_from(&name);
