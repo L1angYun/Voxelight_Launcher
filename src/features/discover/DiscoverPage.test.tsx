@@ -436,6 +436,35 @@ describe("Aurora Discover filters", () => {
     expect(container.querySelector('[data-project-id="sodium"]')).not.toBeNull();
   });
 
+  it("offers Retry or manual browsing when Aurora cannot read a matched profile", async () => {
+    mockLauncher.selectedVersionId = "Aurora-unavailable";
+    await render(true, "en-US");
+    expect(searchMock).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Version information is unavailable");
+    expect(container.querySelector(".vx-discover-error")?.textContent).toContain("Retry");
+    expect(match().checked).toBe(true);
+    await act(async () => match().click());
+    expect(combobox("Game version").disabled).toBe(false);
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ gameVersion: undefined, loader: undefined }));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("removes the Aurora fit label and paging if the same search fails on a changed profile", async () => {
+    const id = "fixture-world";
+    instanceContexts[id] = { versionId: "1.21.1", context: { gameVersion: "1.20.4", loader: "fabric" } };
+    searchMock.mockResolvedValueOnce(searchPage([{ ...project, versions: ["1.20.4"], loaders: ["fabric"] }], 40, 20));
+    await render(true, "en-US");
+    expect(badge()?.textContent).toContain("1.20.4 + Fabric");
+    instanceContexts[id].context = { gameVersion: "26.4.1", loader: "forge" };
+    searchMock.mockRejectedValueOnce(new Error("Aurora offline"));
+    await submitSearch("");
+    expect(combobox("Game version").textContent).toBe("26.4.1");
+    expect(combobox("Loader").textContent).toBe("Forge");
+    expect(badge()).toBeNull();
+    expect(container.querySelector(".vx-project-grid")?.hasAttribute("inert")).toBe(true);
+    expect(container.querySelector(".vx-discover-load-more button")).toBeNull();
+  });
+
   it("shows 26.4.1 on the rows when the version folder still uses 1.20.4", async () => {
     mockLauncher.selectedInstance = undefined;
     mockLauncher.selectedVersionId = "fabric-1.20.4";
@@ -955,7 +984,7 @@ describe("DiscoverPage", () => {
 
   it("hides old results immediately when a different source is requested", async () => {
     await render();
-    commandMock.mockImplementation(async (name) => name === "search_curseforge" ? await new Promise(() => {}) : null);
+    searchMock.mockImplementationOnce(() => new Promise(() => {}));
     await chooseCurseForge();
     expect(container.querySelector('[data-project-id="sodium"]')).toBeNull();
     expect(container.querySelector('.vx-project-grid')?.getAttribute("aria-busy")).toBe("true");
@@ -1226,12 +1255,9 @@ describe("DiscoverPage", () => {
   });
 
   it("offers the next page when every project of the first one was filtered out", async () => {
-    commandMock.mockImplementation(async (name, args) => {
-      if (name !== "search_modrinth") return null as never;
-      return (Number(args?.offset ?? 0) > 0
-        ? { hits: [project], totalHits: 40, nextOffset: 40 }
-        : { hits: [], totalHits: 40, nextOffset: 20 }) as never;
-    });
+    searchMock.mockImplementation(async (_, args) => Number(args.offset) > 0
+      ? searchPage([project], 40, 40)
+      : searchPage([], 40, 20));
     await render(true, "en-US");
     await submitSearch("sodium");
     const more = () => Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-discover-load-more button"))[0];

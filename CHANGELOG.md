@@ -17,6 +17,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- If Discover can’t read a version for matching, you can retry or turn off matching. Earlier results stay inactive while a search is retried or after it fails.
 - On CurseForge, choose a game version before filtering mods by loader. Discover remembers your loader when you switch back to Modrinth.
 - Discover now shows the game version and loader you filtered by on each result. Changing filters no longer makes a project look compatible with a different instance.
 - Discover keeps the filters available when there’s no version to match. “Browse all mods” clears the game version and loader, and the loader menu only offers mod loaders you can search for.

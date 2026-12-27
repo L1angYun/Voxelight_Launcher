@@ -206,7 +206,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const selectionKey = JSON.stringify([profileKey, revision]);
   const shelf = source + ":" + resourceType;
   const saved = favorites[shelf];
-  const contextKey = JSON.stringify([source, resourceType, search, sort, selectionKey, filterKey, favoritesOnly]);
+  const contextKey = JSON.stringify([source, resourceType, search, sort, selectionKey, filterKey, favoritesOnly, retryNonce]);
   function favorite(project: ResourceProject) {
     if (!canUseProject(project)) return;
     setFavorites(previous => {
@@ -220,12 +220,20 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const blocked = useRef(true);
   const resources = result.source === source ? result.items : [];
   const loading = requestState.key !== contextKey || requestState.pending;
-  const stale = result.key !== contextKey;
   const error = requestState.key === contextKey ? requestState.error : "";
-  const total = result.key === contextKey && result.source === source ? result.total : undefined;
-  const hasMore = result.key === contextKey && result.source === source && result.hasMore;
-  const selectedProject = selection?.key === contextKey ? selection.project : undefined;
   const context = resolvedContext?.key === selectionKey ? resolvedContext.value : undefined;
+  // A retry can resolve a different profile even with the same selection id.
+  // Only the accepted first page may supply labels, actions or a next offset.
+  const activeFilters = matchInstance
+    ? searchFilters(source, resourceType, context?.gameVersion, context?.loader)
+    : searchFilters(source, resourceType, gameVersion, loader);
+  const stale = loading || Boolean(error) || result.key !== contextKey
+    || result.filters?.gameVersion !== activeFilters.gameVersion
+    || result.filters?.loader !== activeFilters.loader
+    || result.filters?.gameVersionOnly !== activeFilters.gameVersionOnly;
+  const total = stale ? undefined : result.total;
+  const hasMore = !stale && result.hasMore;
+  const selectedProject = selection?.key === contextKey ? selection.project : undefined;
   const installedKey = useCallback((project: ResourceProject, projectSource: ResourceSource, instanceId?: string) =>
     `${instanceId ?? ""}:${projectSource}:${project.project_id}`, []);
   /** The same for one finished install, which may also have gone to a plain version folder. */
@@ -326,9 +334,13 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       // Keep the last answer for this destination until a retry resolves it.
       setResolvedContext(previous => !value && previous?.profileKey === profileKey
         ? previous : { key: selectionKey, profileKey, value });
+      if (matchInstance && resourceType !== "modpack" && !value?.gameVersion?.trim()) {
+        setRequestState({ key: contextKey, pending: false, error: "profileUnavailable" });
+        return;
+      }
       const filters = matchInstance
         ? searchFilters(source, resourceType, value?.gameVersion, value?.loader)
-        : searchFilters(source, resourceType, gameVersion, loader);
+        : activeFilters;
       const matchedTarget = matchInstance && targetInstanceId ? value : undefined;
       if (favoritesOnly) {
         const needle = search.toLowerCase();
@@ -361,8 +373,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   }, [bound, closeProject, contextKey, favoritesOnly, favoritesOnly ? saved : undefined, gameVersion, loader, matchInstance, profileKey, resourceType, retryNonce, search, selectionKey, sort, source, targetInstanceId, targetVersionId]);
 
   const loadMore = useCallback(async () => {
-    if (loading || loadingMoreRef.current) return;
-    if (latestContext.current !== contextKey || result.key !== contextKey || result.source !== source || !result.hasMore) return;
+    if (blocked.current || loadingMoreRef.current || !hasMore || latestContext.current !== contextKey) return;
     const key = contextKey;
     const offset = result.nextOffset ?? result.items.length;
     const limit = Math.min(SEARCH_PAGE_SIZE, DISCOVER_RESULT_LIMIT - offset);
@@ -403,10 +414,10 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
         setLoadingMore(false);
       }
     }
-  }, [contextKey, loading, resourceType, result, search, sort, source]);
+  }, [contextKey, hasMore, resourceType, result, search, sort, source]);
 
   const canUseProject = useCallback((project: ResourceProject) => !blocked.current
-    && latestContext.current === contextKey && result.key === contextKey && result.items.includes(project), [contextKey, result]);
+    && !stale && latestContext.current === contextKey && result.items.includes(project), [contextKey, result, stale]);
 
   const requiredDependencyCount = useCallback(async (project: ResourceProject): Promise<number | undefined> => {
     const key = `${source}:${project.project_id}`;

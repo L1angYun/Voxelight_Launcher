@@ -123,6 +123,54 @@ async function startAuroraQueue(guard = false) {
   return release;
 }
 
+it.each([true, false])("blocks unrestricted Aurora searches after a profile revision fails (bound %s)", async bound => {
+  if (bound) options = { boundInstance: { id: "Aurora", versionId: "1.21.1" } as Instance };
+  searchMock.mockResolvedValue(page([project], 40, 20));
+  await render();
+  searchMock.mockClear();
+  vi.mocked(command).mockRejectedValueOnce(new Error("Aurora unavailable"));
+  await act(async () => recheckInstanceGameVersions());
+  expect(searchMock).not.toHaveBeenCalled();
+  expect(current.error).toBeTruthy();
+  expect(current.stale).toBe(true);
+  expect(current.canUseProject(project)).toBe(false);
+  expect(current.hasMore).toBe(false);
+  await act(async () => current.setSearch(""));
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "1.21.1", loader: "fabric" })]);
+  expect(current.error).toBe("");
+  expect(current.canUseProject(project)).toBe(true);
+});
+
+it("rejects stale Aurora actions and pagination after a failed retry resolves new filters", async () => {
+  searchMock.mockResolvedValueOnce(page([project], 40, 20));
+  await render();
+  const before = current;
+  const retry = deferredPage();
+  searchMock.mockImplementationOnce(() => retry.promise);
+  vi.mocked(command).mockResolvedValueOnce({ gameVersion: "26.4.1", loader: "forge" });
+  await act(async () => current.setSearch(""));
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "26.4.1", loader: "forge" })]);
+  expect(current.matchedTarget).toBeUndefined();
+  await act(async () => retry.reject(new Error("Aurora offline")));
+  expect(current.context?.loader).toBe("forge");
+  expect(current.resources).toEqual([project]);
+  expect(current.stale).toBe(true);
+  expect(current.filters).toBeUndefined();
+  expect(current.total).toBeUndefined();
+  expect(current.hasMore).toBe(false);
+  for (const view of [current, before]) {
+    expect(view.canUseProject(project)).toBe(false);
+    await act(async () => view.loadMore());
+  }
+  expect(searchMock).toHaveBeenCalledTimes(2);
+  vi.mocked(command).mockResolvedValueOnce({ gameVersion: "26.4.1", loader: "forge" });
+  searchMock.mockResolvedValueOnce(page([fresh], 40, 20));
+  await act(async () => current.setSearch(""));
+  expect(current.canUseProject(fresh)).toBe(true);
+  await act(async () => current.loadMore());
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "26.4.1", loader: "forge", offset: 20 })]);
+});
+
 it("keeps Aurora's matched search on its displayed filters if a repeat profile read fails", async () => {
   await render();
   vi.mocked(command).mockRejectedValueOnce(new Error("Aurora unavailable"));

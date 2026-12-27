@@ -374,10 +374,10 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
           <SectionHeading className="vx-discover-heading" as="h2" title={t("discover:type." + resourceType)}
             count={countText || undefined} actions={headingActions} />
           <Collapse open={Boolean(error)}>
-            {error ? <ErrorBanner className="vx-discover-error" message={errorText(error, t)}
+            {error ? <ErrorBanner className="vx-discover-error" message={error === "profileUnavailable" ? t("discover:installTarget.reason.metadataMissing") : errorText(error, t)}
               actions={<>
                 <Button size="sm" onClick={() => setSearch(search)} disabled={loading}>{t("common:actions.retry")}</Button>
-                {onOpenSettings ? <Button size="sm" variant="ghost" onClick={onOpenSettings}>{t("discover:openProxySettings")}</Button> : null}
+                {error !== "profileUnavailable" && onOpenSettings ? <Button size="sm" variant="ghost" onClick={onOpenSettings}>{t("discover:openProxySettings")}</Button> : null}
               </>} /> : null}
           </Collapse>
           <Collapse open={Boolean(error) && resources.length > 0}>
