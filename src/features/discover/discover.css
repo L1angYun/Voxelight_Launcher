@@ -161,6 +161,9 @@
 @media (max-height: 800px) {
   .vx-discover-types > button { min-height: var(--row-sm); }
 }
+@media (height < 720px) {
+  .vx-discover-types:lang(en) > button { min-height: var(--control-sm); }
+}
 /* The count is part of the option's one line: it sits at the end of the label
    instead of stacking under it inside the selection text's inline grid. */
 .vx-discover-types .vx-selection__text {
@@ -442,6 +445,7 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+:root[data-theme="light"] .vx-project-card__identity > span { color: var(--text-secondary); }
 .vx-project-card__description {
   display: -webkit-box;
   overflow: hidden;

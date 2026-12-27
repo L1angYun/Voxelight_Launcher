@@ -405,6 +405,7 @@
       --vx-library-list-date-w: 0px;
       --vx-library-list-status-w: var(--space-6);
     }
+    .vx-library-page:lang(ja) { --vx-library-select-w: 148px; }
     .vx-library-toolbar .vx-page-toolbar__search { flex-basis: 240px; }
     .vx-instance-card--list {
       grid-template-columns:

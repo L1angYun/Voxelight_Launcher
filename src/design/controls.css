@@ -202,7 +202,8 @@ input[type="range"]:disabled::-webkit-slider-thumb { background: var(--text-tert
   text-decoration: underline;
   text-underline-offset: 3px;
 }
-dialog .vx-learn-more { color: var(--accent-ink-on-glass); }
+dialog .vx-learn-more,
+.vx-settings-page .vx-learn-more { color: var(--accent-ink-on-glass); }
 /*
  * Focus modes (DL-01). The base :focus-visible rule (global.css) puts every
  * focusable element in the control mode: the 2px accent ring 2px outside the

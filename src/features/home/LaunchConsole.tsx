@@ -774,7 +774,7 @@ export function LaunchConsole({
     }
     if (blockedReason) return { text: blockedText, role: "alert", wrap: true };
     if (busy) return { text: t(`shell:operations.${busy}`, { defaultValue: t("common:status.loading") }), role: "status", wrap: true };
-    return { text: idleText, role: null, wrap: false };
+    return { text: idleText, role: null, wrap: Boolean(relativeLastPlayed) };
   };
   // The restart's words come in with the line's own preparing phase, after
   // the words before them have faded out.

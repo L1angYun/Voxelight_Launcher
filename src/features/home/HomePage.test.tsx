@@ -633,6 +633,16 @@ describe("HomePage stage", () => {
     expect(container.querySelector(".vx-launch-console__content:not([inert])")?.textContent).toContain("停止");
   });
 
+  it("lets the last-played time wrap beside Quick Play for Aurora", async () => {
+    const status = () => dock().querySelector<HTMLElement>(".vx-launch-console__status-line")!;
+    await render();
+    expect(status().dataset.wrap).toBeUndefined();
+    mockLauncher.selectedInstance = instance("fixture-world", "Aurora", { lastPlayed: new Date(Date.now() - 65_000).toISOString() });
+    mockLauncher.data.instances = [mockLauncher.selectedInstance];
+    await render();
+    expect(status().dataset.wrap).toBe("true");
+  });
+
   it("Aurora sends one directional FX-12 request per committed hotbar change", async () => {
     const { WORLD_GLYPH_EVENT } = await import("../../components/world/glyphConstellation");
     const glyphs: unknown[] = [];

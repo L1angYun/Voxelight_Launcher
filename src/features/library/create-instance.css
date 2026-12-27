@@ -206,13 +206,15 @@
 /* The mode switch sits in the header row, where it has room to breathe. */
 .vx-create-modes > button { padding-inline: var(--space-3); }
 .vx-create-version-tools {
+  --create-sort-width: var(--field-width-sm);
   display: grid;
-  grid-template-columns: minmax(0, 1fr) var(--field-width-sm);
+  grid-template-columns: minmax(0, 1fr) var(--create-sort-width);
   align-items: center;
   gap: var(--space-2);
   min-width: 0;
 }
-.vx-create-sort { inline-size: var(--field-width-sm); min-width: 0; }
+.vx-create-version-tools:lang(es) { --create-sort-width: var(--field-width-md); }
+.vx-create-sort { inline-size: var(--create-sort-width); min-width: 0; }
 .vx-create-version-field { min-width: 0; }
 .vx-create-version-well {
   display: grid;

@@ -281,7 +281,7 @@
 /* The marker slides over a picked tab: a hover plate under it would show its edge. */
 .vx-threads__tab:not([aria-selected="true"]):hover { background: var(--fill-hover); }
 .vx-threads__tab:focus-visible { outline: var(--focus-ring); outline-offset: var(--focus-ring-offset); }
-.vx-threads__tab[aria-selected="true"] { color: var(--accent-ink); }
+.vx-threads__tab[aria-selected="true"] { color: color-mix(in oklab, var(--accent-ink) 60%, var(--text-primary)); }
 .vx-threads__tab > svg { flex: none; width: var(--icon-sm); height: var(--icon-sm); }
 .vx-threads__name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vx-threads__marker {

@@ -16,6 +16,7 @@
   transition: background-color var(--duration-fast) var(--ease-out);
 }
 .vx-quick-play__trigger:is(:hover, [aria-expanded="true"]) { background: var(--accent-soft); }
+:root[data-theme="light"] .vx-quick-play__trigger[aria-expanded="true"] { color: var(--text-primary); }
 .vx-quick-play__trigger > svg:last-child { transition: transform var(--duration-normal) var(--ease-out); }
 .vx-quick-play__trigger[aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
 .vx-quick-play .vx-launcher-popover > header {
@@ -27,6 +28,7 @@
   flex: none;
   font: var(--type-body-strong);
 }
+.vx-quick-play header strong { flex: none; white-space: nowrap; }
 .vx-quick-play header span {
   margin-inline-start: auto;
   font: var(--type-meta);

@@ -21,6 +21,7 @@
      the panel headings means adding it to the inset. */
   --downloads-panel-edge: 1px;
 }
+.vx-downloads-page:lang(es) { --downloads-kind-column: 136px; }
 
 .vx-downloads-stack {
   display: flex;
