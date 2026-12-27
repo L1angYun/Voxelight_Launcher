@@ -2,7 +2,7 @@
 //! assembled private message still has to pass replay and tool admission.
 
 use crate::assistant::{
-    llm::{ASSISTANT_EMPTY_REPLY, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL, AssistantFailure, MAX_RESPONSE_BYTES, ProviderTurn, RequestKind, ToolContext, check_provider_body, transport_failure},
+    llm::{ASSISTANT_EMPTY_REPLY, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL, AssistantFailure, MAX_RESPONSE_BYTES, ProviderTurn, RequestKind, ToolContext, check_choice, check_provider_body, transport_failure},
     replay, session,
 };
 use serde::Serialize;
@@ -342,7 +342,7 @@ impl<'a> Decoder<'a> {
         if event == "error" {
             // An error event takes precedence even over a terminal sentinel.
             if let Ok(frame) = serde_json::from_str(data) {
-                check_provider_body(&frame, self.status, self.kind)?;
+                check_frame(&frame, self.status, self.kind)?;
             }
             return Err(invalid());
         }
@@ -350,7 +350,7 @@ impl<'a> Decoder<'a> {
             self.wire.done()?;
         } else if !data.is_empty() {
             let frame: Value = serde_json::from_str(data).map_err(|_| invalid())?;
-            check_provider_body(&frame, self.status, self.kind)?;
+            check_frame(&frame, self.status, self.kind)?;
             if !frame.is_object() {
                 return Err(invalid());
             }
@@ -376,6 +376,19 @@ impl<'a> Decoder<'a> {
         }
         self.wire.finish()
     }
+}
+
+fn choice_index(choice: &Value) -> Option<u64> {
+    choice.get("index").map_or(Some(0), Value::as_u64)
+}
+
+// A stream can interleave several choices in any order. Only the one
+// decoded into the reply can refuse it.
+fn check_frame(frame: &Value, status: u16, kind: RequestKind) -> ResultFrame {
+    let selected = frame["choices"].as_array()
+        .and_then(|choices| choices.iter().find(|choice| choice_index(choice) == Some(0)))
+        .unwrap_or(&Value::Null);
+    check_choice(frame, selected, status, kind)
 }
 
 fn append(field: &mut Value, value: &Value) -> ResultFrame {
@@ -482,11 +495,7 @@ impl Chat {
             if !choice["error"].is_null() || !choice.is_object() {
                 return Err(invalid());
             }
-            if choice
-                .get("index")
-                .map_or(Ok(0), |v| v.as_u64().ok_or_else(invalid))?
-                != 0
-            {
+            if choice_index(choice).ok_or_else(invalid)? != 0 {
                 continue;
             }
             if seen || self.finish_reason.is_some() || !choice["message"].is_null() {

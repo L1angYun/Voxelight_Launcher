@@ -808,7 +808,10 @@ async fn send_json_inner(
     let status = response.status();
     let bytes = match stream::read_response(kind, response, provider, api_key, answer).await? {
         stream::Body::Buffered(bytes) => bytes,
-        stream::Body::Events(body) => return Ok((status.as_u16(), body)),
+        stream::Body::Events(body) => {
+            check_provider_body(&body, status.as_u16(), kind)?;
+            return Ok((status.as_u16(), body));
+        }
     };
     if !status.is_success() {
         let error_body = || serde_json::from_slice(&bytes)
@@ -869,8 +872,7 @@ fn image_error(error: &Value) -> bool {
 
 // Inspect the wire envelope before replay strips refusal fields or an
 // incomplete tool block can be admitted. This also runs on each SSE frame.
-fn refused(body: &Value) -> bool {
-    let choice = &body["choices"][0];
+fn refused(body: &Value, choice: &Value) -> bool {
     body["stop_reason"] == "refusal" || body["delta"]["stop_reason"] == "refusal"
         || choice["finish_reason"] == "content_filter"
         || [&choice["message"], &choice["delta"]].iter().any(|message| {
@@ -880,7 +882,11 @@ fn refused(body: &Value) -> bool {
 }
 
 fn check_provider_body(body: &Value, status: u16, kind: RequestKind) -> Result<(), AssistantFailure> {
-    if kind != RequestKind::Probe && refused(body) {
+    check_choice(body, &body["choices"][0], status, kind)
+}
+
+fn check_choice(body: &Value, choice: &Value, status: u16, kind: RequestKind) -> Result<(), AssistantFailure> {
+    if kind != RequestKind::Probe && refused(body, choice) {
         return Err(AssistantFailure {
             kind: "refused".into(), status: Some(status), message: String::new(),
         });

@@ -268,6 +268,17 @@ fn aurora_openai_buffered_refusal_precedes_replay() {
 }
 
 #[test]
+fn aurora_stream_rejects_the_selected_image_refusal_even_when_it_is_second() {
+    check_refusal("openai", json!({"_mock_events":[
+        {"choices":[{"index":0,"delta":{"role":"assistant","content":"Aurora partial"}}]},
+        {"choices":[
+            {"index":1,"delta":{"content":"Other"}},
+            {"index":0,"delta":{"refusal":"Declined"},"finish_reason":"stop"}
+        ]}
+    ],"_mock_done":true}));
+}
+
+#[test]
 fn aurora_openai_streamed_refusal_discards_partial_text() {
     check_refusal("openai", json!({"_mock_events":[
         {"choices":[{"delta":{"role":"assistant","content":"Aurora partial"}}]},

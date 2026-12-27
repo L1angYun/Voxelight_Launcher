@@ -22,6 +22,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
+- When a model declines an image, Lumen offers to send just the text even if the service returned several answers out of order.
 - Lumen waits to apply late replies while the launcher closes or hands off an update. If you stay in the launcher, the conversation resumes.
 - Closing the launcher or installing an update waits for Lumen to finish saving images, even if a reply arrives while you decide whether to stop a Discover queue. If the save fails while you wait, the launcher stays open.
 - If Discover can’t read a version for matching, you can retry or turn off matching. Earlier results stay inactive while a search is retried or after it fails.
