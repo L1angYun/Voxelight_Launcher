@@ -747,12 +747,18 @@ test("a server JAR is imported from its dialog, which fits the smallest window",
   await expect(dialog.getByRole("combobox", { name: "要运行的服务端 JAR", exact: true })).toContainText("paper.jar");
   await expect(dialog.getByRole("textbox", { name: "服务器名称", exact: true })).toHaveValue("Paper 1.21.1");
   await expect(dialog.getByRole("combobox", { name: "Minecraft 版本", exact: true })).toContainText("1.21.1");
-  const box = (await dialog.boundingBox())!;
-  expect(box.y >= 0 && box.y + box.height <= 720).toBe(true);
-  // The Import button stays in view; the form scrolls above it.
+  // The dialog grows as the folder details appear. Compare both edges in the same frame.
   const action = dialog.getByRole("button", { name: "导入", exact: true });
-  const button = (await action.boundingBox())!;
-  expect(button.y + button.height <= box.y + box.height).toBe(true);
+  await action.click({ trial: true });
+  const bounds = await action.evaluate(button => {
+    const box = button.closest("dialog")!.getBoundingClientRect();
+    const rect = button.getBoundingClientRect();
+    return { top: box.top, bottom: box.bottom, buttonTop: rect.top, buttonBottom: rect.bottom };
+  });
+  expect(bounds.top).toBeGreaterThanOrEqual(0);
+  expect(bounds.bottom).toBeLessThanOrEqual(720);
+  expect(bounds.buttonTop).toBeGreaterThanOrEqual(bounds.top);
+  expect(bounds.buttonBottom).toBeLessThanOrEqual(bounds.bottom);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await action.click();
   await expect(page.locator("dialog.vx-import-dialog[open]")).toHaveCount(0);
