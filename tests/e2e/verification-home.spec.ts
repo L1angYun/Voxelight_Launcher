@@ -2,6 +2,7 @@
 import {chromium,expect,test} from "@playwright/test";
 import {writeFile} from "node:fs/promises";
 import {installLauncherFixture} from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 const nativeTest=test.extend({context:async({baseURL},use)=>{
  const browser=await chromium.launch({channel:"chromium",args:["--use-angle=d3d11"]});
  const context=await browser.newContext({baseURL,deviceScaleFactor:1});
@@ -21,7 +22,7 @@ for (const mode of ["lite", "reduced motion", "high contrast", "forced colours",
    instances: mode === "blocked" ? [{ issue: "metadataInvalid" }] : undefined,
   });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   const launch = page.locator("[data-launch-primary]");
   const capsule = page.locator(".vx-launch-console__launch-wrap");
   await expect(launch).toHaveAttribute("aria-disabled", mode === "blocked" ? "true" : "false");
@@ -62,7 +63,7 @@ for(const theme of ["dark","light"] as const)for(const width of [1050,1440]){
  nativeTest(`verification 4 ${theme} ${width}: unavailable character is centered with secondary text`,async({page},info)=>{
   await page.setViewportSize({width,height:width===1050?720:930});
   await installLauncherFixture(page,{theme,profileFailure:true});await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro","off");
+  await waitForHomeIntro(page);
   const fallback=page.locator(".vx-character-placeholder");await expect(fallback.getByRole("button")).toBeVisible();
   await page.evaluate(()=>document.fonts.ready.then(()=>undefined));
   const data=await fallback.evaluate(element=>{
@@ -121,7 +122,7 @@ for(const [width,height,panelWidth,panelHeight,centerX] of [[1440,930,480,428,88
  nativeTest(`verification 4 ${width}: character feet rest on the published island top at the old framing`,async({page},info)=>{
   await page.setViewportSize({width,height});
   await installLauncherFixture(page,{theme:"dark"});await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro","off");
+  await waitForHomeIntro(page);
   await waitForIslandTop(page);
   await expect.poll(async () => (await homeAlignment(page)).source).toBe("renderer");
   const data=await homeAlignment(page);
@@ -145,7 +146,7 @@ for(const [width,height,panelWidth,panelHeight,centerX] of [[1440,930,480,428,88
 nativeTest("verification 4: the character stays on the island when the window resizes",async({page},info)=>{
  await page.setViewportSize({width:1440,height:930});
  await installLauncherFixture(page,{theme:"dark"});await page.goto("/");
- await expect(page.locator("html")).toHaveAttribute("data-world-intro","off");
+ await waitForHomeIntro(page);
  await waitForIslandTop(page);
  await expect.poll(async () => (await homeAlignment(page)).source).toBe("renderer");
  const before=await homeAlignment(page);

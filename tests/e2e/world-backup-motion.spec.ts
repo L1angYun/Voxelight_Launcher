@@ -1,10 +1,11 @@
 import { expect, test } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 
 test("Aurora raises copies only on the saving row and folds after the command succeeds", async ({ page }) => {
   await installLauncherFixture(page, { effects: "full", firstInstanceName: "Aurora", language: "en-US" });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await page.evaluate(() => {
     const api = (window as unknown as { __TAURI_INTERNALS__: {
       invoke: (name: string, ...args: unknown[]) => Promise<unknown>;

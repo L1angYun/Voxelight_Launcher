@@ -2,7 +2,7 @@
 import { chromium, expect, test, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
-import { openLayerPage } from "./helpers/navigation";
+import { openLayerPage, waitForHomeIntro } from "./helpers/navigation";
 
 const nativeTest = test.extend({
   context: async ({ baseURL }, use) => {
@@ -29,7 +29,7 @@ async function prepare(page: Page, width = 1440, stress = false, overrides: { la
   await page.setViewportSize({ width, height: width <= 1150 ? 720 : width === 1920 ? 1080 : 930 });
   await installLauncherFixture(page, { theme: "dark", instanceCount: 2, stress, ...overrides });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
 }
 async function navigate(page: Page, destination: string) {

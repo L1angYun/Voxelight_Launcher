@@ -2,7 +2,7 @@
 import { chromium, expect, test, type Page, type TestInfo } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
 import { installLauncherFixture } from "./fixtures";
-import { openLayerPage } from "./helpers/navigation";
+import { openLayerPage, waitForHomeIntro } from "./helpers/navigation";
 
 const nativeTest = test.extend({
   context: async ({ baseURL }, use) => {
@@ -49,7 +49,7 @@ async function prepare(page: Page, theme: "dark" | "light", noAccount = false) {
     };
   });
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
   await expect(page.locator("html")).toHaveAttribute("data-effects", "full");
   await expect(page.locator("html")).toHaveAttribute("data-reduced-motion", "false");
