@@ -495,6 +495,7 @@ pub(crate) fn copy_version_folder(
         root,
         &format!("versions/{}", source.version_id),
     )?)?;
+    crate::resource_transactions::require_no_resource_transaction(&source_dir)?;
     let files = crate::file_inventory::collect_instance_files_controlled(&source_dir, None)?;
     let staging_parent = safe_join(root, ".voxelight-staging")?;
     let staging = safe_join(&staging_parent, &format!(".copy-{}", uuid::Uuid::new_v4()))?;

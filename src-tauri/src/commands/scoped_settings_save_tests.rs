@@ -1567,6 +1567,30 @@ fn version_copy_preserves_unrelated_profile_backups() {
 }
 
 #[test]
+fn aurora_copy_refuses_an_instance_with_parked_mods() {
+    let (_holder, root, state) = version_fixture();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
+    let source = state.snapshot().unwrap().instances.remove(0);
+    let live = root.join("versions").join(&source.version_id).join("mods");
+    let id = uuid::Uuid::new_v4().to_string();
+    let transaction = crate::resource_history::history_root(&live).unwrap().join(&id);
+    std::fs::create_dir_all(transaction.join("next")).unwrap();
+    std::fs::create_dir_all(transaction.join("before")).unwrap();
+    std::fs::write(transaction.join("before/Aurora.jar"), b"original").unwrap();
+    crate::resource_history::save_journal(&transaction.join("journal.json"), &crate::resource_history::Journal {
+        id, name: "Aurora".into(), created_at: chrono::Utc::now().to_rfc3339(),
+        status: "parking".into(), directory: live.to_string_lossy().into_owned(),
+        projects: vec![], before_exists: true,
+        before: crate::file_inventory::collect_files(&transaction.join("before")).unwrap(),
+        after: vec![],
+    }).unwrap();
+    let copied = tokio::runtime::Runtime::new().unwrap()
+        .block_on(copy_instance_inner(&state, &source.id, Some("Aurora Copy")));
+    assert_eq!(copied.err().as_deref(), Some(crate::errors::RESOURCE_RECOVERY_REQUIRED));
+    assert!(!root.join("versions/Aurora Copy").exists());
+}
+
+#[test]
 fn copying_a_version_folder_renames_its_profile_and_checks_names() {
     let (_holder, root, state) = version_fixture();
     write_test_version(&root, "1.20.1", true, json!({

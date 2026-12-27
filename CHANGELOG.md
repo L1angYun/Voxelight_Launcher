@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- If a resource update was interrupted, finish recovery before copying the instance.
 - Retrying a failed install now stops if the instance was replaced or its game folder changed. Choose the destination again to continue.
 - Toggling a world data pack now keeps any ZIP or manifest that appears while the launcher waits for a file to unlock.
 - Undo now stops and puts your files back if the resource folder changes while the launcher checks it.
