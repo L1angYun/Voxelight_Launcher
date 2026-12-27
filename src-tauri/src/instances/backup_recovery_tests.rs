@@ -5746,3 +5746,24 @@ fn aurora_vs12_refresh_bounds_cross_folder_probes() {
     assert!(probes < 32, "{probes} cross-folder probes after scanning");
     assert_eq!(state.snapshot().unwrap().instances.len(), 25);
 }
+
+#[test]
+fn aurora_vs13_cancel_a_version_copy_before_publication() {
+    let (_holder, state, pack) = named_pack_fixture();
+    write_version(Path::new(&pack.game_folder), &json!({"id": "1.21.1"}));
+    let state = Arc::new(state);
+    let worker = state.clone();
+    let root = crate::storage::configured_game_root(Path::new(&pack.game_folder)).unwrap();
+    crate::test_points::hook(&root.join("versions/Pack/Pack.json"), "entry", move || {
+        if let Some(task) = worker.control.list().first() {
+            worker.control.cancel(&task.id);
+        }
+    });
+    let result = runtime().block_on(crate::instance_creation::copy_instance_inner(
+        &state, &pack.id, Some("Aurora"),
+    ));
+    assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+    assert_eq!(state.control.list()[0].status, "cancelled");
+    assert!(!root.join("versions/Aurora").exists());
+    assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+}

@@ -24,14 +24,20 @@ pub(crate) struct FileRecord {
 }
 
 pub(crate) fn sync_checkpoint(state: &LauncherState) -> Result<(), String> {
-    tokio::runtime::Handle::current().block_on(state.control.checkpoint())
+    state.control.blocking_checkpoint()()
 }
 
 /// A staged publish must contain exactly the files the plan or import
 /// inventoried. A cleanup, a failed write or an external deletion between the
 /// inventory and the rename must abort before the folder is published.
 pub(crate) fn verify_staged_files(stage: &Path, expected: &[FileRecord]) -> Result<(), String> {
-    let actual = collect_files_controlled(stage, None)?;
+    verify_staged_files_controlled(stage, expected, None)
+}
+
+pub(crate) fn verify_staged_files_controlled(
+    stage: &Path, expected: &[FileRecord], control: Option<&LauncherState>,
+) -> Result<(), String> {
+    let actual = collect_files_controlled(stage, control)?;
     let actual: BTreeMap<String, &FileRecord> = actual
         .iter()
         .map(|record| (record.relative.to_lowercase(), record))
@@ -283,6 +289,7 @@ pub(crate) fn copy_snapshot_controlled(
 
 /// Copy into a directory that already exists (an exclusively owned staging
 /// directory). The caller owns that directory and must publish or remove it.
+#[cfg(test)]
 pub(crate) fn copy_into_owned_directory(
     source: &Path,
     destination: &Path,
