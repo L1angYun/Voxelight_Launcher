@@ -7,6 +7,7 @@
   "taskTitle": "{{kind}}：{{target}}",
   "interruptedDescription": "啟動器關閉時任務尚未完成；重試可重複使用已驗證的檔案。",
   "interruptedNoRetry": "啟動器關閉時任務尚未完成。",
+  "interruptedRestart": "啟動器關閉時任務尚未完成。如需重試，請回到開始這項工作的頁面重新操作。",
   "tasks": {
     "kind": {
       "install": "遊戲安裝",

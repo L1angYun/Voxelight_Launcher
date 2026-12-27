@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- You can clear interrupted local imports and Java installations from Downloads when they cannot be retried.
 - Installing a modpack or loader no longer shows completion while its dependencies are still being installed.
 - The Downloads window stays responsive while the launcher saves a pause or cancellation to disk.
 - You can start another installation while a finished modpack waits for its icon.

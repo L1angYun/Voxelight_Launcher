@@ -763,6 +763,8 @@ fn check_published_pack(previous: Option<Instance>, recorded_version: &str) {
     let pending = job(&restored, &task);
     assert_eq!(pending.status, "interrupted");
     assert!(!pending.retryable && pending.result_instance_id.is_none());
+    assert!(!pending.can_clear_interruption);
+    assert_eq!(restored.clear_history(&[], true).unwrap().tasks, 0);
     let mut state = LauncherState::test_fixture(journal.0.clone(), data, crate::storage::test_client());
     state.control = restored;
     crate::instance_scan::sync_version_instances(&state).unwrap();
@@ -1691,4 +1693,19 @@ fn aurora_nested_installs_cannot_finish_loader_or_pack_progress() {
         control.finish(&task, None);
         assert_eq!(job(&control, &task).stage, "complete");
     }
+}
+
+#[test]
+fn aurora_history_clears_unsupported_interruptions_but_keeps_resumable_tasks() {
+    let journal = Journal::new(serde_json::json!([
+        row("java", "java", "Aurora", "running"),
+        row("local", "modpack", "Aurora", "paused"),
+        row("install", "install", "1.21.1", "queued"),
+    ]));
+    let control = journal.load();
+    assert_ne!(job(&control, "java").message, job(&control, "install").message);
+    assert!(job(&control, "local").can_clear_interruption);
+    assert!(!job(&control, "install").can_clear_interruption);
+    assert_eq!(control.clear_history(&[], true).unwrap().tasks, 2);
+    assert!(job(&control, "install").retryable);
 }

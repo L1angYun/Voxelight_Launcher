@@ -72,7 +72,7 @@ export function DownloadsPage({ model, onNavigate, onFlightArrive }: {
   const filteredHistory = historyFilter === "all" ? history : history.filter(task => task.status === historyFilter);
   const failedCount = history.filter(task => task.status === "failed").length;
   const retryableFailed = history.filter(task => task.status === "failed" && task.retryable).length;
-  // Clearing the history removes every finished row; paused and interrupted rows can resume and stay.
+  // Keep paused tasks, resumable interruptions and any pending pack recovery.
   const clearable = history.filter(isClearableDownload).length;
   const runningTasks = active.filter(task => task.status === "running");
   const totalRate = runningTasks.reduce((sum, task) => {

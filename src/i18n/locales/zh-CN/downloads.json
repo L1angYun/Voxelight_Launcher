@@ -7,6 +7,7 @@
   "taskTitle": "{{kind}}：{{target}}",
   "interruptedDescription": "启动器关闭时任务尚未完成；重试可复用已校验文件。",
   "interruptedNoRetry": "启动器关闭时任务尚未完成。",
+  "interruptedRestart": "启动器关闭时任务尚未完成。如需重试，请回到发起任务的页面重新操作。",
   "tasks": {
     "kind": {
       "install": "游戏安装",

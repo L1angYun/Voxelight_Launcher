@@ -170,6 +170,10 @@ pub struct DownloadJob {
     /// value is never trusted.
     #[serde(default)]
     pub retryable: bool,
+    /// Snapshot only. An unsupported interruption can be dismissed once
+    /// deferred pack recovery no longer needs its receipt.
+    #[serde(default, skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
+    pub can_clear_interruption: bool,
     /// The error by code and parameters, for every language. Computed for a
     /// snapshot where the code is known, and never read back.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
@@ -511,7 +515,19 @@ fn snapshot_of(state: &Scheduler) -> DownloadSnapshot {
         .cloned()
         .collect();
     for task in &mut tasks {
-        task.retryable = !task.pack_deferred && retry_plan(task, &state.jobs).is_ok();
+        let plan = retry_plan(task, &state.jobs);
+        task.retryable = !task.pack_deferred && plan.is_ok();
+        task.can_clear_interruption = task.status == "interrupted" && !task.pack_deferred
+            && matches!(plan, Err(RETRY_UNSUPPORTED));
+        if task.status == "interrupted" {
+            task.message = if task.retryable {
+                "Task interrupted. Retry to reuse verified files."
+            } else if task.can_clear_interruption {
+                "Task interrupted. To try again, return to where you started this task."
+            } else {
+                "Task interrupted"
+            }.into();
+        }
         if let Some(serde_json::Value::Object(payload)) = &mut task.retry {
             payload.remove("gameFolder");
         }
@@ -571,6 +587,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         inherited_parts: Vec::new(),
         superseded: None,
         retryable: false,
+        can_clear_interruption: false,
         cause: None,
     });
     state.live.insert(
@@ -662,12 +679,10 @@ impl DownloadControl {
                             job.superseded = Some(true);
                         }
                         if matches!(job.status.as_str(), "running" | "paused" | "queued") {
-                            update_state(
-                                job,
-                                "interrupted",
-                                Some("interrupted"),
-                                "上次运行被中断，可重试继续复用已校验文件",
-                            );
+                            update_state(job, "interrupted", Some("interrupted"), "Task interrupted");
+                        } else if job.status == "interrupted" {
+                            // Earlier journals promised a retry even without a runner.
+                            job.message = "Task interrupted".into();
                         }
                         job.reconcile_pack(data);
                     }
@@ -1062,7 +1077,7 @@ impl DownloadControl {
 
     /// The history clear behind the Downloads page: failed and cancelled rows,
     /// and with `include_completed` the completed ones too. Paused and
-    /// interrupted rows stay (they can resume), and the same refusal and part
+    /// resumable or deferred interruptions stay, and the same refusal and part
     /// rules as `clear_unfinished` apply.
     pub(crate) fn clear_history(&self, stores: &[crate::part_store::PartStore], include_completed: bool) -> Result<ClearUnfinishedResult, String> {
         self.clear_history_if(stores, include_completed, None, || true)
@@ -1104,7 +1119,13 @@ impl DownloadControl {
                 resumable.extend(chain.iter().cloned());
                 job.inherited_parts = chain;
             }
-            state.jobs.retain(|job| !(matches!(job.status.as_str(), "failed" | "cancelled") || include_completed && job.status == "completed"));
+            let unsupported: std::collections::HashSet<_> = state.jobs.iter()
+                .filter(|job| include_completed && job.status == "interrupted" && !job.pack_deferred
+                    && matches!(retry_plan(job, &state.jobs), Err(RETRY_UNSUPPORTED)))
+                .map(|job| job.id.clone())
+                .collect();
+            state.jobs.retain(|job| !(matches!(job.status.as_str(), "failed" | "cancelled")
+                || include_completed && job.status == "completed" || unsupported.contains(&job.id)));
             Some(before - state.jobs.len())
         })?;
         match (tasks, refusal) {

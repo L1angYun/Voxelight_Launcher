@@ -7,6 +7,7 @@
   "taskTitle": "{{kind}}：{{target}}",
   "interruptedDescription": "このタスクの完了前にランチャーが終了しました。再試行すると検証済みファイルが再利用されます。",
   "interruptedNoRetry": "このタスクの完了前にランチャーが終了しました。",
+  "interruptedRestart": "このタスクの完了前にランチャーが終了しました。もう一度試すには、このタスクを開始した画面に戻ってください。",
   "tasks": {
     "kind": {
       "install": "ゲームインストール",

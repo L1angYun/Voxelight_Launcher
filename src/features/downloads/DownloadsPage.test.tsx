@@ -246,6 +246,13 @@ describe("download task center", () => {
     expect(latestModel.tasks.map(item => item.id)).toEqual(["Aurora", "launch"]);
   });
 
+  it("lets Aurora clear a local import after interruption", async () => {
+    currentTasks = [task({ id: "Aurora", kind: "modpack", status: "interrupted", retryable: false, canClearInterruption: true })];
+    await render();
+    expect(queryButton(container, "Clear history")).not.toBeNull();
+    expect(container.textContent).toContain("To try again, return to where you started this task.");
+  });
+
   it("counts only Aurora downloads when filtering history, retrying and clearing", async () => {
     currentTasks = [
       task({ id: "check-failed", kind: "resource-check", status: "failed" }),
