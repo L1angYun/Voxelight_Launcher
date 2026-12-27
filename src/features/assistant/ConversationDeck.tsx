@@ -101,12 +101,14 @@ function blank(id: number): Thread {
   return { id, title: "", service: "", phase: null, occupied: false, locked: false, switching: false };
 }
 
-export function useConversations(open: boolean, request?: LumenWakeRequest | null) {
-  const [threads, setThreads] = useState<Thread[]>(() => [blank(1)]);
-  const [selected, select] = useState(1);
+export function useConversations(open: boolean, request: LumenWakeRequest | null | undefined,
+  restored: number[], onRemove: (id: number) => void) {
+  const [threads, setThreads] = useState<Thread[]>(() => restored.length
+    ? restored.slice(0, MAX_THREADS).map(id => ({ ...blank(id), occupied: true })) : [blank(1)]);
+  const [selected, select] = useState(threads[0].id);
   const [address, setAddress] = useState<{ request: number; thread: number }>();
-  const sequence = useRef(1);
-  const liveIds = useRef(new Set([1]));
+  const sequence = useRef(Math.max(1, ...restored));
+  const liveIds = useRef(new Set(threads.map(item => item.id)));
   const current = threads.find(item => item.id === selected)!;
   const full = threads.length >= MAX_THREADS;
   const switching = threads.some(item => item.switching);
@@ -139,6 +141,7 @@ export function useConversations(open: boolean, request?: LumenWakeRequest | nul
     }
     if (id === selected) select((threads[index + 1] ?? threads[index - 1]).id);
     liveIds.current.delete(id);
+    onRemove(id);
     setThreads(list => list.filter(item => item.id !== id));
   };
 

@@ -138,16 +138,16 @@ async function turn(
   }
 }
 
-export const assistantChat = ({ sessionId, prompt, afterWake, useAuto }: AssistantTurnRequest, preview?: AnswerPreview) =>
+export const assistantChat = ({ sessionId, prompt, images, afterWake, useAuto }: AssistantTurnRequest, preview?: AnswerPreview) =>
   turn(args => command<AssistantTurnResponse>("assistant_chat", args),
-    { sessionId, prompt, ...(afterWake && { afterWake }), ...(useAuto && { useAuto }) }, preview);
+    { sessionId, prompt, ...(images?.length && { images }), ...(afterWake && { afterWake }), ...(useAuto && { useAuto }) }, preview);
 export const resumeAssistantTurn = ({ sessionId, handle, approved, denied }: AssistantTurnResume, preview?: AnswerPreview) =>
   turn(args => command<AssistantTurnResponse>("resume_assistant_turn", args),
     { sessionId, handle, approved, denied }, preview);
 export const retryAssistantAnswer = ({ sessionId, handle }: AssistantAnswerRetry, preview?: AnswerPreview) =>
   turn(args => command<AssistantTurnResponse>("retry_assistant_answer", args),
     { sessionId, handle }, preview);
-export const assistantWake = ({ sessionId, prompt, crashInstance }: Omit<AssistantTurnRequest, "afterWake">, preview?: AnswerPreview) =>
+export const assistantWake = ({ sessionId, prompt, crashInstance }: Omit<AssistantTurnRequest, "afterWake" | "images">, preview?: AnswerPreview) =>
   turn(args => command<AssistantTurnResponse>("assistant_wake", args),
     { sessionId, prompt, ...(crashInstance ? { crashInstance } : {}) }, preview);
 export const cancelAssistantSession = (sessionId: string) =>

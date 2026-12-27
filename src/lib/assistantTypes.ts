@@ -246,6 +246,7 @@ export interface PendingToolCall {
 }
 
 export interface AssistantTurnRequest {
+  images?: string[];
   afterWake?: string;
   useAuto?: boolean;
   sessionId: string;

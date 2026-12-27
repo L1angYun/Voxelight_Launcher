@@ -116,7 +116,18 @@ impl MockProvider {
                 let reply = queue.pop_front().unwrap_or_else(|| fallback(&request));
                 recorded.lock().unwrap().push(request);
                 let status = reply["_mock_status"].as_u64().unwrap_or(200) as u16;
-                write_json(&mut stream, status, &reply);
+                if let Some(events) = reply["_mock_events"].as_array() {
+                    let mut body = String::new();
+                    for frame in events {
+                        body.push_str(&format!("data: {frame}\n\n"));
+                    }
+                    if reply["_mock_done"] == true {
+                        body.push_str("data: [DONE]\n\n");
+                    }
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                } else {
+                    write_json(&mut stream, status, &reply);
+                }
             }
         });
         Self { port, requests }

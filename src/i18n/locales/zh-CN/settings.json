@@ -152,6 +152,8 @@
     "willResetConfig": "全部启动器设置恢复为跟随系统的默认值，并重新开启首次引导。",
     "willResetAccounts": "已登录的所有账号与加密登录令牌将被移除。",
     "willResetSecrets": "已保存的 CurseForge Key、Lumen API Key 和代理凭据将被清除。",
+    "willResetHistory": "此设备上保存的 Lumen 对话和图片将被删除。",
+    "historyFailed": "启动器已还原，但未能删除保存的 Lumen 对话和图片。请再次尝试还原初始状态。",
     "willResetRegistry": "实例注册列表、下载历史记录与本地 MCP 服务将被重置或停止。",
     "preservedNote": "你的 Minecraft 游戏目录、世界存档、模组、资源包、实例备份和托管服务端文件均不会被删除。"
   },

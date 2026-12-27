@@ -178,6 +178,259 @@ afterEach(async () => {
   vi.clearAllMocks();
 });
 
+describe("Aurora image messages", () => {
+  const field = () => document.querySelector<HTMLTextAreaElement>(".vx-threads__slot:not([inert]) textarea")!;
+  const draft = () => document.querySelectorAll(".vx-threads__slot:not([inert]) form img");
+  const calls = () => commandMock.mock.calls.filter(([name]) => name === "assistant_chat")
+    .map(([, args]) => (args as { request: { images?: string[]; prompt: string } }).request);
+
+  beforeEach(() => {
+    commandMock.mockImplementation(async name => {
+      if (name === "get_assistant_status") return statusFixture();
+      if (name === "open_assistant_session") return "Aurora";
+      if (name === "assistant_chat") return {
+        ...sessionMeta, reply: "Aurora", pendingApprovals: [], traces: [],
+      };
+    });
+    vi.stubGlobal("createImageBitmap", vi.fn(async () => ({ width: 3840, height: 2160, close: vi.fn() })));
+    vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+      fillRect: vi.fn(), drawImage: vi.fn(),
+    } as unknown as CanvasRenderingContext2D);
+    vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(function (this: HTMLCanvasElement, done, type) {
+      expect(Math.max(this.width, this.height)).toBeLessThanOrEqual(1568);
+      done(new Blob(["Aurora"], { type }));
+    });
+  });
+  afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+  // Minimal dimension headers. The decoder itself is stubbed in these tests.
+  const headers: Record<string, number[]> = {
+    png: [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,16,0,0,0,16],
+    gif: [71,73,70,56,57,97,16,0,16,0],
+    jpeg: [255,216,255,225,0,4,0,1,255,192,0,11,8,0,16,0,16,1,1,17,0],
+    webp: [82,73,70,70,22,0,0,0,87,69,66,80,86,80,56,88,10,0,0,0,0,0,0,0,15,0,0,15,0,0],
+  };
+
+  async function paste(text = "", types = ["png"], bytes?: BlobPart, pending = false) {
+    const files = types.map(type => new File([bytes ?? new Uint8Array(headers[type] ?? [])], "Aurora." + type, { type: "image/" + type }));
+    const event = new Event("paste", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "clipboardData", { value: { files, getData: () => text } });
+    await act(async () => { field().dispatchEvent(event); });
+    if (!pending) await waitForImages(types.length > 4 ? 4 : undefined);
+    return event.defaultPrevented;
+  }
+
+  async function waitForImages(count?: number) {
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+      if (count !== undefined) expect(draft()).toHaveLength(count);
+      expect(document.body.textContent).not.toContain("Preparing images");
+    });
+  }
+
+  it("keeps mixed Aurora text at the caret, bounds attachments, and restores keyboard focus", async () => {
+    await renderDialog();
+    await typeMessage("A B");
+    field().setSelectionRange(1, 2);
+    expect(await paste("urora", ["png", "jpeg", "webp", "gif", "png"])).toBe(true);
+    expect(field().value).toBe("AuroraB");
+    expect(draft()).toHaveLength(4);
+    expect(document.body.textContent).toContain("4 images");
+    expect(calls()).toHaveLength(0);
+    expect(await paste("plain", [])).toBe(false);
+    const remove = document.querySelector<HTMLButtonElement>('button[aria-label="Remove image 1"]')!;
+    remove.focus();
+    await act(async () => remove.click());
+    expect(document.activeElement === field() || document.activeElement?.getAttribute("aria-label") === "Remove image 1").toBe(true);
+    await act(async () => sendButton().click());
+    expect(calls()[0].images).toHaveLength(3);
+    expect(calls()[0].prompt).toBe("AuroraB");
+    expect(document.querySelectorAll(".vx-assistant-message--user img")).toHaveLength(3);
+  });
+
+  it("keeps Aurora images in their own thread and sends an image without text", async () => {
+    await renderDialog();
+    await paste();
+    expect(sendButton().disabled).toBe(false);
+    await act(async () => document.querySelector<HTMLButtonElement>('[aria-label="New conversation"]')!.click());
+    expect(draft()).toHaveLength(0);
+    await askTyped("other");
+    expect(calls()[0].images).toBeUndefined();
+    await act(async () => document.querySelector<HTMLButtonElement>('[role="tab"]')!.click());
+    expect(draft()).toHaveLength(1);
+    await act(async () => sendButton().click());
+    expect(calls()[1].images).toEqual(["data:image/jpeg;base64,QXVyb3Jh"]);
+    expect(calls()[1].prompt).toBe("");
+  });
+
+  it.each(["assistant.imageRefused", "assistant.imageTooLarge"])("restores Aurora on %s and sends edited text alone only on request", async code => {
+    await renderDialog();
+    await paste();
+    commandMock.mockResolvedValueOnce("Aurora").mockRejectedValueOnce(new LauncherError(code));
+    await askTyped("Aurora");
+    expect(field().value).toBe("Aurora");
+    expect(draft()).toHaveLength(1);
+    expect(document.querySelector(".vx-assistant-message--user")).toBeNull();
+    expect(calls()).toHaveLength(1);
+    await typeMessage("edited");
+    await act(async () => buttonByText("Send text only").click());
+    expect(calls()[1].prompt).toBe("edited");
+    expect(calls()[1].images).toBeUndefined();
+    expect(document.querySelector(".vx-assistant-message--user img")).toBeNull();
+  });
+
+  it("keeps the Aurora draft out of an automatic wake and a later text turn", async () => {
+    await renderDialog();
+    await paste("Aurora");
+    commandMock.mockResolvedValueOnce("wake").mockResolvedValueOnce({
+      ...sessionMeta, reply: "checked", pendingApprovals: [], traces: [],
+    });
+    await renderDialog({ wakeRequest: { id: 92, prompt: "Automatic", autoSend: true } });
+    const wake = commandMock.mock.calls.find(([name]) => name === "assistant_wake");
+    expect(wake?.[1]?.request).toEqual({ sessionId: "wake", prompt: "Automatic" });
+    expect(field().value).toBe("Aurora");
+    expect(draft()).toHaveLength(1);
+    await act(async () => sendButton().click());
+    await askTyped("Next");
+    expect(calls()[0].images).toHaveLength(1);
+    expect(calls()[1].images).toBeUndefined();
+  });
+
+  it("keeps Aurora images editable after a failed send and retries without duplicate bubbles", async () => {
+    await renderDialog();
+    await paste("Aurora");
+    commandMock.mockResolvedValueOnce("chat").mockRejectedValueOnce(new LauncherError("assistant.providerError"));
+    await act(async () => sendButton().click());
+    expect(field().value).toBe("Aurora");
+    await typeMessage("Aurora again");
+    await act(async () => sendButton().click());
+    expect(calls()[1]).toMatchObject({ prompt: "Aurora again", images: calls()[0].images });
+    expect(document.querySelectorAll('[role="log"] .vx-assistant-message--user')).toHaveLength(1);
+  });
+
+  it.each(["ready", "preparing"])("keeps the newer Aurora draft %s when Use Auto fails", async state => {
+    await renderDialog();
+    await paste("Aurora A");
+    commandMock.mockResolvedValueOnce("chat").mockRejectedValueOnce(new LauncherError("assistant.unsupportedEffort"));
+    await act(async () => sendButton().click());
+    let finish!: (bitmap: ImageBitmap) => void;
+    if (state === "preparing") {
+      vi.mocked(createImageBitmap).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    }
+    await paste("Aurora B", ["png"], undefined, state === "preparing");
+    if (state === "preparing") await vi.waitFor(() => expect(finish).toBeDefined());
+    commandMock.mockRejectedValueOnce(new LauncherError("assistant.imageRefused"));
+    await act(async () => buttonByText("Use Auto in this chat").click());
+    expect(calls()[1]).toMatchObject({ prompt: "Aurora A", images: calls()[0].images });
+    expect(field().value).toBe("Aurora A\n\nAurora B");
+    if (state === "preparing") {
+      expect.soft(sendButton().disabled).toBe(true);
+      await act(async () => {
+        finish({ width: 16, height: 16, close: vi.fn() } as unknown as ImageBitmap);
+      });
+      await waitForImages();
+    }
+    expect(draft()).toHaveLength(2);
+    await act(async () => sendButton().click());
+    expect(calls()[2].images).toHaveLength(2);
+  });
+
+  it("never silently drops images when two full Aurora drafts meet after retry", async () => {
+    await renderDialog();
+    await paste("Aurora A", ["png", "png", "png", "png"]);
+    commandMock.mockResolvedValueOnce("chat").mockRejectedValueOnce(new LauncherError("assistant.unsupportedEffort"));
+    await act(async () => sendButton().click());
+    await paste("Aurora B");
+    commandMock.mockRejectedValueOnce(new LauncherError("assistant.imageRefused"));
+    await act(async () => buttonByText("Use Auto in this chat").click());
+    expect(draft()).toHaveLength(5);
+    expect(sendButton().disabled).toBe(true);
+    expect(document.body.textContent).toContain("4 images");
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove image 1"]')!.click());
+    expect(sendButton().disabled).toBe(false);
+  });
+
+  it("restores the original Aurora text including whitespace after a refusal", async () => {
+    await renderDialog();
+    await paste();
+    commandMock.mockResolvedValueOnce("chat").mockRejectedValueOnce(new LauncherError("assistant.imageRefused"));
+    await askTyped("  Aurora\n\n");
+    expect(field().value).toBe("  Aurora\n\n");
+    expect(calls()[0].prompt).toBe("Aurora");
+  });
+
+  it("cancels an Aurora image turn and ignores a late refusal after Clear", async () => {
+    await renderDialog();
+    let reject!: (reason: unknown) => void;
+    commandMock.mockResolvedValueOnce("chat").mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    await paste("Aurora");
+    await act(async () => sendButton().click());
+    expect(calls()[0].images).toHaveLength(1);
+    await act(async () => buttonByText("Clear").click());
+    expect(commandMock).toHaveBeenCalledWith("cancel_assistant_session", { sessionId: "chat" });
+    await typeMessage("New draft");
+    await act(async () => reject(new LauncherError("assistant.imageRefused")));
+    expect(field().value).toBe("New draft");
+    expect(draft()).toHaveLength(0);
+    expect(document.querySelector(".vx-assistant-message--user")).toBeNull();
+  });
+
+  it("does not send an Aurora image while it is still decoding", async () => {
+    await renderDialog();
+    let reject!: () => void;
+    vi.mocked(createImageBitmap).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
+    await paste("Aurora", ["png"], undefined, true);
+    await vi.waitFor(() => expect(reject).toBeDefined());
+    expect(sendButton().disabled).toBe(true);
+    await act(async () => {
+      field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    });
+    expect(calls()).toHaveLength(0);
+    await act(async () => reject());
+    expect(document.body.textContent).toContain("Couldn’t read this image");
+    expect(sendButton().disabled).toBe(false);
+  });
+
+  it("rejects an oversized Aurora PNG before decoding its pixels", async () => {
+    await renderDialog();
+    const header = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,39,16,0,0,39,16]);
+    await paste("Aurora", ["png"], header);
+    expect(createImageBitmap).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("64 megapixels");
+    expect(field().value).toBe("Aurora");
+    expect(draft()).toHaveLength(0);
+  });
+
+  it.each([
+    ["gif", [...headers.gif.slice(0, 6), 16, 39, 16, 39]],
+    ["jpeg", [...headers.jpeg.slice(0, 13), 39, 16, 39, 16, 1, 1, 17, 0]],
+    ["webp", [...headers.webp.slice(0, 24), 15, 39, 0, 15, 39, 0]],
+    ["webp", [...headers.webp.slice(0, 15), 32, 10, 0, 0, 0, 0, 0, 0, 157, 1, 42, 16, 39, 16, 39]],
+    ["webp", [...headers.webp.slice(0, 15), 76, 5, 0, 0, 0, 47, 255, 255, 255, 15]],
+  ] as const)("checks the Aurora %s header before allocating a bitmap", async (type, header) => {
+    await renderDialog();
+    await paste("", [type], new Uint8Array(header));
+    expect(createImageBitmap).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("64 megapixels");
+  });
+
+  it("does not pass an unreadable Aurora header to the decoder", async () => {
+    await renderDialog();
+    await paste("", ["jpeg"], new Uint8Array([255, 216, 255, 225, 0, 1]));
+    expect(createImageBitmap).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Couldn’t read this image");
+  });
+
+  it("rejects unsupported Aurora files without swallowing ordinary text", async () => {
+    await renderDialog();
+    await paste("Aurora", ["svg+xml"]);
+    expect(field().value).toBe("Aurora");
+    expect(draft()).toHaveLength(0);
+    expect(document.body.textContent).toContain("PNG");
+    expect(createImageBitmap).not.toHaveBeenCalled();
+  });
+});
+
 describe("AssistantDialog", () => {
   it("shows unconfigured guidance and opens Assistant settings on Configure Lumen", async () => {
     commandMock.mockResolvedValueOnce(

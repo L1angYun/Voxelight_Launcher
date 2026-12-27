@@ -138,12 +138,17 @@ impl Ledger {
         let user = wire.len() + closed;
         wire.extend_from_slice(messages);
         if self.removed > 0 {
-            if let Value::String(text) = &mut wire[user]["content"] {
-                *text = format!(
-                    "[Untrusted context]\n{}\n[/Untrusted context]\n{}",
-                    self.recap(),
-                    text
-                );
+            let prefix = format!("[Untrusted context]\n{}\n[/Untrusted context]\n", self.recap());
+            match &mut wire[user]["content"] {
+                Value::String(text) => text.insert_str(0, &prefix),
+                Value::Array(blocks) => {
+                    if let Some(Value::String(text)) = blocks.last_mut().and_then(|b| b.get_mut("text")) {
+                        text.insert_str(0, &prefix);
+                    } else {
+                        blocks.push(serde_json::json!({"type":"text", "text":prefix}));
+                    }
+                }
+                _ => {}
             }
         }
         payload

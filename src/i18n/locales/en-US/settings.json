@@ -153,6 +153,8 @@
     "willResetConfig": "All launcher settings return to their defaults. Welcome setup will appear again.",
     "willResetAccounts": "All signed-in accounts and encrypted login tokens are removed.",
     "willResetSecrets": "Saved CurseForge key, Lumen API key, and proxy credentials are erased.",
+    "willResetHistory": "Saved Lumen chats and images are erased from this device.",
+    "historyFailed": "The launcher was reset but couldn’t erase saved Lumen chats and images. Try restoring the initial state again.",
     "willResetRegistry": "Instance registrations, download history, and the local MCP server are cleared.",
     "preservedNote": "Your Minecraft game directory, worlds, mods, resource packs, backups, and managed server files on disk are never deleted."
   },

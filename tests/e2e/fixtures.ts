@@ -575,7 +575,7 @@ export async function installLauncherFixture(
       const start = name === "assistant_chat" || name === "assistant_wake";
       if (wake !== (name === "assistant_wake") || (wake && session.turnId)) fail("invalidSession");
       if (start) {
-        if (session.handle || !req.prompt?.trim()) fail("invalidSession");
+        if (session.handle || (!req.prompt?.trim() && !req.images?.length)) fail("invalidSession");
         if (req.afterWake) {
           const source = sessions.get(req.afterWake);
           if (session.turnId || wake || !source?.wake || !source.turnId || source.id !== p.id || source.revision !== p.revision)

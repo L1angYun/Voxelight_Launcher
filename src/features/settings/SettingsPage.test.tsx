@@ -1924,6 +1924,31 @@ describe("section actions", () => {
     expect(row.querySelector("button.vx-learn-more")?.textContent).toBe("Learn more");
   });
 
+  it.each(["success", "reset.credentialsPending", "reset.secretsLocked", "deleteFailed"])(
+    "clears Aurora image history only after a committed launcher reset (%s)", async outcome => {
+      const remove = vi.fn(() => {
+        const request = {} as IDBOpenDBRequest;
+        queueMicrotask(() => request[outcome === "deleteFailed" ? "onerror" : "onsuccess"]?.call(request, new Event("done")));
+        return request;
+      });
+      vi.stubGlobal("indexedDB", { deleteDatabase: remove });
+      onTestFinished(() => { vi.unstubAllGlobals(); });
+      const original = commandMock.getMockImplementation()!;
+      commandMock.mockImplementation(async (name, args) => {
+        if (name === "reset_launcher_state" && outcome.startsWith("reset.")) throw new LauncherError(outcome);
+        if (name === "get_config") return defaults;
+        return original(name, args);
+      });
+      await render();
+      await click("Restore initial state");
+      await act(async () => dialogButton("Restore now").click());
+      await settle();
+      if (outcome === "reset.secretsLocked") expect(remove).not.toHaveBeenCalled();
+      else expect(remove).toHaveBeenCalledWith("voxelight-lumen-images");
+      if (outcome === "deleteFailed") expect(document.body.textContent).toContain("couldn’t erase saved Lumen chats");
+    },
+  );
+
   it("imports a preset and adopts the committed configuration", async () => {
     mocks.open.mockResolvedValue("C:\\SyntheticFixture\\preset.json");
     await render();

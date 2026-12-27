@@ -68,7 +68,7 @@ fn end(reason: &str) -> String {
 
 fn decode(provider: &str, input: &str) -> ResultFrame<Value> {
     let (mut answer, _) = recorder();
-    let mut decoder = Decoder::new(provider, 200, None, &mut answer);
+    let mut decoder = Decoder::new(RequestKind::Text, provider, 200, None, &mut answer);
     for byte in input.as_bytes().chunks(1) {
         decoder.push(byte)?;
     }
@@ -104,6 +104,7 @@ fn answer_precedes_the_last_transport_chunk() {
             }
         });
         let read = read_response(
+            RequestKind::Text,
             response(reqwest::Body::wrap_stream(parts)),
             "openai",
             None,
@@ -225,7 +226,7 @@ fn signed_thinking_and_input_fragments_are_private_and_replayable() {
         json!({"type":"message_stop"}),
     ];
     let (mut answer, events) = recorder();
-    let mut reader = Decoder::new("anthropic", 200, None, &mut answer);
+    let mut reader = Decoder::new(RequestKind::Text, "anthropic", 200, None, &mut answer);
     for frame in frames.chunks(1) {
         reader.push(messages(frame).as_bytes()).unwrap();
     }
@@ -271,6 +272,7 @@ fn cancellation_while_waiting_for_data_stops_publication() {
         })
         .chain(futures_util::stream::pending());
         let read = read_response(
+            RequestKind::Text,
             response(reqwest::Body::wrap_stream(input)),
             "openai",
             None,
@@ -299,6 +301,7 @@ fn ordinary_json_fallback_and_unrequested_streams_stay_buffered() {
         let (mut answer, events) = recorder();
         let json = json!({"choices":[{"message":{"content":"Aurora"}}]});
         let Body::Buffered(bytes) = read_response(
+            RequestKind::Text,
             response(format!(" \n {json}")),
             "openai",
             None,
@@ -310,7 +313,7 @@ fn ordinary_json_fallback_and_unrequested_streams_stay_buffered() {
         };
         assert_eq!(serde_json::from_slice::<Value>(&bytes).unwrap(), json);
         let sse = delta(json!({"content":"Aurora"})) + &end("stop");
-        let Body::Buffered(bytes) = read_response(response(sse.clone()), "openai", None, None)
+        let Body::Buffered(bytes) = read_response(RequestKind::Text, response(sse.clone()), "openai", None, None)
             .await
             .unwrap()
         else {
@@ -379,6 +382,7 @@ fn response_limit_counts_all_stream_bytes_including_comments() {
         let chunks =
             futures_util::stream::iter([padding, b"\n\n".to_vec()].map(Ok::<_, std::io::Error>));
         let result = read_response(
+            RequestKind::Text,
             response(reqwest::Body::wrap_stream(chunks)),
             "openai",
             None,
@@ -425,7 +429,7 @@ fn no_private_text_in_snapshots_or_final_answer() {
     let (mut answer, events) = recorder();
     let profile = profile("deepseek");
     let key = Some("AuroraExample");
-    let mut decoder = Decoder::new("openai", 200, key, &mut answer);
+    let mut decoder = Decoder::new(RequestKind::Text, "openai", 200, key, &mut answer);
     let pieces = [
         "<th",
         "ink>hidden",
@@ -452,7 +456,7 @@ fn no_private_text_in_snapshots_or_final_answer() {
     assert_eq!(log[1]["text"], "Visible [redacted]");
     drop(log);
 
-    let mut decoder = Decoder::new("openai", 200, None, &mut answer);
+    let mut decoder = Decoder::new(RequestKind::Text, "openai", 200, None, &mut answer);
     for piece in ["Public<", "｜｜DS", "ML｜｜ calls>", "private"] {
         decoder
             .push(delta(json!({"content":piece})).as_bytes())
@@ -510,6 +514,7 @@ fn transport_failure_and_invalid_utf8_never_become_partial_success() {
             Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
         ]);
         let result = read_response(
+            RequestKind::Text,
             response(reqwest::Body::wrap_stream(chunks)),
             "openai",
             None,
@@ -519,7 +524,7 @@ fn transport_failure_and_invalid_utf8_never_become_partial_success() {
         assert!(result.is_err());
         let bytes = b"data: \xff\n\ndata: [DONE]\n\n".to_vec();
         assert!(
-            read_response(response(bytes), "openai", None, Some(&mut answer))
+            read_response(RequestKind::Text, response(bytes), "openai", None, Some(&mut answer))
                 .await
                 .is_err()
         );
@@ -537,12 +542,12 @@ fn http_errors_and_oversized_headers_never_preview_the_body() {
                 .body(source.clone())
                 .unwrap();
             assert!(matches!(
-                read_response(failed.into(), "openai", None, Some(&mut answer)).await,
+                read_response(RequestKind::Text, failed.into(), "openai", None, Some(&mut answer)).await,
                 Ok(Body::Buffered(_))
             ));
         }
         let body = response(vec![b' '; MAX_RESPONSE_BYTES + 1]);
-        assert!(read_response(body, "openai", None, Some(&mut answer))
+        assert!(read_response(RequestKind::Text, body, "openai", None, Some(&mut answer))
             .await
             .is_err());
         assert!(events.lock().unwrap().is_empty());
@@ -594,6 +599,7 @@ fn root_turn_requests_streaming_on_both_routes() {
             &mut turn,
             approval::issued(),
             Some("stream".into()),
+            vec![],
         )).unwrap();
         server.join().unwrap();
         assert_eq!(response.reply, "Aurora ready");

@@ -5,6 +5,8 @@ import { Download, KeyRound, RotateCcw, ShieldCheck, Upload } from "lucide-react
 import { command, type Config } from "../../lib/launcher";
 import { normalizeError } from "../../lib/errors";
 import { useLeaveGuard, useSharedSave } from "../../app/leaveGuard";
+import { clearImageHistory } from "../assistant/imageHistory";
+import { useToast } from "../../components/ui/ToastProvider";
 import { Button } from "../../components/ui/Button";
 import { Dialog } from "../../components/ui/Dialog";
 import { ICON } from "../../design/icons";
@@ -14,6 +16,7 @@ import type { SettingsSectionProps } from "./types";
 export function GeneralSettings({ config, onChange, onPersisted, onError, onNotice }: SettingsSectionProps) {
   const { t } = useTranslation();
   const lumen = useLumen();
+  const { notify } = useToast();
   const keyHintId = useId();
   const keyInputId = useId();
   const [key, setKey] = useState("");
@@ -210,15 +213,23 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
                     await onPersisted(fresh);
                     setConfirmResetOpen(false);
                   };
+                  const eraseChats = () => clearImageHistory().then(() => true, () => {
+                    // Keep the separate account cleanup notice visible too.
+                    notify({ kind: "error", message: t("settings:resetLauncher.historyFailed") });
+                    return false;
+                  });
                   try {
-                    await adoptReset(await command<Config>("reset_launcher_state"));
-                    onNotice("launcherReset");
+                    const fresh = await command<Config>("reset_launcher_state");
+                    const erased = await eraseChats();
+                    await adoptReset(fresh);
+                    if (erased) onNotice("launcherReset");
                   } catch (cause) {
                     // This code means the reset already committed and only an
                     // account token is left for the next start. The form must
                     // take the committed config, or a later save would write
                     // the old one back over the reset.
                     if (normalizeError(cause).code === "reset.credentialsPending") {
+                      await eraseChats();
                       try {
                         await adoptReset(await command<Config>("get_config"));
                       } catch {
@@ -243,6 +254,7 @@ export function GeneralSettings({ config, onChange, onPersisted, onError, onNoti
               <li>{t("settings:resetLauncher.willResetAccounts")}</li>
               <li>{t("settings:resetLauncher.willResetSecrets")}</li>
               <li>{t("settings:resetLauncher.willResetRegistry")}</li>
+              <li>{t("settings:resetLauncher.willResetHistory")}</li>
             </ul>
             <p className="vx-reset-confirm__safe">{t("settings:resetLauncher.preservedNote")}</p>
           </div>
