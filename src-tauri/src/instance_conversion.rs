@@ -356,6 +356,13 @@ pub(crate) fn apply_conversion_journal(
             record.name = journal.name.clone();
         }
         record.game_directory = crate::storage::display_profile_path(&target);
+        if let Some(directory) = data.session_files.get_mut(&record.id)
+            .and_then(|session| session.directory.as_mut())
+        {
+            if crate::models::same_game_folder_path(directory, &journal.source) {
+                directory.clone_from(&record.game_directory);
+            }
+        }
         record.isolated = true;
         record.loader = journal.loader.clone();
         record.loader_version = journal.loader_version.clone();

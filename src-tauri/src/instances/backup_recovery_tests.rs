@@ -5523,3 +5523,36 @@ fn a_pack_update_without_room_for_its_copy_leaves_nothing_behind() {
         stage_pack_update_using(&state, &registered, 900 * MIB, &|_| Some(1000 * MIB)).unwrap();
     });
 }
+
+#[test]
+fn aurora_review_conversion_follows_moved_evidence() {
+    for recover in [false, true] {
+        let (_holder, root, source, state) = conversion_fixture("aurora", "1.21.1");
+        let target = root.join("versions/Aurora");
+        state.update(|data| {
+            data.instances[0].last_played = Some((chrono::Utc::now() - chrono::Duration::minutes(1)).to_rfc3339());
+            data.session_files.entry("aurora".into()).or_default().directory = Some(source.display().to_string());
+            Ok(())
+        }).unwrap();
+        fs::create_dir_all(source.join("logs")).unwrap();
+        fs::create_dir_all(source.join("crash-reports")).unwrap();
+        fs::write(source.join("logs/latest.log"), "Aurora log").unwrap();
+        fs::write(source.join("crash-reports/report.txt"), "Aurora crash").unwrap();
+        let state = Arc::new(state);
+        let worker = state.clone();
+        if recover {
+            crate::instance_profiles::write_instance_profile(&state, &root, "Aurora", "1.21.1", "1.21.1", "vanilla").unwrap();
+            fs::rename(source.join("logs"), target.join("logs")).unwrap();
+            let mut journal = conversion_journal("aurora", &source, &target, "Aurora", "moving");
+            journal.validated = true;
+            write_conversion_journal(&state, &journal).unwrap();
+            blocking(&runtime(), move || recover_conversion_inner(&worker, "aurora")).unwrap();
+        } else {
+            blocking(&runtime(), move || convert_managed_instance_inner(&worker, "aurora", Some("Aurora"))).unwrap();
+        }
+        let log = crate::processes::read_game_log_inner(&state, "Aurora", Some("aurora")).unwrap();
+        let diagnosis = crate::processes::diagnose_instance_inner(&state, "Aurora".into(), Some("aurora".into())).unwrap();
+        assert!(log.path.is_some(), "lost converted log, recovery={recover}");
+        assert!(diagnosis.excerpt.contains("Aurora crash"));
+    }
+}
