@@ -278,6 +278,7 @@ pub(crate) fn scan_folders_once(
                     let path = safe_join(&directory, &format!("{name}.json"))?;
                     let bytes = crate::storage::read_local_profile(&path, &name)?;
                     if crate::storage::sha256_bytes(&bytes) == expected {
+                        record.created_at = now.to_rfc3339();
                         record.hidden = false;
                         record.isolated = true;
                         set_version_directory(record, &crate::storage::display_profile_path(&directory));

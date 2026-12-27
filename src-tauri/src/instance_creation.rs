@@ -196,6 +196,8 @@ where
                 data.pending_named_isolations.remove(&existing.id);
                 existing.hidden = false;
                 existing.folder_missing_since = None;
+                // A retry for the previous files must not follow a reused folder ID.
+                existing.created_at = chrono::Utc::now().to_rfc3339();
                 existing.version_id.clone_from(&name);
                 crate::instance_records::set_version_directory(existing, &crate::storage::display_profile_path(&directory));
                 existing.isolated = true;

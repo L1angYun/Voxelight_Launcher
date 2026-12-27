@@ -197,13 +197,13 @@ pub(crate) fn write_instance_profile(
     if directory.try_exists().map_err(|error| error.to_string())? {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
-    // A retained Shared record overrides the normal directory heuristic. Save
-    // the intended isolation with the ownership proof before the rename.
+    // A scan after an interrupted registration must recognize the replacement
+    // even if the retained instance was already isolated.
     let key = crate::loader_switch::owned_profile_key(&safe_join(&directory, &format!("{name}.json"))?);
     let hash = crate::storage::sha256_bytes(&bytes);
     let pending = state.update(|data| {
         let retained = data.instances.iter().find(|item| {
-            !item.isolated && crate::models::matches_version_folder(item, &root.to_string_lossy(), name)
+            crate::models::matches_version_folder(item, &root.to_string_lossy(), name)
         }).map(|item| item.id.clone());
         if let Some(id) = &retained {
             data.pending_named_isolations.insert(id.clone(), hash.clone());

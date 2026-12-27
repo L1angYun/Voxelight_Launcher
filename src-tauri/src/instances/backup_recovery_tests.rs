@@ -5920,10 +5920,21 @@ fn aurora_review1_rejects_colliding_ids_before_saving_either_root() {
 
 #[test]
 fn aurora_review2_recreated_name_survives_restart_as_isolated() {
+    aurora_interrupted_recreation(false);
+}
+
+#[test]
+fn aurora_interrupted_create_replaces_the_isolated_registration() {
+    aurora_interrupted_recreation(true);
+}
+
+fn aurora_interrupted_recreation(isolated: bool) {
     let (_holder, state, pack) = named_pack_fixture();
     let root = Path::new(&pack.game_folder);
     fs::create_dir_all(root.join("saves/Aurora")).unwrap();
-    crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false).unwrap();
+    if !isolated {
+        crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false).unwrap();
+    }
     fs::rename(&pack.game_directory, root.join("removed")).unwrap();
     sync_version_instances(&state).unwrap();
     assert!(current(&state, &pack.id).folder_missing_since.is_some());
@@ -5936,6 +5947,7 @@ fn aurora_review2_recreated_name_survives_restart_as_isolated() {
     sync_version_instances(&state).unwrap();
     let recovered = current(&state, &pack.id);
     assert!(recovered.isolated);
+    assert_ne!(recovered.created_at, pack.created_at);
     assert_eq!(Path::new(&recovered.game_directory), Path::new(&pack.game_directory));
     crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false).unwrap();
     sync_version_instances(&state).unwrap();

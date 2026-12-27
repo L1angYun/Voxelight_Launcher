@@ -51,7 +51,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - When you undo a Modrinth update, the launcher checks which library versions the older mod requires or rules out. You can undo related updates together.
 - Cancelling a batch before installation leaves all selected files unchanged. Once installation starts, Downloads shows the result even if you press Cancel.
 - After restoring an instance backup, you can finish undoing the first mod installed into an empty folder.
-- Retrying a failed install now stops before touching a replacement instance or a different game folder. If the original destination was never saved, choose it again to start a new install.
+- Retrying a failed install now stops if the game folder changed or you created a new instance with the same name. If the original destination was never saved, choose it again to start a new install.
 - Toggling a world data pack now keeps any ZIP or manifest that appears while the launcher waits for a file to unlock.
 - Undo stops if the resource folder changes during its checks. If a file lock prevents the launcher from putting your files back, you can finish recovery after it unlocks.
 - Clear history now removes interrupted tasks you already retried, along with local imports and Java installations that cannot be retried.
