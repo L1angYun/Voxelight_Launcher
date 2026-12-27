@@ -394,10 +394,12 @@ function AssistantDeck(props: AssistantDialogProps & { history: History }) {
         })}
       </div>
     </Dialog>
-    {preview && <Dialog open={open && viewing} title={preview.label} className="vx-lumen-preview"
+    {/* Keep the dialog mounted so delayed image cleanup cannot restore
+        focus a second time after the user has moved to another control. */}
+    <Dialog open={open && viewing} title={preview?.label ?? ""} className="vx-lumen-preview"
       glide={false} onOpenChange={setViewing}>
-      <img src={preview.url} alt={preview.label} />
-    </Dialog>}
+      {preview && <img src={preview.url} alt={preview.label} />}
+    </Dialog>
   </>);
 }
 

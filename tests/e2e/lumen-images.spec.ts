@@ -81,6 +81,8 @@ for (const theme of ["dark", "light"] as const) {
     await expect(view).toBeFocused();
     await dialog.getByRole("button", { name: "Remove image 2" }).press("Enter");
     await expect(images).toHaveCount(1);
+    // Delayed preview cleanup must not steal focus back from the composer.
+    await expect(page.locator(".vx-lumen-preview img")).toHaveCount(0);
     await expect(field).toBeFocused();
     await field.press("Enter");
     await expect(page.locator("body")).toHaveAttribute("data-sent-images", "1");
@@ -129,6 +131,10 @@ for (const theme of ["dark", "light"] as const) {
       input.dispatchEvent(new ClipboardEvent("paste", { bubbles: true, cancelable: true, clipboardData: data }));
     });
     await expect(images).toHaveCount(2);
+    await view.click();
+    await expect.poll(() => preview.locator("img").evaluate(el => Math.min(el.clientWidth, el.clientHeight))).toBeGreaterThan(64);
+    await page.keyboard.press("Escape");
+    await expect(preview).not.toBeVisible();
     await field.fill("Aurora");
     await field.press("Enter");
     await expect(page.locator("body")).toHaveAttribute("data-sent-images", "2");
