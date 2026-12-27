@@ -37,6 +37,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - If Windows blocks cleanup after an update, retry cleanup in Update history without reinstalling or undoing anything.
 - Installing a launcher update waits for saves and pauses editing until the handoff succeeds or fails.
 - Closing waits for server bookmarks, world backups and imports. If a save takes too long, the launcher stays open.
+- When several games are running, closing the launcher waits for each game’s final log lines. You can try closing again after a temporary logging problem clears.
 - Busy games write logs in batches. When a game crashes, the launcher waits for its final lines before showing the crash report.
 - Copied crash logs say when output is incomplete and how many lines the launcher skipped. An open analysis refreshes when the game exits.
 - Closing as a game ends preserves your play time even if Windows temporarily locks the game record.

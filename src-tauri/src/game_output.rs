@@ -68,6 +68,8 @@ struct Pending {
     exiting: bool,
     discard: bool,
     status: OutputStatus,
+    delivery_failed: bool,
+    page_unconfirmed: bool,
     generation: u64,
     probes: Vec<Option<(u64, Option<Waker>)>>,
 }
@@ -255,6 +257,8 @@ impl GameLogs {
                 let mut p = queue.pending.lock().unwrap_or_else(|e| e.into_inner());
                 p.status.file_failed |= failed;
                 p.status.page_failed |= !sent;
+                p.delivery_failed = failed || !sent;
+                p.page_unconfirmed = !sent;
                 p.processed = through;
                 queue.changed.notify_all();
             }
@@ -279,47 +283,73 @@ impl GameLogs {
     }
 
     pub(crate) fn flush(&self) -> bool {
-        let queues: Vec<_> = self
-            .0
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .iter()
-            .filter_map(Weak::upgrade)
-            .collect();
         let deadline = Instant::now() + Duration::from_secs(5);
-        queues.iter().all(|queue| queue.flush(deadline))
+        loop {
+            let queues: Vec<_> = self.0.lock().unwrap_or_else(|e| e.into_inner())
+                .iter().filter_map(Weak::upgrade).collect();
+            // Wake every reader and watcher before waiting on any one game.
+            let requests: Vec<_> = queues.iter().map(|queue| queue.probe()).collect();
+            for (queue, &(generation, _)) in queues.iter().zip(&requests) {
+                let pending = queue.pending.lock().unwrap_or_else(|e| e.into_inner());
+                let (p, _) = queue.changed.wait_timeout_while(
+                    pending, deadline.saturating_duration_since(Instant::now()), |p| p.busy(generation),
+                ).unwrap_or_else(|e| e.into_inner());
+                if p.busy(generation) || p.delivery_failed {
+                    return false;
+                }
+            }
+
+            // Inspect one consistent snapshot. A later receipt may have given
+            // an earlier game time to exit or print more. Probe again after
+            // such a change, including any registrations during the wait.
+            let active = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let states: Vec<_> = queues.iter().map(|q| q.pending.lock().unwrap_or_else(|e| e.into_inner())).collect();
+            if states.iter().any(|p| p.delivery_failed) {
+                return false;
+            }
+            // Our strong references keep every original queue registered.
+            if active.iter().filter(|q| q.strong_count() != 0).count() == queues.len()
+                && states.iter().zip(&requests).all(|(p, &(generation, received))| {
+                    !p.busy(generation) && p.received == received
+                })
+            {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+        }
+    }
+}
+
+impl Pending {
+    fn busy(&self, generation: u64) -> bool {
+        self.exiting || self.processed != self.received
+            || self.probes.iter().flatten().any(|(observed, _)| *observed < generation)
     }
 }
 
 impl Queue {
-    fn flush(&self, deadline: Instant) -> bool {
+    fn probe(&self) -> (u64, u64) {
         let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
+        // A quiet game has no new batch to demonstrate recovery. Confirm a
+        // warning on both outputs without duplicating a partial disk append.
+        if p.delivery_failed && !p.closed && p.received == p.processed {
+            let warning = self.event("warn", "Some earlier game output could not be confirmed.".into());
+            p.bytes += warning.message.len();
+            p.lines.push_back(warning);
+            p.received += 1;
+        }
         p.generation += 1;
-        let request = p.generation;
+        p.flush_through = p.received;
+        self.wake.notify_one();
+        let request = (p.generation, p.received);
         let wakers: Vec<_> = p.probes.iter().flatten().filter_map(|(_, w)| w.clone()).collect();
         drop(p);
         for waker in wakers {
             waker.wake();
         }
-        let p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        let busy = |p: &Pending| p.exiting || p.probes.iter().flatten().any(|(n, _)| *n < request);
-        let (mut p, _) = self
-            .changed
-            .wait_timeout_while(p, deadline.saturating_duration_since(Instant::now()), |p| busy(p))
-            .unwrap_or_else(|e| e.into_inner());
-        if busy(&p) {
-            return false;
-        }
-        let target = p.received;
-        p.flush_through = target;
-        self.wake.notify_one();
-        let (p, _) = self
-            .changed
-            .wait_timeout_while(p, deadline.saturating_duration_since(Instant::now()), |p| {
-                p.exiting || p.processed < target
-            })
-            .unwrap_or_else(|e| e.into_inner());
-        !p.exiting && p.processed >= target && !p.status.file_failed && !p.status.page_failed
+        request
     }
 
     fn acknowledge(&self, sequence: u64) {
@@ -339,22 +369,20 @@ impl Queue {
         let sequence = batch.sequence;
         let mut p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
         p.awaiting = Some(sequence);
-        // Once a gap is known, keep forwarding without accumulating a fresh
-        // timeout per queued batch. Always confirm the last batch and discard.
-        let confirm = !p.status.page_failed || batch.discard || p.lines.is_empty();
+        // Even with a backlog after an outage, wait for each receipt.
+        // Bound the extra delay while the window remains unresponsive.
+        let backlogged = p.page_unconfirmed && !batch.discard && !p.lines.is_empty();
+        let timeout = if backlogged { Duration::from_millis(25) } else { ACK_TIMEOUT };
         drop(p);
         for _ in 0..3 {
             if emit(batch).is_err() {
                 std::thread::sleep(Duration::from_millis(25));
                 continue;
             }
-            if !confirm {
-                return false;
-            }
             let p = self.pending.lock().unwrap_or_else(|e| e.into_inner());
             let (p, _) = self
                 .changed
-                .wait_timeout_while(p, ACK_TIMEOUT, |p| p.awaiting.is_some())
+                .wait_timeout_while(p, timeout, |p| p.awaiting.is_some())
                 .unwrap_or_else(|e| e.into_inner());
             if p.awaiting.is_none() {
                 return true;
@@ -522,6 +550,82 @@ mod tests {
         let file = std::fs::read_to_string(dir.path().join("launcher-current.log")).unwrap();
         assert!(file.contains(&lines[0].message));
         assert_eq!(file.lines().count(), MAX_LINES + 2);
+    }
+
+    #[test]
+    fn aurora_close_rechecks_the_first_game_after_the_second_games_receipt() {
+        let dir = directory();
+        let logs = GameLogs::default();
+        let (a, first) = logs.start("Aurora A", dir.path().into(), |_| Ok(()));
+        let (sent, pages) = mpsc::channel();
+        let (b, second) = logs.start_with_ack("Aurora B", dir.path().into(), move |batch| {
+            sent.send(batch.sequence).unwrap();
+            Ok(())
+        });
+        let watcher = b.probe();
+        b.push("game", "Aurora B");
+        let closing = logs.clone();
+        let (done, finished) = mpsc::channel();
+        let close = std::thread::spawn(move || done.send(closing.flush()).unwrap());
+        let sequence = pages.recv_timeout(Duration::from_secs(5)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while b.0.pending.lock().unwrap().generation == 0 {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let finalizing = a.exiting();
+        a.push("game", "Aurora A final");
+        drop(a);
+        drop(watcher);
+        logs.acknowledge(Receipt { game_id: "Aurora B".into(), sequence });
+        let early = finished.recv_timeout(Duration::from_millis(100));
+        tauri::async_runtime::block_on(first).unwrap();
+        drop(finalizing);
+        drop(b);
+        tauri::async_runtime::block_on(second).unwrap();
+        assert!(early.is_err(), "close missed the first game's exit");
+        assert!(finished.recv_timeout(Duration::from_secs(5)).unwrap());
+        close.join().unwrap();
+    }
+
+    #[test]
+    fn aurora_idle_game_can_confirm_delivery_on_the_next_close() {
+        let dir = directory();
+        let logs = GameLogs::default();
+        let mut attempts = 0;
+        let (input, writer) = logs.start("Aurora", dir.path().into(), move |_| {
+            attempts += 1;
+            if attempts <= 3 { Err("offline".into()) } else { Ok(()) }
+        });
+        input.push("game", "Aurora");
+        assert!(!logs.flush());
+        let recovered = logs.flush();
+        drop(input);
+        assert!(tauri::async_runtime::block_on(writer).unwrap().page_failed);
+        assert!(recovered);
+    }
+
+    #[test]
+    fn aurora_delivery_recovers_without_erasing_earlier_disk_and_page_warnings() {
+        let dir = directory();
+        let path = dir.path().join("launcher-current.log");
+        std::fs::create_dir(&path).unwrap();
+        let logs = GameLogs::default();
+        let page = logs.clone();
+        let (input, writer) = logs.start_with_ack("Aurora", dir.path().into(), move |batch| {
+            if batch.sequence == 1 { return Err("Aurora offline".into()); }
+            page.acknowledge(Receipt { game_id: batch.game_id.into(), sequence: batch.sequence });
+            Ok(())
+        });
+        input.push("game", "Aurora offline");
+        assert!(!logs.flush());
+        std::fs::remove_dir(&path).unwrap();
+        input.push("game", "Aurora restored");
+        let recovered = logs.flush();
+        drop(input);
+        let status = tauri::async_runtime::block_on(writer).unwrap();
+        assert!(status.file_failed && status.page_failed);
+        assert!(recovered);
     }
 
     #[test]
