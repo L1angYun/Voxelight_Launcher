@@ -1680,7 +1680,7 @@ fn aurora_download_commands_leave_journal_waits_to_blocking_workers() {
 
 #[test]
 fn aurora_nested_installs_cannot_finish_loader_or_pack_progress() {
-    for kind in ["loader", "modpack", "modpack-update"] {
+    for kind in ["loader", "modpack", "modpack-update", "launcher-import"] {
         let control = DownloadControl::default();
         let task = control.begin(kind, "Aurora", "Aurora").unwrap();
         let event = control.record_progress(ProgressEvent {

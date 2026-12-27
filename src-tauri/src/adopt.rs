@@ -1437,9 +1437,7 @@ pub(crate) async fn import_launcher_source_inner(
     } else {
         desired.clone()
     };
-    let folder = crate::instance_profiles::unique_version_folder_name(&root, &folder_base, &game_version);
-    crate::instance_profiles::require_non_official_folder_name(state, &config, &folder)?;
-    crate::instance_guards::require_version_available(state, &root, &folder)?;
+    let folder = crate::modpacks::import_folder_name(state, &config, &root, &folder_base, &game_version)?;
     let final_dir = safe_join(&versions, &folder)?;
     if final_dir.exists() {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());

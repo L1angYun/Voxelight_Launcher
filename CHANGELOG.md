@@ -31,6 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Imported packs stay visible in the Library when another instance still refers to a missing loader folder with the same name.
 - If the launcher closes while replacing Java, it restores the previous runtime on the next start when the replacement is missing.
 - Reinstalling OptiFine keeps the files other instances need, even if the installer produces different files for the same edition.
+- Copies from other launchers avoid names still used by missing instances or loader folders. Downloads waits for the copy to finish before showing completion.
 - An interrupted pack import no longer picks up shared worlds and mods from a missing instance with the same name.
 - Installing a loader no longer replaces an imported pack’s version settings when their folder names match, even after you move the pack to another game folder.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.

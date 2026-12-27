@@ -1393,7 +1393,7 @@ impl DownloadControl {
             // These tasks still have a profile or an instance to publish.
             // Only finish_with_target can mark the enclosing task complete.
             if progress.stage == "complete"
-                && matches!(job.kind.as_str(), "loader" | "modpack" | "modpack-update" | "instance-create")
+                && matches!(job.kind.as_str(), "loader" | "modpack" | "modpack-update" | "instance-create" | "launcher-import")
             {
                 return None;
             }

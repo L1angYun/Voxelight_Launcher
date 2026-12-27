@@ -345,7 +345,7 @@ fn publish_stage(
 /// The folder name an import will receive. It must check the real
 /// `<game folder>/versions/` (not `versions/versions/`), so importing the same
 /// pack twice yields `<name>-2`.
-fn import_folder_name(
+pub(crate) fn import_folder_name(
     state: &LauncherState,
     config: &crate::models::Config,
     root: &Path,

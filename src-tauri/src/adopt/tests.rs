@@ -1482,3 +1482,38 @@ fn scan_and_import_commands_are_bounded_and_hold_the_operation_lock() {
     let second_space = body.rfind("require_import_space").expect("space is measured again");
     assert!(second_space > install, "free space is measured after the install");
 }
+
+#[test]
+fn aurora_interrupted_launcher_copy_avoids_shared_settings_and_missing_parents() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = game_state(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let game = PathBuf::from(&config.game_directory);
+    let source = prism_instance(holder.path(), true);
+    let mut old = crate::instance_scan::build_version_instance(
+        "Aurora", "Aurora", &game, &config.game_directory, "vanilla", "",
+    ).unwrap();
+    old.hidden = true;
+    old.isolated = false;
+    old.folder_missing_since = Some(chrono::Utc::now().to_rfc3339());
+    let mut child = old.clone();
+    child.kind = "managed".into();
+    child.id = "Aurora-child".into();
+    child.hidden = false;
+    child.folder_missing_since = None;
+    child.derived_from = Some("Aurora-2".into());
+    state.update(|data| { data.instances.extend([old, child]); Ok(()) }).unwrap();
+    let before = state.snapshot().unwrap().instances;
+    install_fabric(&game);
+    block_on(import_launcher_source_inner(
+        None, &state, &source, Some("Aurora".into()), None, None, None,
+    )).unwrap();
+    // Model the state after publication but before registration reached disk.
+    state.update(|data| { data.instances = before; Ok(()) }).unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
+    let data = state.snapshot().unwrap();
+    let copy = data.instances.iter().find(|item| item.version_id == "Aurora-3").expect("fresh folder");
+    assert!(copy.isolated && !copy.hidden);
+    assert_eq!(Path::new(&copy.game_directory), game.join("versions/Aurora-3"));
+    assert!(Path::new(&copy.game_directory).join("mods/sodium.jar").is_file());
+}
