@@ -409,6 +409,33 @@ describe("Aurora Discover filters", () => {
     expect([...document.querySelectorAll('[role="option"]')].map(item => item.textContent)).toEqual(["Downloads", "Name"]);
   });
 
+  it("does not offer to remove version filters that never applied to modpacks", async () => {
+    searchMock.mockResolvedValue(searchPage([]));
+    await render(true, "en-US");
+    await act(async () => container.querySelector<HTMLButtonElement>("#discover-type-modpack")!.click());
+    const results = container.querySelector(".vx-discover-results")!;
+    expect(results.textContent).toContain("No resources found");
+    expect(results.textContent).not.toContain("Show every version and loader");
+    await act(async () => container.querySelector<HTMLButtonElement>("#discover-type-mod")!.click());
+    await act(async () => match().click());
+    await act(async () => container.querySelector<HTMLButtonElement>("#discover-type-modpack")!.click());
+    expect(results.textContent).not.toContain("Clear filters");
+  });
+
+  it("offers the next page after CurseForge skips a whole page for a vanilla Aurora target", async () => {
+    searchMock.mockResolvedValue(searchPage([], 40, 20));
+    await render(true, "en-US");
+    await chooseCurseForge();
+    expect(container.textContent).not.toContain("This instance has no mod loader");
+    expect(container.textContent).not.toContain("No resources found");
+    searchMock.mockResolvedValue(searchPage([project], 40, 40));
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-discover-load-more button")!.click());
+    expect(searchMock).toHaveBeenLastCalledWith("search_curseforge", expect.objectContaining({
+      offset: 20, gameVersion: "1.21.1", loader: undefined,
+    }));
+    expect(container.querySelector('[data-project-id="sodium"]')).not.toBeNull();
+  });
+
   it("shows 26.4.1 on the rows when the version folder still uses 1.20.4", async () => {
     mockLauncher.selectedInstance = undefined;
     mockLauncher.selectedVersionId = "fabric-1.20.4";

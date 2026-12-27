@@ -167,10 +167,13 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   // `get_resource_context` resolves to a context or rejects; a missing answer
   // still leaves the browsing UI usable instead of dereferencing nothing.
   const vanillaTarget = resourceType === "mod" && context != null && !modLoader(context.loader);
-  const emptyFavorites = favoritesOnly && !saved?.length;
+  // A page of skipped hits is not the end of the source's results.
+  const empty = !loading && !error && !resources.length && !hasMore;
+  const emptyFavorites = empty && favoritesOnly && !saved?.length;
+  const filtered = Boolean(filters?.gameVersion || filters?.loader);
   // Matching a vanilla instance can find no mods at all: the empty state says
   // why and how to go on, instead of "nothing found" beside a loader notice.
-  const vanillaEmpty = !favoritesOnly && vanillaTarget && matchInstance && !loading && !error && resources.length === 0;
+  const vanillaEmpty = empty && !favoritesOnly && vanillaTarget && matchInstance;
   const headingActions = (
     <div className="vx-discover-heading__actions">
       {vanillaTarget && !vanillaEmpty ? <Notice className="vx-discover-vanilla" tone="info" live="off">{t("discover:vanillaNotice")}</Notice> : null}
@@ -381,16 +384,16 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
             action={boundInstance ? undefined : <div className="vx-action-row">
               <Button variant="secondary" size="sm" onClick={clearFilters}>{t("discover:vanillaEmpty.browseAll")}</Button>
             </div>} /> : null}
-          {emptyFavorites && !loading && !error && !resources.length ? <EmptyState graphic="blueprint"
+          {emptyFavorites ? <EmptyState graphic="blueprint"
             title={t("discover:queue.noFavorites")} description={t("discover:queue.favoritesHint")}
             action={<Button size="sm" onClick={() => setFavoritesOnly(false)}>{t("discover:queue.browse")}</Button>} /> : null}
-          {!emptyFavorites && !vanillaEmpty && !loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint"
+          {empty && !emptyFavorites && !vanillaEmpty ? <EmptyState graphic="blueprint"
             title={trimmedQuery ? t("discover:noResultsFor", { query: trimmedQuery }) : t("discover:noResults")}
             description={trimmedQuery ? t("discover:noResultsDescriptionQuery") : t("discover:noResultsDescription")}
             action={<div className="vx-action-row">
-              {trimmedQuery || gameVersion || loader
-                ? <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSearch(""); clearFilters(); }}>{t("discover:clearFilters")}</Button>
-                : matchInstance && !boundInstance
+              {trimmedQuery || (filtered && !matchInstance)
+                ? <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSearch(""); if (resourceType !== "modpack") clearFilters(); }}>{t("discover:clearFilters")}</Button>
+                : filtered && matchInstance && !boundInstance
                   ? <Button variant="secondary" size="sm" onClick={clearFilters}>{t("discover:noResultsUnmatch")}</Button>
                   : null}
               {!favoritesOnly && onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openDownloadSettings")}</Button> : null}
@@ -422,7 +425,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
             </SectionPanel>
           </LoadingSwap>
           {/* A page whose projects were all filtered out still has a next one. */}
-          {resources.length || (hasMore && !loading && !vanillaEmpty) ? (
+          {resources.length || (hasMore && !loading) ? (
             <div className="vx-discover-load-more">
               {hasMore ? <Button variant="secondary" onClick={() => void loadMore()} disabled={loadingMore}>
                 {loadingMore ? t("common:status.loading") : t("discover:loadMore", { count: DISCOVER_PAGE_SIZE })}
