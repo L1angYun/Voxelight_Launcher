@@ -1920,3 +1920,27 @@ fn aurora_interrupted_spawn_blocks_server_restart_and_reset() {
     drop(state);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[cfg(windows)]
+#[test]
+fn aurora_shutdown_waits_for_a_busy_console_before_sending_stop() {
+    run(async {
+        let registry = Arc::new(ServerRegistry::default());
+        let dir = fixture_directory();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "if ([Console]::ReadLine() -eq 'stop') { exit 0 } else { exit 1 }"]);
+        registry.spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25570), command, None, || Ok(())).unwrap();
+        let entry = registry.process(&id).unwrap().unwrap();
+        let busy = entry.stdin.lock().await;
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(5300)).await;
+            drop(busy);
+        };
+        let (done, _) = futures_util::future::join(registry.shutdown(FORCE_STOP_RESERVE + Duration::from_secs(10)), release).await;
+        assert!(done);
+        assert_eq!(*entry.exit_code.lock().unwrap(), Some(0));
+        cleanup(&dir);
+    });
+}

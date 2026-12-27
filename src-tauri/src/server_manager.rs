@@ -477,10 +477,20 @@ impl ServerRegistry {
             }
         };
         let grace = deadline - FORCE_STOP_RESERVE.min(budget);
-        if tokio::time::timeout_at(grace, async {
-            futures_util::future::join_all(ids.iter().map(|id| self.stop(id, false, &None, None))).await;
-            wait().await;
-        }).await.is_err() {
+        // Keep our place in the stdin queue for the entire grace period. Once
+        // writing starts a timeout is ambiguous, so never send a second stop.
+        futures_util::future::join_all(ids.iter().map(|id| async move {
+            let result = tokio::time::timeout_at(grace, self.write_console(id, "stop", None)).await;
+            if let Ok(Some(entry)) = self.process(id) {
+                if !entry.alive.load(Ordering::SeqCst) { return; }
+                match result {
+                    Ok(Ok(())) => { entry.transition_status("stopping"); }
+                    Ok(Err(error)) => eprintln!("[voxelight/server] graceful stop failed for {id}: {error}"),
+                    Err(_) => eprintln!("[voxelight/server] graceful stop timed out for {id}"),
+                }
+            }
+        })).await;
+        if tokio::time::timeout_at(grace, wait()).await.is_err() {
             for id in &ids {
                 if let Err(error) = self.stop(id, true, &None, None).await {
                     if self.running(id) {
@@ -794,44 +804,44 @@ impl ServerRegistry {
         }
     }
     async fn write_command(&self, id: &str, command: &str, turn: Option<&crate::turn_signal::Signal>) -> Result<(), String> {
+        tokio::time::timeout(Duration::from_secs(5), self.write_console(id, command, turn))
+            .await.map_err(|_| CONSOLE_TIMEOUT)?
+    }
+    async fn write_console(&self, id: &str, command: &str, turn: Option<&crate::turn_signal::Signal>) -> Result<(), String> {
         let command = validate_console_command(command)?;
         let entry = self
             .process(id)?
             .filter(|entry| entry.alive.load(Ordering::SeqCst))
             .ok_or("此服务端未由当前启动器运行，无法发送命令")?;
-        tokio::time::timeout(Duration::from_secs(5), async {
-            // Bound only the wait for stdin. A write in progress keeps the console timeout.
-            let mut stdin = if let Some(turn) = turn {
-                let deadline = turn.deadline();
-                let guard = turn.until_cancelled(async {
-                    match deadline {
-                        Some(end) => tokio::time::timeout_at(end.into(), entry.stdin.lock()).await
-                            .map_err(|_| crate::turn_signal::TURN_EXPIRED),
-                        None => Ok(entry.stdin.lock().await),
-                    }
-                }).await??;
-                if turn.stopped() {
-                    return Err(crate::turn_signal::INVALID.into());
+        // Bound only the wait for stdin. A write in progress keeps the console timeout.
+        let mut stdin = if let Some(turn) = turn {
+            let deadline = turn.deadline();
+            let guard = turn.until_cancelled(async {
+                match deadline {
+                    Some(end) => tokio::time::timeout_at(end.into(), entry.stdin.lock()).await
+                        .map_err(|_| crate::turn_signal::TURN_EXPIRED),
+                    None => Ok(entry.stdin.lock().await),
                 }
-                if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
-                    return Err(crate::turn_signal::TURN_EXPIRED.into());
-                }
-                guard
-            } else {
-                entry.stdin.lock().await
-            };
-            let stdin = stdin.as_mut().ok_or("服务端控制台已关闭")?;
-            stdin
-                .write_all(format!("{command}\n").as_bytes())
-                .await
-                .map_err(|_| "无法写入服务端控制台")?;
-            stdin
-                .flush()
-                .await
-                .map_err(|_| "服务端控制台刷新失败".to_owned())
-        })
-        .await
-        .map_err(|_| CONSOLE_TIMEOUT)?
+            }).await??;
+            if turn.stopped() {
+                return Err(crate::turn_signal::INVALID.into());
+            }
+            if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+                return Err(crate::turn_signal::TURN_EXPIRED.into());
+            }
+            guard
+        } else {
+            entry.stdin.lock().await
+        };
+        let stdin = stdin.as_mut().ok_or("服务端控制台已关闭")?;
+        stdin
+            .write_all(format!("{command}\n").as_bytes())
+            .await
+            .map_err(|_| "无法写入服务端控制台")?;
+        stdin
+            .flush()
+            .await
+            .map_err(|_| "服务端控制台刷新失败".to_owned())
     }
     async fn stop(
         &self, id: &str, force: bool, app: &Option<AppHandle>, turn: Option<&crate::turn_signal::Signal>,
