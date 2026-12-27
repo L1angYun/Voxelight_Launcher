@@ -3,6 +3,7 @@ import { chromium, expect, test, type CDPSession, type Page, type TestInfo } fro
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 import { stopScreencast } from "./helpers/stop-screencast";
 import { evidenceDirectory } from "./helpers/evidence-directory";
 
@@ -296,9 +297,10 @@ async function prepare(page: Page, options: NonNullable<Parameters<typeof instal
   await page.setViewportSize({ width: 1280, height: 720 });
   await installLauncherFixture(page, options);
   await installRecorder(page);
-  await page.goto("/", { waitUntil: "commit" });
+  // Load the application modules before timing the Home visibility check.
+  await page.goto("/");
   await expect(page.locator(".vx-home")).toBeVisible();
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await expect(page.locator(".vx-home [data-character-state]")).toHaveAttribute("data-character-state", "ready");
   await settle(page);
 }

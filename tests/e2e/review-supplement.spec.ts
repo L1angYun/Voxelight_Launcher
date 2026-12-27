@@ -3,6 +3,7 @@ import { expect, test, type Page, type TestInfo } from "@playwright/test";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { installLauncherFixture } from "./fixtures";
+import { waitForHomeIntro } from "./helpers/navigation";
 import { decodePng } from "./helpers/glass-pixel-probe.mjs";
 import { stopScreencast } from "./helpers/stop-screencast";
 
@@ -41,7 +42,7 @@ async function prepare(page: Page, effects: "full" | "lite" = "full") {
   await installLauncherFixture(page, { effects, theme: "dark", instanceCount: 3 });
   await page.goto("/");
   await expect(page.locator(".vx-home")).toBeVisible();
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await expect(page.locator("button[data-launch-primary]")).toBeEnabled();
 }
 
@@ -141,7 +142,7 @@ test("supplement: closing the actual project details drawer retains release and 
     } : original(name, args);
   }, project);
   await page.goto("/");
-  await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+  await waitForHomeIntro(page);
   await navigate(page, "discover");
   await page.getByRole("tab", { name: "整合包", exact: true }).click();
   await page.getByRole("button", { name: "查看详情", exact: true }).click();
@@ -188,7 +189,7 @@ for (const mode of ["lite", "reduced-motion", "reduced-transparency", "high-cont
     await page.goto("/");
     const attribute = { lite: "data-effects", "reduced-motion": "data-reduced-motion", "reduced-transparency": "data-reduced-transparency", "high-contrast": "data-high-contrast" }[mode];
     await expect(page.locator("html")).toHaveAttribute(attribute, mode === "lite" ? "lite" : "true");
-    await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off");
+    await waitForHomeIntro(page);
     await expect(page.locator("button[data-launch-primary]")).toBeEnabled();
     // L-03 replaced the old Select picker with the shared InstanceSwitcher
     // trigger: a dialog-opening button that names the current instance.
