@@ -225,11 +225,20 @@ impl Batch {
             }
         }
         super::remove_folder(&work).map_err(io_error)?;
-        // Resolve old pins after all successful plans are known, in either
+        // Resolve old pins and exclusions after all plans are known, in either
         // selection order. Persist only the paths required for undo.
         let removed: BTreeMap<_, _> = self.items.iter().flat_map(|item| &item.plan.removed)
             .map(|(_, version, path)| (version.clone(), path.clone())).collect();
+        let replacements: Vec<_> = self.items.iter().flat_map(|item| item.plan.replacements.iter().cloned()).collect();
         for item in &mut self.items {
+            for (project, version, path) in &replacements {
+                if item.plan.restore_excludes.iter().any(|(id, pin)| {
+                    (id.is_some() || pin.is_some()) && id.as_ref().is_none_or(|id| id == project)
+                        && pin.as_ref().is_none_or(|pin| pin == version)
+                }) {
+                    item.restore_with.insert(path.clone());
+                }
+            }
             item.restore_with.extend(item.plan.restore_pins.iter().filter_map(|id| removed.get(id).cloned()));
         }
         self.refresh_links();

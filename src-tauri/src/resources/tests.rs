@@ -2583,6 +2583,17 @@ fn aurora_undo_respects_pins_of_the_version_being_restored() {
     }
 }
 
+#[test]
+fn aurora_undo_respects_old_exclusions_in_either_order() {
+    for night_first in [false, true] {
+        for relation in ["old-exclusion", "old-project-exclusion"] {
+            let (failed, shared) = aurora_pair(night_first, relation, None);
+            assert!(failed.is_empty());
+            assert_eq!(shared, [!night_first, night_first]);
+        }
+    }
+}
+
 fn aurora_pair(night_first: bool, relation: &str, pin: Option<&str>) -> (Vec<usize>, Vec<bool>) {
     let (root, state) = resource_fixture();
     let directory = mods(&state);
@@ -2600,7 +2611,15 @@ fn aurora_pair(night_first: bool, relation: &str, pin: Option<&str>) -> (Vec<usi
     let mut a2 = aurora_version("a2", "Aurora", 2, &cdn);
     let n1 = aurora_version("n1", "Night", 1, &cdn);
     let n2 = aurora_version("n2", "Night", 2, &cdn);
-    if relation == "old-pin" {
+    if relation == "old-project-exclusion" {
+        a1["dependencies"] = serde_json::json!([{
+            "project_id": "Night", "dependency_type": "incompatible"
+        }]);
+    } else if relation == "old-exclusion" {
+        a1["dependencies"] = serde_json::json!([{
+            "project_id": "Night", "version_id": "n2", "dependency_type": "incompatible"
+        }]);
+    } else if relation == "old-pin" {
         a1["dependencies"] = serde_json::json!([{
             "project_id": "Night", "version_id": "n1", "dependency_type": "required"
         }]);
@@ -2634,7 +2653,7 @@ fn aurora_pair(night_first: bool, relation: &str, pin: Option<&str>) -> (Vec<usi
     )).unwrap();
     let rows = resource_transactions::history(&directory).unwrap();
     let shared = rows[0].items.iter().map(|item| item.shared).collect();
-    if relation == "old-pin" {
+    if relation.starts_with("old-") {
         let game = directory.parent().unwrap();
         let id = rows[0].update_id.strip_prefix("batch/").unwrap();
         assert!(crate::resource_history::batch::rollback(game, id, Some(usize::from(night_first))).is_err());

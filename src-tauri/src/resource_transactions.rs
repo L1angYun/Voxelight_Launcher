@@ -1478,9 +1478,16 @@ async fn install_from_scan(
             }
         }
         batch_plan.enabled.push((version.project_id.clone(), version.id.clone()));
+        if action.keep.is_none() {
+            batch_plan.replacements.push((version.project_id.clone(), version.id.clone(),
+                format!("{}/{}", kind.folder(), action.destination)));
+        }
         for (name, _) in &action.remove {
             if let Some(old) = source.locals.iter().find(|entry| &entry.file_name == name).and_then(|entry| entry.version.as_ref()) {
                 batch_plan.removed.push((old.project_id.clone(), old.id.clone(), format!("{}/{name}", kind.folder())));
+                batch_plan.restore_excludes.extend(old.dependencies.iter()
+                    .filter(|dependency| dependency.dependency_type == "incompatible")
+                    .map(|dependency| (dependency.project_id.clone(), dependency.version_id.clone())));
                 batch_plan.restore_pins.extend(old.dependencies.iter()
                     .filter(|dependency| dependency.dependency_type == "required")
                     .filter_map(|dependency| dependency.version_id.clone()));
