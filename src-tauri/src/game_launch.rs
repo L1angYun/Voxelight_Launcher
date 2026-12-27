@@ -948,7 +948,7 @@ pub(crate) async fn launch_prepared(
         classpath: &classpath,
         natives: &natives,
     };
-    let (mut child, choice, skipped, files, started, launch_time) = state.control.start_game_checked(&task_id, |claim| {
+    let (mut child, choice, skipped, files, started, launch_time, starting) = state.control.start_game_checked(&task_id, |claim| {
         let mut choice = lwjgl.prepare(
             &arguments[..jvm_argument_count],
             crate::patched_lwjgl::BUILDS,
@@ -981,8 +981,9 @@ pub(crate) async fn launch_prepared(
             );
             let launch_time = chrono::Utc::now();
             let started = std::time::Instant::now();
+            let starting = state.admit_file_write()?;
             let child = command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))?;
-            Ok((child, choice, skipped, files, started, launch_time))
+            Ok((child, choice, skipped, files, started, launch_time, starting))
         };
         match &credentials {
             Some(credentials) => app
@@ -997,6 +998,55 @@ pub(crate) async fn launch_prepared(
     let game_id = uuid::Uuid::new_v4().to_string();
     let load_race_risk = skipped.is_some();
     let patch = choice.ok().map(Arc::new);
+    // Start draining before the first profile write or other disk work.
+    let graphics_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let java_output = Arc::new(crate::java_output::JavaOutput::default());
+    let window = app.clone();
+    let (output, writer) = state.games.output.start(&game_id, state.data_dir.join("logs"), move |batch| {
+        use tauri::Emitter;
+        window.emit("launcher://log", batch).map_err(|e| e.to_string())
+    });
+    let (running, closed) = tokio::sync::watch::channel(());
+    let code_page = crate::process_output::ansi_code_page();
+    let mut readers = Vec::new();
+    let mut read_pipe = |pipe: Box<dyn tokio::io::AsyncRead + Unpin + Send>, level: &'static str| {
+        let sensitive = access_token.to_owned();
+        let graphics_started = graphics_started.clone();
+        let patch = patch.clone();
+        let java_output = java_output.clone();
+        let output = output.clone();
+        let closed = closed.clone();
+        readers.push(tauri::async_runtime::spawn(async move {
+            let mut stream = crate::java_output::Stream::default();
+            let mut lines = BufReader::new(game_pipe(pipe, closed, Duration::from_secs(2)));
+            loop {
+                let line = match crate::lwjgl::next_game_line(&mut lines, patch.as_deref(), code_page).await {
+                    Ok(Some(line)) => line,
+                    Ok(None) => break,
+                    Err(error) => {
+                        output.push("warn", &format!("Could not read game output: {error}"));
+                        break;
+                    }
+                };
+                if graphics_backend_line(&line) {
+                    graphics_started.store(true, std::sync::atomic::Ordering::Release);
+                }
+                let line = if sensitive.len() > 8 {
+                    line.replace(&sensitive, "[已隐藏]")
+                } else {
+                    line
+                };
+                java_output.push(&mut stream, &line);
+                output.push(level, &line);
+            }
+        }));
+    };
+    if let Some(stdout) = child.stdout.take() {
+        read_pipe(Box::new(stdout), "game");
+    }
+    if let Some(stderr) = child.stderr.take() {
+        read_pipe(Box::new(stderr), "warn");
+    }
     let Some(pid) = child.id() else {
         if child.wait().await.is_ok() {
             launch_scratch.finished();
@@ -1008,10 +1058,9 @@ pub(crate) async fn launch_prepared(
     crate::game_window::allow_game_foreground(pid);
     crate::game_window::watch_game_window(pid);
     let previous_log = files.latest.clone();
-    let java_output = Arc::new(crate::java_output::JavaOutput::default());
     let known: Vec<String> = state.snapshot()?.instances.iter().map(|row| row.id.clone()).collect();
     crate::java_output::clear(&state.data_dir, instance.as_ref().map(|row| row.id.as_str()), &known);
-    let (game, mut child) = crate::processes::record_game(
+    let (game, child) = crate::processes::record_game(
         Some(&app), &state, &game_id, child, pid, &id, instance, &game_dir, &root,
         patch.as_ref().map(|value| value.info.clone()), files, launch_time,
     ).await.inspect_err(|_| launch_scratch.finished())?;
@@ -1038,71 +1087,13 @@ pub(crate) async fn launch_prepared(
             game_dir.display()
         ),
     );
-    // Whether the game said its graphics backend is up, and when both readers are done.
-    let graphics_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (readers, mut readers_done) = tokio::sync::mpsc::channel::<()>(1);
-    let code_page = crate::process_output::ansi_code_page();
-    if let Some(stdout) = child.stdout.take() {
-        let app = app.clone();
-        let state = state.clone();
-        let game_id = game_id.clone();
-        let sensitive = access_token.to_owned();
-        let graphics_started = graphics_started.clone();
-        let reader = readers.clone();
-        let patch = patch.clone();
-        let java_output = java_output.clone();
-        tauri::async_runtime::spawn(async move {
-            let _reader = reader;
-            let mut stream = crate::java_output::Stream::default();
-            let mut lines = BufReader::new(stdout);
-            while let Ok(Some(line)) = crate::lwjgl::next_game_line(&mut lines, patch.as_deref(), code_page).await {
-                if graphics_backend_line(&line) {
-                    graphics_started.store(true, std::sync::atomic::Ordering::Release);
-                }
-                let line = if sensitive.len() > 8 {
-                    line.replace(&sensitive, "[已隐藏]")
-                } else {
-                    line
-                };
-                java_output.push(&mut stream, &line);
-                log_optional(Some(&app), &state, Some(&game_id), "game", line);
-            }
-        });
-    }
-    if let Some(stderr) = child.stderr.take() {
-        let app = app.clone();
-        let state = state.clone();
-        let game_id = game_id.clone();
-        let sensitive = access_token.to_owned();
-        let graphics_started = graphics_started.clone();
-        let reader = readers.clone();
-        let patch = patch.clone();
-        let java_output = java_output.clone();
-        tauri::async_runtime::spawn(async move {
-            let _reader = reader;
-            let mut stream = crate::java_output::Stream::default();
-            let mut lines = BufReader::new(stderr);
-            while let Ok(Some(line)) = crate::lwjgl::next_game_line(&mut lines, patch.as_deref(), code_page).await {
-                if graphics_backend_line(&line) {
-                    graphics_started.store(true, std::sync::atomic::Ordering::Release);
-                }
-                let line = if sensitive.len() > 8 {
-                    line.replace(&sensitive, "[已隐藏]")
-                } else {
-                    line
-                };
-                java_output.push(&mut stream, &line);
-                log_optional(Some(&app), &state, Some(&game_id), "warn", line);
-            }
-        });
-    }
-    drop(readers);
     let (mut process, owner) = crate::game_process::GameProcess::new(child);
     if load_race_risk {
         process.graphics_watch = Some((started, graphics_started.clone()));
     }
     let output_owner = game.instance_id.clone().map(|id| (id, game.started_at.clone()));
     crate::processes::register(&app, &state, game, owner);
+    drop(starting);
     let app_for_exit = app.clone();
     let state_for_exit = state.clone();
     let id_for_exit = game_id.clone();
@@ -1110,13 +1101,24 @@ pub(crate) async fn launch_prepared(
     tauri::async_runtime::spawn(async move {
         let exit = process.wait().await;
         let exited_at = std::time::Instant::now();
+        let _finalizing = output.exiting();
+        drop(running);
         state_for_exit.games.mark_exited(&id_for_exit, exited_at);
         let elapsed = exited_at.saturating_duration_since(started);
         launch_scratch.finished();
         drop(launch_scratch);
-        // Read the game's last lines first. A helper process that kept the pipes open must
-        // not hold the exit back for long.
-        let _ = tokio::time::timeout(Duration::from_secs(2), readers_done.recv()).await;
+        // No deadline on accepted output. A slow disk delays the exit event,
+        // never a pipe reader. Both streams must finish before the crash snapshot.
+        for reader in readers {
+            if let Err(error) = reader.await {
+                output.push("warn", &format!("Game output reader stopped: {error}"));
+            }
+        }
+        drop(output);
+        if let Err(error) = writer.await {
+            log_optional(Some(&app_for_exit), &state_for_exit, Some(&id_for_exit), "warn",
+                format!("Game output writer stopped: {error}"));
+        }
         // Before the exit is announced: the crash check reads it at once.
         if let Some((instance, started)) = output_owner.filter(|_| !exit.success() && !exit.requested_stop) {
             if let Err(error) = java_output.save(&state_for_exit.data_dir, &instance, &started) {
@@ -1137,4 +1139,62 @@ pub(crate) async fn launch_prepared(
         version_id: id,
         game_directory: game_dir.to_string_lossy().into_owned(),
     })
+}
+
+/// A helper can inherit Java's pipes. Drain ready bytes first, then allow
+/// two seconds after the first pending read at exit. An occasional helper
+/// write must not restart the clock. EOF lets the decoder keep a final fragment.
+fn game_pipe<R: tokio::io::AsyncRead + Unpin>(
+    reader: R, mut closed: tokio::sync::watch::Receiver<()>, grace: Duration,
+) -> impl tokio::io::AsyncRead + Unpin {
+    use std::{future::Future, pin::Pin, task::{Context, Poll}};
+    use tokio::io::{AsyncRead, ReadBuf};
+    struct Pipe<R> {
+        reader: R,
+        exit: Pin<Box<dyn Future<Output = ()> + Send>>,
+        timer: Option<Pin<Box<tokio::time::Sleep>>>,
+        grace: Duration,
+    }
+    impl<R: AsyncRead + Unpin> AsyncRead for Pipe<R> {
+        fn poll_read(mut self: Pin<&mut Self>, cx: &mut Context<'_>, buf: &mut ReadBuf<'_>) -> Poll<std::io::Result<()>> {
+            if let Poll::Ready(result) = Pin::new(&mut self.reader).poll_read(cx, buf) {
+                return Poll::Ready(result);
+            }
+            if self.timer.is_none() && self.exit.as_mut().poll(cx).is_ready() {
+                self.timer = Some(Box::pin(tokio::time::sleep(self.grace)));
+            }
+            if self.timer.as_mut().is_some_and(|timer| timer.as_mut().poll(cx).is_ready()) {
+                return Poll::Ready(Ok(()));
+            }
+            Poll::Pending
+        }
+    }
+    Pipe { reader, exit: Box::pin(async move { let _ = closed.changed().await; }), timer: None, grace }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+    use tokio::io::AsyncWriteExt;
+
+    #[test]
+    fn aurora_drains_the_unterminated_tail_when_a_helper_inherits_the_pipe() {
+        tauri::async_runtime::block_on(async {
+            let (mut helper, pipe) = tokio::io::duplex(1024);
+            helper.write_all(b"Aurora first\r\nAurora final").await.unwrap();
+            let (done, closed) = tokio::sync::watch::channel(());
+            let mut reader = BufReader::new(game_pipe(pipe, closed, Duration::from_millis(25)));
+            drop(done);
+            let read = async {
+                let mut lines = Vec::new();
+                while let Some(line) = crate::lwjgl::next_game_line(&mut reader, None, 65001).await.unwrap() {
+                    lines.push(line);
+                }
+                lines
+            };
+            let lines = tokio::time::timeout(Duration::from_secs(3), read).await.unwrap();
+            assert_eq!(lines, ["Aurora first", "Aurora final"]);
+            drop(helper);
+        });
+    }
 }

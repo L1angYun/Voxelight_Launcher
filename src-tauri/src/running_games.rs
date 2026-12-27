@@ -39,6 +39,7 @@ impl TrackedGame {
 
 #[derive(Default)]
 pub struct GameRegistry {
+    pub(crate) output: crate::game_output::GameLogs,
     pub(crate) publish: Mutex<()>,
     pub(crate) games: Mutex<HashMap<String, TrackedGame>>,
     /// A watcher still owns its record after publishing the exit, until the

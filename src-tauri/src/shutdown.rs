@@ -209,6 +209,12 @@ pub(crate) fn destroyed(handle: &tauri::AppHandle, label: &str) {
 pub(crate) fn finish(handle: &tauri::AppHandle) {
     let state = handle.state::<Arc<LauncherState>>().inner().clone();
     let clock = handle.state::<Exit>().start(state.data_dir.join("logs"), "exit");
+    // The normal close already flushed before destroying the window. Catch
+    // lines accepted during teardown and native exits without a window close.
+    clock.step("game-output");
+    if !state.games.output.flush() {
+        eprintln!("[voxelight/game] timed out draining output during launcher exit");
+    }
     clock.step("notifications");
     crate::notifications::clear_on_exit(handle);
     clock.step("mcp-stop");

@@ -39,10 +39,12 @@ fn finish_saves(state: &LauncherState, step: impl Fn(&'static str)) -> bool {
     #[cfg(windows)]
     {
         step("game-checkpoint");
-        crate::processes::checkpoint_games(state)
+        if !crate::processes::checkpoint_games(state) {
+            return false;
+        }
     }
-    #[cfg(not(windows))]
-    true
+    step("game-output");
+    state.games.output.flush()
 }
 
 #[cfg(test)]

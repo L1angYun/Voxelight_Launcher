@@ -35,6 +35,7 @@ mod file_inventory;
 mod game_folder_commands;
 mod game_folders;
 mod game_launch;
+mod game_output;
 mod game_libraries;
 mod game_window;
 mod game_process;
