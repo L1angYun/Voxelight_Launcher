@@ -1,8 +1,8 @@
-//! Bootstrap replies outlive the command. Keep a compact copy for transport
+//! Library replies outlive the command. Keep a compact copy for transport
 //! replays, with a shared heap budget. Evicting an ID would repeat the scan.
 
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
-use serde_json::Value;
+use serde::{de::DeserializeOwned, Serialize};
 use std::{
     fs::{File, OpenOptions},
     io::{self, Seek, Write},
@@ -41,7 +41,7 @@ impl Drop for Snapshot {
 }
 
 impl Budget {
-    pub(super) fn store(&self, directory: &Path, value: &Value) -> io::Result<Snapshot> {
+    pub(super) fn store(&self, directory: &Path, value: &impl Serialize) -> io::Result<Snapshot> {
         // JSON emits many small writes. Give the compressor a buffer of its own.
         let mut encoder = io::BufWriter::new(ZlibEncoder::new(Vec::new(), Compression::fast()));
         serde_json::to_writer(&mut encoder, value)?;
@@ -90,7 +90,7 @@ impl Budget {
 }
 
 impl Snapshot {
-    pub(super) fn read(&self) -> io::Result<Value> {
+    pub(super) fn read<T: DeserializeOwned>(&self) -> io::Result<T> {
         match self {
             Self::Memory { data, .. } => Ok(serde_json::from_reader(ZlibDecoder::new(&data[..]))?),
             Self::File(file) => {

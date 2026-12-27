@@ -603,7 +603,7 @@ impl Default for Persisted {
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstalledVersion {
     pub id: String,

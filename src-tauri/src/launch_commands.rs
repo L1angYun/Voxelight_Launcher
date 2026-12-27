@@ -22,18 +22,23 @@ pub async fn list_versions(state: Shared<'_>, request_id: Option<String>) -> Res
 
 #[tauri::command]
 pub async fn scan_versions(state: Shared<'_>, request_id: Option<String>) -> Result<Vec<InstalledVersion>, String> {
-    state
-        .request_ledger
-        .once(request_id.as_deref(), async {
-            let scan_state = state.inner().clone();
-            let report = tokio::task::spawn_blocking(move || {
-                crate::instance_scan::sync_version_instances_reporting(&scan_state)
-            })
-            .await
-            .map_err(|error| format!("扫描实例文件夹失败：{error}"))??;
-            Ok(report.active_versions)
+    scan_reply(&state.request_ledger, &state.data_dir, request_id.as_deref(), async {
+        let scan_state = state.inner().clone();
+        let report = tokio::task::spawn_blocking(move || {
+            crate::instance_scan::sync_version_instances_reporting(&scan_state)
         })
         .await
+        .map_err(|error| format!("扫描实例文件夹失败：{error}"))??;
+        Ok(report.active_versions)
+    }).await
+}
+
+pub(crate) async fn scan_reply(
+    ledger: &crate::request_ledger::RequestLedger, directory: &std::path::Path, id: Option<&str>,
+    run: impl std::future::Future<Output = Result<Vec<InstalledVersion>, String>>,
+) -> Result<Vec<InstalledVersion>, String> {
+    // The wire format omits loader details used only during the native scan.
+    ledger.snapshot(id, directory, run).await
 }
 
 #[tauri::command]

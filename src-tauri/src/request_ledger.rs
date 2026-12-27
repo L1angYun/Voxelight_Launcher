@@ -58,15 +58,20 @@ impl RequestLedger {
 
     /// Share the scan and its exact reply, including errors. Only the initializer
     /// gets the original tree. Replays rebuild it without consulting live state.
-    pub(crate) async fn snapshot(
+    pub(crate) async fn snapshot<T>(
         &self, request_id: Option<&str>, directory: &std::path::Path,
-        run: impl Future<Output = Result<serde_json::Value, String>>,
-    ) -> Result<serde_json::Value, String> {
+        run: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String>
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned + Send + 'static,
+    {
         if !request_id.is_some_and(valid_id) {
             return run.await;
         }
         let mut original = None;
-        let stored = self.once(request_id, async {
+        // Keep distinct wire types distinct in the type-erased ledger even
+        // though their compressed representations have the same Rust type.
+        let (stored, _) = self.once(request_id, async {
             let value = run.await?;
             let budget = self.snapshots.clone();
             let directory = directory.to_owned();
@@ -75,7 +80,8 @@ impl RequestLedger {
                 (value, stored)
             }).await.map_err(|error| error.to_string())?;
             original = Some(value);
-            stored.map(Arc::new).map_err(|error| error.to_string())
+            stored.map(|reply| (Arc::new(reply), std::marker::PhantomData::<fn() -> T>))
+                .map_err(|error| error.to_string())
         }).await?;
         if let Some(value) = original {
             return Ok(value);

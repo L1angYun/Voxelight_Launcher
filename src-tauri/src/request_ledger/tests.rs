@@ -357,3 +357,36 @@ fn aurora_over_budget_snapshots_and_errors_replay_until_idle_expiry() {
         assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
     });
 }
+
+fn aurora_version(n: usize) -> crate::models::InstalledVersion {
+    crate::models::InstalledVersion {
+        id: format!("Aurora-{n}"), version_type: "release".into(), installed: true,
+        launchable: false, reason: Some("Aurora test version".into()), reason_code: Some("fixture".into()),
+        java_major: Some(21), loader: "fabric".into(), loader_version: "0.16.9".into(),
+        effective_loader: Some(("fabric".into(), "0.16.9".into(), true)),
+    }
+}
+
+#[test]
+fn aurora_scan_replays_the_wire_reply_and_shares_the_bootstrap_budget() {
+    use crate::launch_commands::scan_reply;
+    let dir = crate::staging::StagingDirectory::create(
+        std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
+    ).unwrap();
+    let ledger = RequestLedger::default();
+    block_on(async {
+        let first = scan_reply(&ledger, dir.path(), Some("Aurora-scan"), async {
+            Ok((0..500).map(aurora_version).collect())
+        }).await.unwrap();
+        let replay = scan_reply(&ledger, dir.path(), Some("Aurora-scan"), async {
+            panic!("Aurora scan repeated")
+        }).await.unwrap();
+        let wire = serde_json::to_value(&first).unwrap();
+        assert_eq!(wire, serde_json::to_value(&replay).unwrap());
+        assert!(wire[0].get("loader").is_none());
+        let used = ledger.snapshots.used.load(Ordering::Relaxed);
+        assert!(used > 0 && used < serde_json::to_vec(&wire).unwrap().len());
+        ledger.snapshot(Some("Aurora-bootstrap"), dir.path(), async { Ok(wire) }).await.unwrap();
+        assert!(ledger.snapshots.used.load(Ordering::Relaxed) > used);
+    });
+}
