@@ -1437,6 +1437,9 @@ async fn install_from_scan(
         for (name, _) in &action.remove {
             if let Some(old) = source.locals.iter().find(|entry| &entry.file_name == name).and_then(|entry| entry.version.as_ref()) {
                 batch_plan.removed.push((old.project_id.clone(), old.id.clone(), format!("{}/{name}", kind.folder())));
+                batch_plan.restore_pins.extend(old.dependencies.iter()
+                    .filter(|dependency| dependency.dependency_type == "required")
+                    .filter_map(|dependency| dependency.version_id.clone()));
             }
         }
     }

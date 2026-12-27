@@ -24,6 +24,8 @@ pub(crate) struct BatchPlan {
     pub excludes: Vec<(String, Option<String>)>,
     pub enabled: Vec<(String, String)>,
     pub removed: Vec<(String, String, String)>,
+    /// Exact Modrinth version IDs needed when restoring removed files.
+    pub restore_pins: Vec<String>,
 }
 
 impl BatchPlan {

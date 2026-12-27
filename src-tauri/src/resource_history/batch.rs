@@ -47,6 +47,8 @@ pub(crate) struct Item {
     pub projects: Vec<String>,
     paths: BTreeSet<String>,
     kept: BTreeSet<String>,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    restore_with: BTreeSet<String>,
     #[serde(skip)]
     plan: crate::resource_catalog::BatchPlan,
     pub undone: bool,
@@ -150,7 +152,7 @@ impl Batch {
         self.items.push(Item {
             name: name.into(), file_name: format!("{folder}/{file_name}"), projects,
             paths, plan, kept: kept.into_iter().collect(),
-            shared: false, undone: false,
+            restore_with: BTreeSet::new(), shared: false, undone: false,
         });
         Ok(true)
     }
@@ -170,6 +172,7 @@ impl Batch {
             let paths = &self.items[index].paths;
             let shared = self.items.iter().enumerate().any(|(other, item)| {
                 !item.undone && other != index && (!paths.is_disjoint(&item.paths)
+                    || !self.items[index].restore_with.is_disjoint(&item.paths)
                     || other > index && !paths.is_disjoint(&item.kept))
             });
             self.items[index].shared = shared;
@@ -214,6 +217,13 @@ impl Batch {
             }
         }
         super::remove_folder(&work).map_err(io_error)?;
+        // Resolve old pins after all successful plans are known, in either
+        // selection order. Persist only the paths required for undo.
+        let removed: BTreeMap<_, _> = self.items.iter().flat_map(|item| &item.plan.removed)
+            .map(|(_, version, path)| (version.clone(), path.clone())).collect();
+        for item in &mut self.items {
+            item.restore_with.extend(item.plan.restore_pins.iter().filter_map(|id| removed.get(id).cloned()));
+        }
         self.refresh_links();
         self.created_at = chrono::Utc::now().to_rfc3339();
         Ok(())
