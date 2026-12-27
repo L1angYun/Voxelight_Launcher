@@ -864,6 +864,27 @@ fn publishing_failure_restores_the_complete_original_directory() {
     cleanup(&root);
 }
 #[test]
+fn aurora_undo_rechecks_the_folder_after_parking_it() {
+    let (root, live, transaction, path, mut journal) = setup();
+    commit_using(&live, &transaction, &path, &mut journal, fs_rename).unwrap();
+    journal.status = "rollingBack".into();
+    save_journal(&path, &journal).unwrap();
+    let result = recover_one_using(&live, &journal.id, |from, to| {
+        if from == live {
+            fs::write(live.join("Aurora.jar"), b"late").unwrap();
+        }
+        rename_to_vacant(from, to)
+    }, save_journal);
+    assert!(result.is_err());
+    assert_eq!(fs::read(live.join("Aurora.jar")).unwrap(), b"late");
+    assert_eq!(read_journal(&path, &live).unwrap().status, "committed");
+    assert!(live.join("new.jar").exists());
+    assert!(transaction.join("before/old.jar").exists());
+    assert!(!transaction.join("rolled-forward").exists());
+    cleanup(&root);
+}
+
+#[test]
 fn rollback_never_discards_files_added_after_an_update() {
     let (root, directory, transaction, path, mut journal) = setup();
     commit_using(&directory, &transaction, &path, &mut journal, |a, b| {

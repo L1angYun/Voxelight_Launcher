@@ -1028,10 +1028,22 @@ impl RecoveryPlan {
         self,
         live: &Path,
         mut move_directory: impl FnMut(&Path, &Path) -> Result<(), String>,
+        journal: &mut Journal,
+        save: impl FnOnce(&Journal) -> Result<(), String>,
     ) -> Result<(), String> {
         if let Some(destination) = self.preserve_live {
             move_directory(live, &destination)
                 .map_err(|error| format!("无法保留中断后的资源目录：{error}"))?;
+            // A writer can finish after the live inventory but before the move.
+            // Never let history cleanup claim those files as our own.
+            if !matches!(snapshot(&destination), Ok(Some(files)) if files == journal.after) {
+                move_directory(&destination, live)?;
+                if journal.status == "rollingBack" {
+                    journal.status = "committed".into();
+                    save(journal)?;
+                }
+                return Err(crate::errors::RESOURCE_RECOVERY_CONFLICT.into());
+            }
         }
         if let Some(source) = self.restore_before {
             move_directory(&source, live)
@@ -1233,7 +1245,7 @@ fn recover_one_using(
         journal.status = "rollingBack".into();
         save(&path, &journal).map_err(recovery_incomplete)?;
     }
-    plan.execute(live, move_directory)
+    plan.execute(live, move_directory, &mut journal, |row| save(&path, row))
         .map_err(recovery_incomplete)?;
     journal.status = match kind {
         Recovery::Commit => "recovered",
@@ -1912,7 +1924,7 @@ pub(super) fn rollback(directory: &Path, id: &str) -> Result<RollbackResult, Str
     };
     journal.status = "rollingBack".into();
     save_journal(&path, &journal)?;
-    plan.execute(directory, rename_to_vacant)?;
+    plan.execute(directory, rename_to_vacant, &mut journal, |row| save_journal(&path, row))?;
     journal.status = "rolledBack".into();
     save_journal(&path, &journal)?;
     if let Err(error) = crate::resource_history::trim(transaction, &journal) {
