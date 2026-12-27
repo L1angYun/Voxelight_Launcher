@@ -5572,3 +5572,34 @@ fn aurora_vs04_parked_mods_block_isolation_and_copy() {
     assert_eq!(copy.unwrap_err(), pending);
     assert!(!mods.exists());
 }
+
+#[test]
+fn aurora_vs02_parked_child_protects_its_parent() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let live = Path::new(&pack.game_directory);
+    for folder in ["mods", "config"] {
+        fs::create_dir(live.join(folder)).unwrap();
+    }
+    fs::write(live.join("config/old.txt"), b"old").unwrap();
+    fs::write(live.join("mods/a.jar"), b"old").unwrap();
+    fs::write(live.join("Pack.json"), br#"{"id":"Pack","inheritsFrom":"Aurora"}"#).unwrap();
+    let parent = live.with_file_name("Aurora");
+    fs::create_dir(&parent).unwrap();
+    fs::write(parent.join("Aurora.json"), br#"{"id":"Aurora","inheritsFrom":"1.21.1"}"#).unwrap();
+    let record = build_version_instance("Aurora", "Aurora", &parent, &pack.game_folder, "vanilla", "").unwrap();
+    state.update(|data| { data.instances.push(record.clone()); Ok(()) }).unwrap();
+    blocking(&runtime(), move || {
+        let (stage, _) = c10_prepare_intent(&state, &pack);
+        fs::rename(&pack.game_directory, &stage.paths.previous).unwrap();
+        let profile = stage.paths.previous.join("Pack.json");
+        drop(stage);
+        fs::rename(&profile, profile.with_extension("saved")).unwrap();
+        let blocked = crate::instance_removal::delete_instance_inner(&state, &record.id, true, true);
+        assert_eq!(blocked.unwrap_err(), crate::errors::RESTORE_PENDING);
+        fs::rename(profile.with_extension("saved"), &profile).unwrap();
+        let result = crate::instance_removal::delete_instance_inner(&state, &record.id, true, true);
+        assert!(result.unwrap_err().contains("Pack"));
+        assert!(parent.is_dir());
+        recover_restore_inner(&state, &pack.id).unwrap();
+    });
+}

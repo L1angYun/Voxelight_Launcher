@@ -81,12 +81,41 @@ pub(crate) fn visible_instances(data: &Persisted) -> Vec<Instance> {
         .collect()
 }
 
+#[cfg(test)]
+pub(crate) fn version_dependants(root: &Path, target: &str) -> Result<Vec<String>, String> {
+    version_dependants_including(root, target, Vec::new())
+}
+
 /// Every version folder in `root` whose profile inherits from `target` through
 /// `inheritsFrom` or `jar`, directly or through another dependant. Deleting
 /// the target would break all of them, so it must be refused.
-pub(crate) fn version_dependants(root: &Path, target: &str) -> Result<Vec<String>, String> {
+pub(crate) fn version_dependants_including(
+    root: &Path, target: &str, pending: Vec<(String, Vec<u8>)>,
+) -> Result<Vec<String>, String> {
     let versions = safe_join(root, "versions")?;
     let mut profiles: Vec<(String, Vec<String>)> = Vec::new();
+    let mut add_profile = |name: String, bytes: &[u8]| -> Result<(), String> {
+        let metadata = serde_json::from_slice::<serde_json::Map<String, Value>>(bytes)
+            .map(|metadata| crate::merged_profile::normalized(Value::Object(metadata)))
+            .map_err(|error| format!("无法解析版本 {name} 的配置：{error}"))?;
+        // A `jar` in a complete version only names the file it was copied from.
+        let complete = crate::merged_profile::minecraft_version(&metadata).is_some();
+        let mut parents = Vec::new();
+        for key in if complete { &["inheritsFrom"][..] } else { &["inheritsFrom", "jar"][..] } {
+            if let Some(parent) = metadata.get(key).and_then(Value::as_str).filter(|parent| !parent.is_empty()) {
+                if !parents.iter().any(|value: &String| value.eq_ignore_ascii_case(parent)) {
+                    parents.push(parent.to_owned());
+                }
+            }
+        }
+        if !parents.is_empty() {
+            profiles.push((name, parents));
+        }
+        Ok(())
+    };
+    for (name, bytes) in pending {
+        add_profile(name, &bytes)?;
+    }
     let entries = match retry_transient_io(|| fs::read_dir(&versions)) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -111,22 +140,7 @@ pub(crate) fn version_dependants(root: &Path, target: &str) -> Result<Vec<String
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
             Err(error) => return Err(format!("无法读取版本 {name} 的配置：{error}")),
         };
-        let metadata = serde_json::from_slice::<serde_json::Map<String, Value>>(&bytes)
-            .map(|metadata| crate::merged_profile::normalized(Value::Object(metadata)))
-            .map_err(|error| format!("无法解析版本 {name} 的配置：{error}"))?;
-        // A `jar` in a complete version only names the file it was copied from.
-        let complete = crate::merged_profile::minecraft_version(&metadata).is_some();
-        let mut parents = Vec::new();
-        for key in if complete { &["inheritsFrom"][..] } else { &["inheritsFrom", "jar"][..] } {
-            if let Some(parent) = metadata.get(key).and_then(Value::as_str).filter(|parent| !parent.is_empty()) {
-                if !parents.iter().any(|value: &String| value.eq_ignore_ascii_case(parent)) {
-                    parents.push(parent.to_owned());
-                }
-            }
-        }
-        if !parents.is_empty() {
-            profiles.push((name, parents));
-        }
+        add_profile(name, &bytes)?;
     }
     let mut broken: Vec<String> = Vec::new();
     let mut affected: Vec<String> = vec![target.to_owned()];

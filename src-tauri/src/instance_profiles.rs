@@ -360,7 +360,7 @@ pub(crate) fn require_own_version_profile(
     let data = state.snapshot()?;
     if base.eq_ignore_ascii_case(folder)
         || official_version_name(state, &data.config, folder)
-        || !dependant_names(&data, root, folder)?.is_empty()
+        || !dependant_names(state, &data, root, folder)?.is_empty()
     {
         return Err(crate::errors::INSTANCE_LOADER_SWITCH_SHARED.into());
     }
@@ -687,13 +687,15 @@ pub(crate) fn require_isolated_instance(instance: &Instance) -> Result<(), Strin
 /// `None` is a version folder with no record; legacy managed records are
 /// matched by their `versionId` exactly like a profile dependency.
 pub(crate) fn dependant_records(
+    state: &LauncherState,
     data: &Persisted,
     root: &Path,
     folder_name: &str,
 ) -> Result<Vec<(String, Option<Instance>, String)>, String> {
     let root_identity = crate::instance_guards::normalized_folder_identity(&root.to_string_lossy());
     let mut dependants = Vec::new();
-    for folder in crate::instance_records::version_dependants(root, folder_name)? {
+    let pending = crate::instance_guards::pending_version_profiles(state, data, root)?;
+    for folder in crate::instance_records::version_dependants_including(root, folder_name, pending)? {
         let record = data
             .instances
             .iter()
@@ -732,8 +734,8 @@ pub(crate) fn dependant_records(
 
 /// Names of the instances that would stop launching if `folder_name` were
 /// deleted, using their display names where a record exists.
-pub(crate) fn dependant_names(data: &Persisted, root: &Path, folder_name: &str) -> Result<Vec<String>, String> {
-    Ok(dependant_records(data, root, folder_name)?
+pub(crate) fn dependant_names(state: &LauncherState, data: &Persisted, root: &Path, folder_name: &str) -> Result<Vec<String>, String> {
+    Ok(dependant_records(state, data, root, folder_name)?
         .into_iter()
         .map(|(name, _, _)| name)
         .collect())

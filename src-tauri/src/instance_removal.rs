@@ -38,7 +38,7 @@ pub(crate) fn list_instance_dependants_inner(
         return Ok(Vec::new());
     }
     let root = crate::storage::configured_game_root(Path::new(&instance.game_folder))?;
-    dependant_names(&data, &root, &instance.version_id)
+    dependant_names(state, &data, &root, &instance.version_id)
 }
 
 #[tauri::command]
@@ -197,7 +197,7 @@ pub(crate) fn delete_instance_with_owner(
         // Deleting a folder that other instances inherit from breaks their
         // launches. A running dependant is a running game, even when it shares
         // the root game directory.
-        let dependants = dependant_records(&data, &owning_root, &instance.version_id)?;
+        let dependants = dependant_records(state, &data, &owning_root, &instance.version_id)?;
         if !dependants.is_empty() {
             for (_, record, folder) in &dependants {
                 if let Some(record) = record {

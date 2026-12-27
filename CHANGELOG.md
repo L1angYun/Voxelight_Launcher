@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- A parent version stays protected from deletion and loader changes while a dependent instance is waiting for restore or modpack update recovery.
+
 - If a resource update was interrupted, recover it before copying the instance or changing its game directory. This keeps the original mods available for recovery.
 
 - Copying an instance stops if its game folder is unavailable, so a same-named instance in another folder keeps its files private.
