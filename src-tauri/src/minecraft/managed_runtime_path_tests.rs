@@ -802,3 +802,21 @@ fn picking_a_managed_runtime_refreshes_the_last_used_marker() {
     assert_eq!(selected.path, managed.path);
     assert!(recent_file(&marker), "picking a managed runtime refreshes the marker");
 }
+
+#[test]
+fn aurora_restart_restores_only_unpublished_java_replacements() {
+    let fixture = RuntimeSweepFixture::new();
+    let backup = fixture.data.join("runtime-staging/previous/java-runtime-gamma");
+    let live = fixture.data.join("runtimes/java-runtime-gamma");
+    for version in ["17", "17.1"] {
+        fs::create_dir_all(backup.join(version).join("bin")).unwrap();
+        fs::write(backup.join(version).join("bin").join(JAVA_EXECUTABLE), b"old").unwrap();
+    }
+    fs::create_dir_all(live.join("17.1/bin")).unwrap();
+    fs::write(live.join("17.1/bin").join(JAVA_EXECUTABLE), b"new").unwrap();
+    let state = LauncherState::load_from(fixture.data.clone()).unwrap();
+    crate::java_runtimes::recover_runtime_replacements(&state.data_dir);
+    assert_eq!(fs::read(live.join("17/bin").join(JAVA_EXECUTABLE)).unwrap(), b"old");
+    assert_eq!(fs::read(live.join("17.1/bin").join(JAVA_EXECUTABLE)).unwrap(), b"new");
+    assert!(!backup.join("17").exists() && !backup.join("17.1").exists());
+}

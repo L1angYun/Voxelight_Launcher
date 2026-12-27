@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- If the launcher closes while replacing Java, it restores the previous runtime on the next start when the replacement is missing.
 - Reinstalling OptiFine keeps the files other instances need, even if the installer produces different files for the same edition.
 - An interrupted pack import no longer picks up shared worlds and mods from a missing instance with the same name.
 - Installing a loader no longer replaces an imported pack’s version settings when their folder names match.
