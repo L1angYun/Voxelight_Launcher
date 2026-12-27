@@ -123,16 +123,10 @@ fn target<'a>(
     })
 }
 
-fn read_servers(target: &ServerTarget<'_>) -> Result<ServerFile, String> {
+fn bookmark_bytes(target: &ServerTarget<'_>) -> Result<Option<Vec<u8>>, String> {
     let file = match fs::File::open(&target.path) {
         Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Ok(ServerFile {
-                root: HashMap::new(),
-                gzip: false,
-                snapshot: target.snapshot(None),
-            });
-        }
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
     let metadata = file.metadata().map_err(|error| error.to_string())?;
@@ -146,6 +140,17 @@ fn read_servers(target: &ServerTarget<'_>) -> Result<ServerFile, String> {
     if bytes.len() as u64 > MAX_SERVERS_FILE_BYTES {
         return Err("服务器列表文件过大".into());
     }
+    Ok(Some(bytes))
+}
+
+fn read_servers(target: &ServerTarget<'_>) -> Result<ServerFile, String> {
+    let Some(bytes) = bookmark_bytes(target)? else {
+        return Ok(ServerFile {
+            root: HashMap::new(),
+            gzip: false,
+            snapshot: target.snapshot(None),
+        });
+    };
     let gzip = bytes.starts_with(&[31, 139]);
     let snapshot = target.snapshot(Some(&bytes));
     let data = if gzip {
@@ -200,7 +205,29 @@ fn entries(root: &HashMap<String, Nbt>, snapshot: &[u8; 32]) -> Vec<ServerEntry>
         })
         .collect()
 }
-fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> Result<[u8; 32], String> {
+// Serialize publication even across profiles and different spellings of the same folder.
+fn lock_bookmarks(directory: &std::path::Path) -> AppResult<fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x04000000;
+        let lock = safe_join(directory, ".voxelight-servers.lock")?;
+        fs::OpenOptions::new().write(true).create_new(true).share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(lock)
+            .map_err(|error| match error.kind() {
+                ErrorKind::AlreadyExists => snapshot_changed(),
+                _ => error.to_string().into(),
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        let lock = fs::File::open(directory).map_err(|e| e.to_string())?;
+        lock.try_lock().map_err(|_| snapshot_changed())?;
+        Ok(lock)
+    }
+}
+
+fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> AppResult<[u8; 32]> {
     let path = &target.path;
     let data = fastnbt::to_bytes(&file.root).map_err(|e| e.to_string())?;
     if data.len() as u64 > MAX_SERVERS_FILE_BYTES {
@@ -218,6 +245,7 @@ fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> Result<[u8; 32
     }
     let directory = path.parent().ok_or("目录无效")?;
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
+    let _lock = lock_bookmarks(directory)?;
     let backup = if path.exists() {
         let backup = directory.join(format!("{SERVER_BACKUP_PREFIX}{}", uuid::Uuid::new_v4()));
         fs::copy(path, &backup).map_err(|e| e.to_string())?;
@@ -230,7 +258,19 @@ fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> Result<[u8; 32
     };
     let temp = directory.join(format!("servers-{}.tmp", uuid::Uuid::new_v4()));
     fs::write(&temp, &bytes).map_err(|e| e.to_string())?;
-    fs::rename(temp, path).map_err(|e| e.to_string())?;
+    crate::test_points::at(directory, "bookmark-publish");
+    if target.snapshot(bookmark_bytes(target)?.as_deref()) != file.snapshot {
+        let _ = fs::remove_file(temp);
+        return Err(snapshot_changed());
+    }
+    if backup.is_some() {
+        fs::rename(temp, path).map_err(|e| e.to_string())?;
+    } else {
+        crate::storage::publish_archive_file(&temp, path).map_err(|error| match error.kind() {
+            ErrorKind::AlreadyExists => snapshot_changed(),
+            _ => error.to_string().into(),
+        })?;
+    }
     if let Some(backup) = &backup {
         prune_server_backups(directory, backup);
     }

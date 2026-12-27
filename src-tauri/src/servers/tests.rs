@@ -143,7 +143,7 @@ fn saving_servers_checks_raw_and_gzip_sizes_before_backup() {
         *byte = seed as i8;
     }
     let before = fs::read(&target.path).unwrap();
-    assert_eq!(write_servers(&target, &file).unwrap_err(), "服务器列表文件过大");
+    assert_eq!(write_servers(&target, &file).unwrap_err().detail.as_deref(), Some("服务器列表文件过大"));
     assert!(fs::read(&target.path).unwrap() == before);
     assert_eq!(crate::parts::file_count(directory.path()), 1);
 }
@@ -563,4 +563,28 @@ fn varint_round_trips_status_handshake_values() {
             value
         );
     }
+}
+
+#[test]
+fn aurora_stale_bookmark_publication_preserves_the_other_edit() {
+    let directory = crate::staging::StagingDirectory::create(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/server-bookmark-tests")
+            .join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let target = ServerTarget {
+        path: directory.path().join("servers.dat"), version_id: "Aurora", instance_id: None,
+    };
+    let earlier = read_servers(&target).unwrap();
+    let other = fixture_bytes(2);
+    fs::write(&target.path, &other).unwrap();
+    assert_eq!(write_servers(&target, &earlier).unwrap_err().code, "server.snapshotChanged");
+    assert_eq!(fs::read(&target.path).unwrap(), other);
+    let saved = read_servers(&target).unwrap();
+    let path = target.path.clone();
+    crate::test_points::hook(directory.path(), "bookmark-publish", move || {
+        assert!(lock_bookmarks(path.parent().unwrap()).is_err());
+        fs::remove_file(path).unwrap();
+    });
+    assert_eq!(write_servers(&target, &saved).unwrap_err().code, "server.snapshotChanged");
+    assert!(!target.path.exists());
 }
