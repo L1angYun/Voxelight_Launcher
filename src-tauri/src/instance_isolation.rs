@@ -58,13 +58,18 @@ pub(crate) fn set_instance_isolation_inner(
         return Err("只有版本文件夹实例可以切换游戏目录".into());
     }
     let config = data.config.clone();
-    let root = crate::storage::configured_game_root(Path::new(&current.game_folder))
-        .or_else(|_| crate::storage::configured_game_root(Path::new(&config.game_directory)))?;
+    let owner = if current.game_folder.is_empty() { &config.game_directory } else { &current.game_folder };
+    let root = crate::storage::configured_game_root(Path::new(owner))?;
     let version_dir = crate::storage::checked_absolute(&safe_join(
         &root,
         &format!("versions/{}", current.version_id),
     )?)?;
     let current_directory = crate::instance_paths::game_directory(&config, &current.version_id, Some(&current))?;
+    // A missing mods folder can be parked beside its recovery journal.
+    crate::resource_transactions::require_no_resource_transaction(&current_directory)?;
+    if !current.isolated && isolated {
+        crate::resource_transactions::require_no_resource_transaction(&version_dir)?;
+    }
     state
         .games
         .require_directory_stopped(&current_directory, Some(instance_id), false)?;

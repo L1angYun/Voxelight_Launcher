@@ -384,6 +384,7 @@ pub(crate) async fn copy_instance_inner(
     state
         .games
         .require_directory_stopped(&source_dir, Some(instance_id), false)?;
+    crate::resource_transactions::require_no_resource_transaction(&source_dir)?;
     let destination = safe_join(&root, &format!("versions/{name}"))?;
     if destination.exists() {
         return Err("实例文件夹名已存在，请换一个名称".into());

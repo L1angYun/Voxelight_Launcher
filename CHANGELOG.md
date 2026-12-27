@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- If a resource update was interrupted, recover it before copying the instance or changing its game directory. This keeps the original mods available for recovery.
+
 - Copying an instance stops if its game folder is unavailable, so a same-named instance in another folder keeps its files private.
 
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.

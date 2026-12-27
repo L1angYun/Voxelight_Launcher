@@ -5543,3 +5543,32 @@ fn aurora_vs01_copy_never_substitutes_the_active_folder_for_an_unavailable_owner
     assert!(!holder.path().join("game/versions/AuroraCopy").exists());
     assert_eq!(state.snapshot().unwrap().instances.len(), 1);
 }
+
+#[test]
+fn aurora_vs04_parked_mods_block_isolation_and_copy() {
+    use crate::resource_history::{Journal, history_root, journal_path, save_journal};
+    let (_holder, state, pack) = named_pack_fixture();
+    write_version(Path::new(&pack.game_folder), &json!({"id": "1.21.1"}));
+    let state = Arc::new(state);
+    let mods = Path::new(&pack.game_directory).join("mods");
+    let id = Uuid::new_v4().to_string();
+    let path = journal_path(&history_root(&mods).unwrap(), &id).unwrap();
+    let before = path.parent().unwrap().join("before");
+    fs::create_dir_all(&before).unwrap();
+    fs::write(before.join("Aurora.jar"), b"original").unwrap();
+    save_journal(&path, &Journal {
+        id, name: "Aurora".into(), status: "parking".into(),
+        created_at: chrono::Utc::now().to_rfc3339(), directory: mods.display().to_string(),
+        projects: vec!["Aurora".into()], before_exists: true,
+        before: collect_files(&before).unwrap(), after: vec![],
+    }).unwrap();
+    let pending = crate::errors::RESOURCE_RECOVERY_REQUIRED;
+    assert_eq!(crate::resource_transactions::require_no_resource_transaction(mods.parent().unwrap()).unwrap_err(), pending);
+    let isolation = crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false);
+    let copy = runtime().block_on(crate::instance_creation::copy_instance_inner(
+        &state, &pack.id, Some("Aurora"),
+    ));
+    assert_eq!(isolation.unwrap_err(), pending);
+    assert_eq!(copy.unwrap_err(), pending);
+    assert!(!mods.exists());
+}

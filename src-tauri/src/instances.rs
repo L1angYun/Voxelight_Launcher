@@ -321,6 +321,7 @@ fn clone_inner(state: &LauncherState, instance_id: &str, name: &str) -> Result<I
     require_no_pending_restore(state, instance_id)?;
     let old = instance(&state.snapshot()?, instance_id)?;
     let source = stopped_instance_directory(state, &old)?;
+    crate::resource_transactions::require_no_resource_transaction(&source)?;
     let root = instance_root(&state)?;
     let token = uuid::Uuid::new_v4().to_string();
     let staging = safe_join(&root, &format!(".clone-{token}"))?;
