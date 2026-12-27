@@ -73,13 +73,20 @@ export function useImageDraft() {
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
 
-  const reset = useCallback((items: DraftImage[] = []) => {
+  const reset = useCallback(() => {
     generation.current++;
     pending.current = 0;
-    reserved.current = items.length;
-    setImages(items);
+    reserved.current = 0;
+    setImages([]);
     setPreparing(false);
     setIssue(undefined);
+  }, []);
+
+  // An Auto retry owns the submitted batch only. New pastes may already be
+  // queued or complete, so never invalidate the draft's generation here.
+  const restore = useCallback((submitted: DraftImage[]) => {
+    reserved.current += submitted.length;
+    setImages(current => [...submitted, ...current]);
   }, []);
 
   function paste(event: ClipboardEvent<HTMLTextAreaElement>, setText: (text: string) => void) {
@@ -133,5 +140,6 @@ export function useImageDraft() {
     setIssue(undefined);
     setImages(current => current.filter(image => image.id !== id));
   }
-  return { images, preparing, issue, paste, remove, reset };
+  const overLimit = images.length > MAX_IMAGES;
+  return { images, preparing, issue: overLimit ? "count" : issue, overLimit, paste, remove, reset, restore };
 }

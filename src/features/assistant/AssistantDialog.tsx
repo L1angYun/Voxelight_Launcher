@@ -445,7 +445,7 @@ function AssistantConversation({
     return rows;
   });
   const [input, setInput] = useState("");
-  const { images, preparing, issue, paste, remove, reset: resetImages } = useImageDraft();
+  const { images, preparing, issue, overLimit, paste, remove, reset: resetImages, restore: restoreImages } = useImageDraft();
   const [repair, setRepair] = useState<RepairOffer | null>(null);
   const [busy, setBusy] = useState(false);
   useSaveChat(db, threadId, saved, entries, busy, onStorageError);
@@ -925,7 +925,7 @@ function AssistantConversation({
         setEntries(entriesRef.current);
         if (failure.code === "assistant.invalidSession" || failure.code === "assistant.invalidReplay"
           || failure.code === "assistant.sessionLimit") startSession(false, "fresh");
-        resetImages(action.images);
+        restoreImages(action.images);
         if (!action.suggested) setInput(draft => draft ? `${action.prompt}\n\n${draft}` : action.prompt);
       } else if (failure.code === "assistant.unsupportedEffort" && (action.kind === "prompt" || action.kind === "wake") && !action.useAuto) {
         // Update the switcher without closing the chat that can still use Auto.
@@ -960,12 +960,13 @@ function AssistantConversation({
         }
       }
     }
-  }, [applyResponse, status, switching, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges, watchChildren, resetImages]);
+  }, [applyResponse, status, switching, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges, watchChildren, restoreImages]);
 
   const sendPrompt = useCallback(async (rawPrompt: string, wake?: LumenWakeRequest, textOnly = false) => {
     const content = rawPrompt.trim();
     const attachments = !wake && !textOnly && images.length ? images : undefined;
     if ((!content && !attachments) || (!wake && preparing) || switching || inFlightRef.current) return;
+    if (attachments && overLimit) return;
     if (attachments && !fitsChat(entriesRef.current, attachments)) {
       setError(new LauncherError("assistant.imageLimit"));
       return;
@@ -1006,7 +1007,7 @@ function AssistantConversation({
         suggested: Boolean(currentRepair?.draft),
       });
     }
-  }, [runTurn, startSession, switching, expireIdleConversation, captureStar, captureSent, toLatest, repairTarget, currentRepair, input, images, preparing, resetImages, t]);
+  }, [runTurn, startSession, switching, expireIdleConversation, captureStar, captureSent, toLatest, repairTarget, currentRepair, input, images, preparing, overLimit, resetImages, t]);
 
   useEffect(() => {
     if (!open || switching || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
@@ -1741,7 +1742,7 @@ function AssistantConversation({
               variant={sendVariant}
               icon={<Send size={ICON.sm} />}
               loading={busy}
-              disabled={(!message.trim() && !images.length) || preparing || switching || locked || !status?.ready}
+              disabled={(!message.trim() && !images.length) || preparing || overLimit || switching || locked || !status?.ready}
             >
               {t("shell:assistant.send")}
             </Button>

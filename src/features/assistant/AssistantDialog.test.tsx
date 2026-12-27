@@ -294,6 +294,47 @@ describe("Aurora image messages", () => {
     expect(document.querySelectorAll('[role="log"] .vx-assistant-message--user')).toHaveLength(1);
   });
 
+  it.each(["ready", "preparing"])("keeps the newer Aurora draft %s when Use Auto fails", async state => {
+    await renderDialog();
+    await paste("Aurora A");
+    commandMock.mockResolvedValueOnce("chat").mockRejectedValueOnce(new LauncherError("assistant.unsupportedEffort"));
+    await act(async () => sendButton().click());
+    let finish!: (bitmap: ImageBitmap) => void;
+    if (state === "preparing") {
+      vi.mocked(createImageBitmap).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    }
+    await paste("Aurora B");
+    commandMock.mockRejectedValueOnce(new LauncherError("assistant.imageRefused"));
+    await act(async () => buttonByText("Use Auto in this chat").click());
+    expect(calls()[1]).toMatchObject({ prompt: "Aurora A", images: calls()[0].images });
+    expect(field().value).toBe("Aurora A\n\nAurora B");
+    if (state === "preparing") {
+      expect.soft(sendButton().disabled).toBe(true);
+      await act(async () => {
+        finish({ width: 16, height: 16, close: vi.fn() } as unknown as ImageBitmap);
+        await new Promise(resolve => setTimeout(resolve, 40));
+      });
+    }
+    expect(draft()).toHaveLength(2);
+    await act(async () => sendButton().click());
+    expect(calls()[2].images).toHaveLength(2);
+  });
+
+  it("never silently drops images when two full Aurora drafts meet after retry", async () => {
+    await renderDialog();
+    await paste("Aurora A", ["png", "png", "png", "png"]);
+    commandMock.mockResolvedValueOnce("chat").mockRejectedValueOnce(new LauncherError("assistant.unsupportedEffort"));
+    await act(async () => sendButton().click());
+    await paste("Aurora B");
+    commandMock.mockRejectedValueOnce(new LauncherError("assistant.imageRefused"));
+    await act(async () => buttonByText("Use Auto in this chat").click());
+    expect(draft()).toHaveLength(5);
+    expect(sendButton().disabled).toBe(true);
+    expect(document.body.textContent).toContain("4 images");
+    await act(async () => document.querySelector<HTMLButtonElement>('button[aria-label="Remove image 1"]')!.click());
+    expect(sendButton().disabled).toBe(false);
+  });
+
   it("restores the original Aurora text including whitespace after a refusal", async () => {
     await renderDialog();
     await paste();
