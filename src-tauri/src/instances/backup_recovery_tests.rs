@@ -5523,3 +5523,23 @@ fn a_pack_update_without_room_for_its_copy_leaves_nothing_behind() {
         stage_pack_update_using(&state, &registered, 900 * MIB, &|_| Some(1000 * MIB)).unwrap();
     });
 }
+
+#[test]
+fn aurora_vs01_copy_never_substitutes_the_active_folder_for_an_unavailable_owner() {
+    let (holder, state, pack) = named_pack_fixture();
+    write_version(Path::new(&pack.game_folder), &json!({"id": "1.21.1"}));
+    let unavailable = holder.path().join("Aurora");
+    fs::write(&unavailable, b"not a directory").unwrap();
+    state.update(|data| {
+        data.instances[0].game_folder = unavailable.display().to_string();
+        data.instances[0].game_directory = unavailable.join("versions/Pack").display().to_string();
+        Ok(())
+    }).unwrap();
+    let state = Arc::new(state);
+    let result = runtime().block_on(crate::instance_creation::copy_instance_inner(
+        &state, &pack.id, Some("AuroraCopy"),
+    ));
+    assert!(result.is_err());
+    assert!(!holder.path().join("game/versions/AuroraCopy").exists());
+    assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+}

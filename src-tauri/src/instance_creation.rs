@@ -348,7 +348,7 @@ pub(crate) async fn copy_instance_inner(
     let _guard = state.operation.lock().await;
     crate::instance_guards::require_no_pending_restore(state, instance_id)?;
     let data = state.snapshot()?;
-    let source = data
+    let mut source = data
         .instances
         .iter()
         .find(|item| item.id == instance_id)
@@ -362,8 +362,11 @@ pub(crate) async fn copy_instance_inner(
         return crate::instances::clone_instance_for_state_locked(state, instance_id.to_owned(), clone_name)
             .await;
     }
-    let root = crate::storage::configured_game_root(Path::new(&source.game_folder))
-        .or_else(|_| crate::storage::configured_game_root(Path::new(&data.config.game_directory)))?;
+    // Only legacy records without an owner use the active game folder.
+    if source.game_folder.is_empty() {
+        source.game_folder.clone_from(&data.config.game_directory);
+    }
+    let root = crate::storage::configured_game_root(Path::new(&source.game_folder))?;
     let name = match name.filter(|name| !name.trim().is_empty()) {
         Some(name) => validate_version_folder_name(name)?,
         None => unique_version_folder_name(&root, &format!("{} Copy", source.name), &source.version_id),
