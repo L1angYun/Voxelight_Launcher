@@ -864,6 +864,10 @@ impl Drop for TestServer {
 }
 
 fn source_test_state(directory: &Path) -> LauncherState {
+    source_test_state_with_client(directory, reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap())
+}
+
+fn source_test_state_with_client(directory: &Path, client: reqwest::Client) -> LauncherState {
     fs::create_dir_all(directory).unwrap();
     LauncherState::test_fixture(
         directory.to_path_buf(),
@@ -874,11 +878,7 @@ fn source_test_state(directory: &Path) -> LauncherState {
             },
             ..Persisted::default()
         },
-        reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(2))
-            .build()
-            .unwrap(),
+        client,
     )
 }
 
@@ -4170,10 +4170,18 @@ fn oversized_manifest_caches_are_ignored() {
 }
 
 #[test]
-fn oversized_manifests_invalidate_the_preferred_source_in_every_fetch_path() {
+fn aurora_oversized_manifests_invalidate_the_preferred_source_in_every_fetch_path() {
     block_on(async {
         let directory = source_test_directory("oversized-manifest");
-        let state = source_test_state(&directory);
+        // Read the entire 16 MiB plus one byte even on a busy builder. Bound
+        // connection and read stalls without racing a total transfer deadline.
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(Duration::from_secs(2))
+            .read_timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
+        let state = source_test_state_with_client(&directory, client);
         let limit = MAX_MANIFEST_BYTES + 1;
         let declared = Scripted::status(200).without_length().with_headers(vec![("Content-Length", limit.to_string())]);
         let streamed = Scripted::status(200).without_length().with_body(vec![b' '; limit]);

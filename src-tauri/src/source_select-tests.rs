@@ -209,14 +209,19 @@ fn u0272_a_slower_but_reachable_official_source_stays_first() {
 }
 
 #[test]
-fn u0272_a_quick_official_answer_does_not_wait_for_a_dead_mirror() {
+fn aurora_a_quick_official_answer_does_not_wait_for_a_dead_mirror() {
     let server = ProbeServer::new(Route::Status(200), Route::Hang);
     let fixture = fixture("auto");
-    let started = Instant::now();
-    assert_eq!(passive(&fixture, &server, Instant::now()).unwrap(), "auto");
-    let elapsed = started.elapsed();
-    assert!(elapsed < MIRROR_GRACE + Duration::from_secs(2), "waited {elapsed:?} for a mirror that cannot change the order");
+    // The verdict is timestamped as soon as the probes finish. Exclude
+    // runtime setup, logging the decision to disk and runtime shutdown.
+    let started = run(async {
+        let started = Instant::now();
+        assert_eq!(effective_with(&fixture.state, "auto", None, &server.resolver(), Instant::now).await.unwrap(), "auto");
+        started
+    });
     let measured = verdict(&fixture).unwrap();
+    let elapsed = measured.at.duration_since(started);
+    assert!(elapsed < MIRROR_GRACE + Duration::from_secs(2), "waited {elapsed:?} for a mirror that cannot change the order");
     assert!(measured.conclusive && !measured.mirror_first && measured.mirror_ms.is_none());
 }
 
