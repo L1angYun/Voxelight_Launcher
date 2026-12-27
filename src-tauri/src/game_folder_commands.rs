@@ -302,7 +302,11 @@ pub(crate) fn registered_folder(
         "version" => {
             let id = version_id.ok_or("未指定版本")?;
             validate_id(id)?;
-            safe_join(&root, &format!("versions/{id}"))?
+            let version = safe_join(&root, &format!("versions/{id}"))?;
+            if !version.is_dir() {
+                return Err(crate::errors::GAME_FOLDER_NOT_FOUND.into());
+            }
+            version
         }
         _ => return Err("不支持的文件夹类型".into()),
     };
@@ -324,7 +328,7 @@ pub async fn open_folder(
             let folder_error = |detail: String| crate::errors::AppError::new("storage.folderUnavailable").with_detail(detail);
             let directory = registered_folder(&state, &kind, version_id.as_deref(), instance_id.as_deref()).map_err(folder_error)?;
             // Looking up a stale registered instance should not create its directory.
-            if !matches!(kind.as_str(), "instance" | "gameLogs") {
+            if !matches!(kind.as_str(), "instance" | "gameLogs" | "version") {
                 std::fs::create_dir_all(&directory).map_err(|error| folder_error(error.to_string()))?;
             }
             if !directory.is_dir() { return Err(folder_error("实例目录不存在".into())); }

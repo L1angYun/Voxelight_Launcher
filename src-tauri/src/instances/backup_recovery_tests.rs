@@ -5653,3 +5653,14 @@ fn aurora_vs06_scan_retries_after_a_loader_switch() {
     sync_version_instances(&state).unwrap();
     assert_eq!(current(&state, &pack.id).loader, "vanilla");
 }
+
+#[test]
+fn aurora_vs07_open_version_requires_an_existing_directory() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let lookup = || crate::game_folder_commands::registered_folder(&state, "version", Some("Pack"), None);
+    assert!(lookup().unwrap().is_dir());
+    let live = Path::new(&pack.game_directory);
+    fs::rename(live, live.with_file_name("Aurora")).unwrap();
+    assert!(lookup().is_err());
+    assert!(!live.exists());
+}
