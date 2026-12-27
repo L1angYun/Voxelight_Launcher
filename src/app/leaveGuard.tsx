@@ -108,7 +108,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
   // True while the prompt waits for a save the page started itself.
   const [waiting, setWaiting] = useState(false);
   const [error, setError] = useState<{ message?: string } | null>(null);
-  const [recheck, setRecheck] = useState<{ request: LeaveRequest; message?: string } | null>(null);
+  const [recheck, setRecheck] = useState<{ request: LeaveRequest; failure?: { ok: false; message?: string } } | null>(null);
   const [kind, setKind] = useState<LeaveKind>("page");
   const pending = useRef<LeaveRequest | null>(null);
   const everything = useCallback<RegistrationSource>(() => registrations.current, []);
@@ -177,7 +177,7 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     const outcomes = await trackSave(request, Promise.all(running.map((promise) => settle(() => promise))));
     if (pending.current !== request) return;
     const failure = outcomes.find((outcome) => !outcome.ok);
-    setRecheck({ request, message: failure && !failure.ok ? failure.message : undefined });
+    setRecheck({ request, failure });
   }, [trackSave]);
 
   const openPrompt = useCallback((request: LeaveRequest, candidates: LeaveGuardRegistration[], options: {
@@ -237,7 +237,9 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
       for (const confirm of confirmations) {
         if (!await confirm()) return false;
       }
-      return true;
+      // A reply can start saving images while Discover waits for a decision.
+      // Check saves again without asking the same confirmation twice.
+      return await requestLeaveWithin(everything, kind);
     } finally {
       confirming.current = false;
     }
@@ -255,11 +257,13 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
 
   useEffect(() => {
     if (!recheck || pending.current !== recheck.request) return;
-    const { request, message } = recheck;
+    const { request, failure } = recheck;
     setRecheck(null);
     const candidates = blocking(request.source);
     if (!candidates.length) {
-      finish(true);
+      // A completed transaction leaves the running set even when it aborted.
+      // Keep the window open for the storage warning in that case.
+      finish(!failure);
       return;
     }
     const running = candidates
@@ -268,10 +272,11 @@ export function LeaveGuardProvider({ children }: { children?: ReactNode }) {
     // A page can schedule one more coalesced save while its previous one was
     // landing; flush that silently too instead of asking for it.
     if (running.length === candidates.length) {
-      void waitSilently(request, running);
+      if (failure) finish(false);
+      else void waitSilently(request, running);
       return;
     }
-    openPrompt(request, candidates, { running, message });
+    openPrompt(request, candidates, { running, message: failure?.message });
   }, [blocking, finish, openPrompt, recheck, waitSilently]);
 
   function stay() {

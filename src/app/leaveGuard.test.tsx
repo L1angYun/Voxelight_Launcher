@@ -13,11 +13,13 @@ import {
   LeaveGuardScope,
   useLeaveGuard,
   useLeaveGuardController,
+  useLeaveConfirmation,
   useLeaveGuardScope,
   useSharedSave,
   type LeaveGuardSaveHandler,
   type LeaveGuardSaveResult,
 } from "./leaveGuard";
+import { historyRows, saveRows, useImageHistory } from "../features/assistant/imageHistory";
 import { AppShell } from "./App";
 import { Dialog } from "../components/ui/Dialog";
 
@@ -390,7 +392,56 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
+function beginImageWrite() {
+  const tx = { objectStore: () => ({ put: vi.fn() }), onabort: () => {}, oncomplete: () => {} };
+  const db = { transaction: () => tx } as unknown as IDBDatabase;
+  const rows = historyRows(1, [{ role: "user", images: [{ id: 1, url: "Aurora" }] }]);
+  void saveRows(db, 1, rows, []).catch(() => {});
+  return tx;
+}
+
 describe("leave guard", () => {
+  it("cancels closing Aurora when a pending Lumen image write aborts", async () => {
+    close.enabled = true;
+    close.finish.mockClear();
+    close.stage.mockClear();
+    function Chat() {
+      useImageHistory();
+      return null;
+    }
+    await render(<LeaveGuardProvider><Chat /></LeaveGuardProvider>);
+    const tx = beginImageWrite();
+    await act(async () => { close.listen.mock.calls.at(-1)![0](); });
+    expect(close.finish).not.toHaveBeenCalled();
+    await act(async () => tx.onabort());
+    expect(close.finish).not.toHaveBeenCalled();
+    expect(close.stage).toHaveBeenLastCalledWith("cancel");
+    await act(async () => { close.listen.mock.calls.at(-1)![0](); });
+    expect(close.finish).toHaveBeenCalledOnce();
+  });
+
+  it("waits for Aurora image saves started during Discover confirmation before an update", async () => {
+    const decision = deferred<boolean>();
+    const confirm = vi.fn(() => decision.promise);
+    const result = vi.fn();
+    function ChatAndQueue() {
+      useImageHistory();
+      useLeaveConfirmation(true, confirm);
+      const { requestLeave } = useLeaveGuardController();
+      return <button onClick={() => void requestLeave("install").then(result)}>Install</button>;
+    }
+    await render(<LeaveGuardProvider><ChatAndQueue /></LeaveGuardProvider>);
+    await click(namedButton(container, "Install"));
+    expect(confirm).toHaveBeenCalledOnce();
+    const tx = beginImageWrite();
+    await act(async () => decision.resolve(true));
+    const early = result.mock.calls.length;
+    await act(async () => tx.oncomplete());
+    expect(early).toBe(0);
+    expect(result).toHaveBeenCalledWith(true);
+    expect(confirm).toHaveBeenCalledOnce();
+  });
+
   it("prevents edits after Aurora approves closing and restores interaction on cancellation", async () => {
     close.enabled = true;
     close.finish.mockClear();
