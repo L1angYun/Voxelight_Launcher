@@ -66,7 +66,7 @@ export function projectDeclaredLoaders(
   return out;
 }
 
-type ProjectSupport = Pick<ResourceProject, "project_type" | "versions" | "loaders" | "categories" | "loaders_by_version">;
+type ProjectSupport = Pick<ResourceProject, "project_type" | "versions" | "loaders" | "categories" | "loaders_by_version" | "indexed_loaders_by_version">;
 
 export type ProjectTargetFit =
   | { state: "fits" }
@@ -98,6 +98,8 @@ export function projectTargetFit(
   const declared = pairs ? pairs[version] ?? [] : projectDeclaredLoaders(project);
   if (!loader) return { state: "needsLoader", loader: declared[0] ?? null };
   if (!declared.length) return { state: "unknown" };
+  // A search index names a release without proving it is a client file.
+  if (project.indexed_loaders_by_version?.[version]?.includes(loader)) return { state: "unknown" };
   if (!declared.includes(loader)) return { state: "needsLoader", loader: declared[0] };
   // Multiple versions and loaders in separate lists do not establish any one pair.
   if (!pairs && project.versions.length > 1 && declared.length > 1) return { state: "unknown" };
@@ -112,7 +114,8 @@ export function matchesProjectFilters(project: ProjectSupport, gameVersion?: str
   }
   if (!loader) return true;
   const declared = projectDeclaredLoaders(project);
-  return !declared.length || declared.includes(loader);
+  return !declared.length || declared.includes(loader)
+    || Object.values(project.indexed_loaders_by_version ?? {}).some(loaders => loaders.includes(loader));
 }
 
 /**

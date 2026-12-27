@@ -1,7 +1,7 @@
 //! Searching CurseForge.
 
 use crate::{
-    curseforge_api::{CfFile, FileIndex, Project, Response, api, api_client, class_id, loader_code, loader_name, service_key},
+    curseforge_api::{CfFile, FileIndex, Project, Response, api, api_client, class_id, client_file, loader_code, loader_name, service_key},
     errors::{AppResult, DiscoverSource, discover_failure},
     state::LauncherState, storage::validate_id,
 };
@@ -25,6 +25,8 @@ pub struct SearchProject {
     pub loaders: Vec<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub loaders_by_version: BTreeMap<String, BTreeSet<String>>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub indexed_loaders_by_version: BTreeMap<String, BTreeSet<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub external_url: Option<String>,
 }
@@ -68,14 +70,9 @@ pub(crate) fn extract_cf_search_loaders(indexes: &[FileIndex], files: &[CfFile])
 
 /// Keep each loader with the game versions of the file that declared it.
 /// Independent project-wide lists cannot establish that a pair exists.
-fn loaders_by_version(project: &Project) -> BTreeMap<String, BTreeSet<String>> {
+fn loaders_by_version(files: &[CfFile]) -> BTreeMap<String, BTreeSet<String>> {
     let mut pairs = BTreeMap::<String, BTreeSet<String>>::new();
-    for index in &project.latest_files_indexes {
-        if let Some(loader) = index.mod_loader.and_then(loader_name) {
-            pairs.entry(index.game_version.clone()).or_default().insert(loader.to_owned());
-        }
-    }
-    for file in &project.latest_files {
+    for file in files {
         let loaders = extract_cf_search_loaders(&[], std::slice::from_ref(file));
         if loaders.is_empty() {
             continue;
@@ -171,13 +168,26 @@ pub(crate) async fn search_curseforge_inner(
         .data
         .into_iter()
         .filter(|p| p.game_id == 432 && p.class_id == Some(class))
-        .map(|project| {
-            let loaders = extract_cf_search_loaders(&project.latest_files_indexes, &project.latest_files);
+        .map(|mut project| {
+            project.latest_files.retain(client_file);
+            let loaders = extract_cf_search_loaders(&[], &project.latest_files);
             let loaders_by_version = if resource_type == "mod" {
-                loaders_by_version(&project)
+                loaders_by_version(&project.latest_files)
             } else {
                 BTreeMap::new()
             };
+            // Indexes omit availability and server-pack flags. Retain those
+            // hints separately so they neither prove nor rule out a match.
+            let mut indexed_loaders_by_version = BTreeMap::<String, BTreeSet<String>>::new();
+            if resource_type == "mod" {
+                for index in &project.latest_files_indexes {
+                    let Some(loader) = index.mod_loader.and_then(loader_name) else { continue };
+                    let version = &index.game_version;
+                    if !loaders_by_version.get(version).is_some_and(|known| known.contains(loader)) {
+                        indexed_loaders_by_version.entry(version.clone()).or_default().insert(loader.into());
+                    }
+                }
+            }
             let mut versions: Vec<String> = project
                 .latest_files_indexes
                 .into_iter()
@@ -217,6 +227,7 @@ pub(crate) async fn search_curseforge_inner(
                 versions,
                 loaders,
                 loaders_by_version,
+                indexed_loaders_by_version,
                 external_url,
             }
         })

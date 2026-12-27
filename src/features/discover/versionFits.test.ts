@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { instancesFitting, instancesFittingProject, projectTargetFit, type FittableInstance } from "./versionFits";
+import { matchesProjectFilters, instancesFitting, instancesFittingProject, projectTargetFit, type FittableInstance } from "./versionFits";
 import type { ResourceVersion } from "./types";
 
 const fabricProfile = "fabric-loader-0.16.9-1.21.1";
@@ -168,6 +168,19 @@ describe("projectTargetFit", () => {
     const fabric = instance("Aurora", fabricProfile, "1.20.4", "fabric");
     const forge = instance("Aurora Forge", forgeProfile, "1.20.4", "forge");
     expect(instancesFittingProject(paired, [fabric, forge])).toEqual([fabric]);
+  });
+
+  it("keeps Aurora index-only loaders neutral alongside verified client files", () => {
+    const project = {
+      ...mod(["1.20.4", "1.21.1"], ["fabric"]),
+      loaders_by_version: { "1.20.4": ["fabric"] },
+      indexed_loaders_by_version: { "1.20.4": ["forge"], "1.21.1": ["forge"] },
+    };
+    expect(projectTargetFit(project, "1.20.4", "fabric")).toEqual({ state: "fits" });
+    expect(projectTargetFit(project, "1.20.4", "forge")).toEqual({ state: "unknown" });
+    expect(projectTargetFit(project, "1.21.1", "forge")).toEqual({ state: "unknown" });
+    expect(matchesProjectFilters(project, "1.20.4", "forge")).toBe(true);
+    expect(matchesProjectFilters(project, undefined, "forge")).toBe(true);
   });
 
   it("keeps Aurora compatibility unknown for unpaired versions and loaders", () => {

@@ -542,16 +542,22 @@ fn aurora_curseforge_rejects_loader_only_mod_searches() {
 }
 
 #[test]
-fn aurora_curseforge_preserves_loader_pairs_from_indexes_and_files() {
+fn aurora_curseforge_only_confirms_pairs_from_available_client_files() {
     let mut answer = curseforge_search_page();
     answer["data"][0]["latestFilesIndexes"] = serde_json::json!([
         {"gameVersion": "1.20.4", "modLoader": 4},
+        {"gameVersion": "1.20.4", "modLoader": 1},
         {"gameVersion": "26.4.1", "modLoader": 1},
         {"gameVersion": "1.21.1"}
     ]);
     let mut file = curseforge_paging_file(1);
     file["gameVersions"] = serde_json::json!(["1.20.4", "1.20.3", "Fabric"]);
-    answer["data"][0]["latestFiles"] = serde_json::json!([file]);
+    let mut server = curseforge_paging_file(2);
+    server["gameVersions"] = serde_json::json!(["1.20.4", "Forge"]);
+    server["isServerPack"] = true.into();
+    let mut unavailable = curseforge_paging_file(5);
+    unavailable["gameVersions"] = serde_json::json!(["1.20.4", "Quilt"]);
+    answer["data"][0]["latestFiles"] = serde_json::json!([file, server, unavailable]);
     let (_folder, state) = discover_fixture();
     save_curseforge_key(&state);
     let api = RangeServer::new(vec![json(answer)]);
@@ -564,8 +570,13 @@ fn aurora_curseforge_preserves_loader_pairs_from_indexes_and_files() {
         .unwrap();
     let value = serde_json::to_value(page).unwrap();
     assert_eq!(value["hits"][0]["loaders_by_version"], serde_json::json!({
-        "1.20.3": ["fabric"], "1.20.4": ["fabric"], "26.4.1": ["forge"],
+        "1.20.3": ["fabric"], "1.20.4": ["fabric"],
     }));
+    assert_eq!(value["hits"][0]["indexed_loaders_by_version"], serde_json::json!({
+        "1.20.4": ["forge"], "26.4.1": ["forge"],
+    }));
+    assert_eq!(value["hits"][0]["loaders"], serde_json::json!(["fabric"]));
+    assert!(value["hits"][0]["versions"].as_array().unwrap().contains(&serde_json::json!("26.4.1")));
 }
 
 #[test]

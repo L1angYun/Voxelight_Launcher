@@ -532,5 +532,7 @@ export interface ResourceProject {
   loaders?: string[];
   /** Loader declarations grouped by game version when the source supplies file data. */
   loaders_by_version?: Record<string, string[]>;
+  /** Index-only pairs without an available client file in the search response. */
+  indexed_loaders_by_version?: Record<string, string[]>;
   external_url?: string;
 }

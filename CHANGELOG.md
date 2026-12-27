@@ -26,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Lumen waits to apply late replies while the launcher closes or hands off an update. If you stay in the launcher, the conversation resumes.
 - Closing the launcher or installing an update waits for Lumen to finish saving images, even if a reply arrives while you decide whether to stop a Discover queue. If the save fails while you wait, the launcher stays open.
 - If Discover can’t read a version for matching, you can retry or turn off matching. Earlier results stay inactive while a search is retried or after it fails.
+- Discover checks CurseForge mods against available client files. Server packs and unavailable files no longer make a mod look compatible.
 - On CurseForge, choose a game version before filtering mods by loader. Discover remembers your loader when you switch back to Modrinth.
 - Discover now shows the game version and loader you filtered by on each result. Changing filters no longer makes a project look compatible with a different instance.
 - Discover keeps the filters available when there’s no version to match. “Browse all mods” clears the search text, game version and loader, and the loader menu only offers mod loaders you can search for.
