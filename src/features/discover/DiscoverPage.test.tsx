@@ -458,6 +458,38 @@ describe("Aurora Discover filters", () => {
     expect(badge()?.title).not.toContain("1.20.4");
   });
 
+  it("requires a version for remote CurseForge loader filters across sources and pages", async () => {
+    searchMock.mockResolvedValue(searchPage([project], 40, 20));
+    await render(true, "en-US");
+    await act(async () => match().click());
+    await chooseFilter("Game version", "");
+    await chooseFilter("Loader", "forge");
+    await chooseCurseForge();
+    expect(searchMock).toHaveBeenLastCalledWith("search_curseforge", expect.objectContaining({
+      gameVersion: undefined, loader: undefined, offset: 0,
+    }));
+    expect(combobox("Loader").disabled).toBe(true);
+    expect(combobox("Loader").textContent).toBe("Any loader");
+    expect(badge()).toBeNull();
+    expect(container.querySelector(".vx-discover-heading__chips")).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-discover-load-more button")!.click());
+    expect(searchMock).toHaveBeenLastCalledWith("search_curseforge", expect.objectContaining({
+      gameVersion: undefined, loader: undefined, offset: 20,
+    }));
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    expect(combobox("Loader").disabled).toBe(false);
+    expect(combobox("Loader").textContent).toBe("Forge");
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    expect(combobox("Loader").disabled).toBe(true);
+    await chooseSource("Modrinth");
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ gameVersion: undefined, loader: "forge" }));
+    expect(badge()?.textContent).toContain("Forge");
+    await chooseCurseForge();
+    await chooseFilter("Game version", "1.21.1");
+    expect(combobox("Loader").disabled).toBe(false);
+    expect(searchMock).toHaveBeenLastCalledWith("search_curseforge", expect.objectContaining({ gameVersion: "1.21.1", loader: "forge" }));
+  });
+
   it.each(["Modrinth", "CurseForge"] as const)("keeps a manual loader separate from the install target on %s", async source => {
     instanceContexts["fixture-world"] = { versionId: "1.21.1", context: { gameVersion: "1.21.1", loader: "fabric" } };
     searchMock.mockResolvedValue(searchPage([{ ...project, loaders: ["fabric", "forge"] }]));
@@ -475,9 +507,15 @@ describe("Aurora Discover filters", () => {
     expect(badge()?.title).not.toContain(mockLauncher.selectedInstance!.name);
 
     await chooseFilter("Game version", "");
-    expect(badge()?.textContent).toContain("Forge");
-    expect(badge()?.textContent).not.toContain("1.21.1");
-    await chooseFilter("Loader", "");
+    if (source === "CurseForge") {
+      expect(combobox("Loader").disabled).toBe(true);
+      expect(searchMock).toHaveBeenLastCalledWith("search_curseforge", expect.objectContaining({ gameVersion: undefined, loader: undefined }));
+      expect(container.querySelector(".vx-discover-heading__chips")).toBeNull();
+    } else {
+      expect(badge()?.textContent).toContain("Forge");
+      expect(badge()?.textContent).not.toContain("1.21.1");
+      await chooseFilter("Loader", "");
+    }
     expect(badge()).toBeNull();
     await act(async () => match().click());
     expect(badge()?.textContent).toContain("Fits " + mockLauncher.selectedInstance!.name);

@@ -29,6 +29,7 @@
   "matchInstance": "Match this instance",
   "matchVersion": "Match selected version",
   "anyVersion": "Any game version",
+  "loaderNeedsVersion": "Choose a game version to filter CurseForge mods by loader.",
   "anyLoader": "Any loader",
   "clearFilters": "Clear filters",
   "versionDirectory": "Selected version",

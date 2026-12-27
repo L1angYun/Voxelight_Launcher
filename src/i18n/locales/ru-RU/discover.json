@@ -29,6 +29,7 @@
   "matchInstance": "Для этого экземпляра",
   "matchVersion": "Для выбранной версии",
   "anyVersion": "Любая версия игры",
+  "loaderNeedsVersion": "Чтобы отфильтровать моды CurseForge по загрузчику, сначала выберите версию игры.",
   "anyLoader": "Любой загрузчик",
   "clearFilters": "Сбросить фильтры",
   "versionDirectory": "Выбранная версия",

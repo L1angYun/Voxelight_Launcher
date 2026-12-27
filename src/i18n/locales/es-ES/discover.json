@@ -29,6 +29,7 @@
   "matchInstance": "Filtrar por instancia",
   "matchVersion": "Filtrar por la versión elegida",
   "anyVersion": "Cualquier versión del juego",
+  "loaderNeedsVersion": "Elige una versión del juego para filtrar los mods de CurseForge por cargador.",
   "anyLoader": "Cualquier cargador",
   "clearFilters": "Quitar filtros",
   "versionDirectory": "Versión seleccionada",

@@ -29,6 +29,7 @@
   "matchInstance": "このインスタンスに合わせる",
   "matchVersion": "選択中のバージョンに合わせる",
   "anyVersion": "すべてのゲームバージョン",
+  "loaderNeedsVersion": "CurseForge の MOD をローダーで絞り込むには、先にゲームバージョンを選択してください。",
   "anyLoader": "すべてのローダー",
   "clearFilters": "フィルターを解除",
   "versionDirectory": "選択中のバージョン",

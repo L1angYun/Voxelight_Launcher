@@ -29,6 +29,7 @@
   "matchInstance": "与此实例一致",
   "matchVersion": "与所选版本一致",
   "anyVersion": "任意游戏版本",
+  "loaderNeedsVersion": "请先选择游戏版本，再按加载器筛选 CurseForge 模组。",
   "anyLoader": "任意加载器",
   "clearFilters": "清除筛选",
   "versionDirectory": "所选版本",

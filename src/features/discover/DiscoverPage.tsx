@@ -104,6 +104,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const targetHeadingId = useId();
   const versionLabelId = useId();
   const loaderLabelId = useId();
+  const loaderHintId = useId();
   const [creating, setCreating] = useState(false);
   const [curseforgeConfigured, setCurseforgeConfigured] = useState<boolean | undefined>(undefined);
   const discover = useDiscover({
@@ -358,7 +359,11 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               </div>
               <div className="vx-discover-filter">
                 <span id={loaderLabelId}>{t("library:loader")}</span>
-                <Select aria-labelledby={loaderLabelId} aria-label={t("library:loader")} value={shownLoader} disabled={matchInstance || !supportsLoader}
+                {discover.loaderNeedsVersion ? <span className="sr-only" id={loaderHintId}>{t("discover:loaderNeedsVersion")}</span> : null}
+                <Select aria-labelledby={loaderLabelId} aria-label={t("library:loader")} value={shownLoader}
+                  disabled={matchInstance || !supportsLoader || discover.loaderNeedsVersion}
+                  triggerTitle={discover.loaderNeedsVersion ? t("discover:loaderNeedsVersion") : undefined}
+                  aria-describedby={discover.loaderNeedsVersion ? loaderHintId : undefined}
                   onChange={(value) => setLoader(value as DiscoverLoaderFilter)} options={loaderOptions} />
               </div>
               {boundInstance ? null : <Button variant="ghost" size="sm" disabled={!matchInstance && !gameVersion && !loader} onClick={clearFilters}>{t("discover:clearFilters")}</Button>}

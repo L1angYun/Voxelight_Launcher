@@ -156,7 +156,11 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const [matchRequested, updateMatchInstance] = useState(Boolean(targetVersionId));
   const matchInstance = bound || (matchRequested && Boolean(targetVersionId));
   const [gameVersion, updateGameVersion] = useState("");
-  const [loader, updateLoader] = useState<DiscoverLoaderFilter>("");
+  const [preferredLoader, updateLoader] = useState<DiscoverLoaderFilter>("");
+  // CurseForge's remote modLoaderType requires gameVersion. Keep the user's
+  // choice for local favorites, other sources and the next specific version.
+  const loaderNeedsVersion = source === "curseforge" && resourceType === "mod" && !favoritesOnly && !matchInstance && !gameVersion;
+  const loader = loaderNeedsVersion ? "" : preferredLoader;
   const [result, setResult] = useState<DiscoverResult>({ key: "", items: [], hasMore: false });
   const [requestState, setRequestState] = useState({ key: "", pending: true, error: "" });
   const [notice, setNotice] = useState("");
@@ -269,11 +273,11 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     updateGameVersion(next);
   }, [gameVersion, matchInstance]);
   const setLoaderFilter = useCallback((next: DiscoverLoaderFilter) => {
-    if (matchInstance || next === loader) return;
-    restartSearch();
+    if (matchInstance || next === preferredLoader) return;
+    if (!loaderNeedsVersion) restartSearch();
     updateMatchInstance(false);
     updateLoader(next);
-  }, [loader, matchInstance]);
+  }, [loaderNeedsVersion, matchInstance, preferredLoader]);
   const clearFilters = useCallback(() => {
     if (bound || (!matchInstance && !gameVersion && !loader)) return;
     restartSearch();
@@ -765,7 +769,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
 
   return { queue, canUseProject, saved, favorite, favoritesOnly, setFavoritesOnly, source, setSource, resourceType, setResourceType, query, setQuery, search, setSearch,
     sorts, sort, setSort, matchInstance, setMatchInstance, gameVersion, setGameVersion: setGameVersionFilter,
-    loader, setLoader: setLoaderFilter, clearFilters,
+    loader, loaderNeedsVersion, setLoader: setLoaderFilter, clearFilters,
     resources, loading, loadingMore, loadMore, loadMoreError, hasMore, total, focusId, clearFocus,
     stale, resultKey: result.key, error, notice, feedback, clearFeedback, context,
     filters: stale ? undefined : result.filters, matchedTarget: stale ? undefined : result.matchedTarget,
