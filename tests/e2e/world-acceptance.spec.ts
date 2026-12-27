@@ -760,7 +760,7 @@ interface CalmWordmarkSample {
 appearanceTest.describe("L-21 terrain uprising wordmark", () => {
   for (const theme of ["dark", "light"] as const) {
     for (const [width, height] of [[1440, 930], [1050, 720]] as const) {
-      appearanceTest(`${theme} ${width}x${height}: the Doto wordmark rises from the terrain, holds and falls into the world`, async ({ page }) => {
+      appearanceTest(`${theme} ${width}x${height}: Aurora sees the Doto wordmark rise from the terrain, hold and fall into the world`, async ({ page }) => {
         appearanceTest.setTimeout(90_000);
         const directory = resolve(evidence, `l21-wordmark-${theme}-${width}x${height}`);
         await mkdir(directory, { recursive: true });
@@ -777,7 +777,7 @@ appearanceTest.describe("L-21 terrain uprising wordmark", () => {
             startupRenderer: string | null; startupCharacter: string | null; startupDock: string | null;
             startupBeforeFall: string | null; startupWarm: string | null; worldFallAt: number;
           };
-          const host = window as unknown as { __wordmarkSamples?: Sample[]; __wordmarkDoneAt?: number };
+          const host = window as unknown as { __wordmarkSamples?: Sample[]; __wordmarkDoneAt?: number; __launchReadyAt?: number };
           const samples: Sample[] = [];
           host.__wordmarkSamples = samples;
           const started = performance.now();
@@ -793,6 +793,18 @@ appearanceTest.describe("L-21 terrain uprising wordmark", () => {
               const mode = scene.dataset.worldWordmarkMode ?? null;
               const intro = html.dataset.worldIntro ?? "off";
               if (intro === "on") sawIntroOn = true;
+              // The dock becomes usable during the console stage. The camera
+              // and the last falling cells can still be finishing behind it.
+              if (html.dataset.worldIntroStage === "console" && host.__launchReadyAt === undefined) {
+                const button = document.querySelector<HTMLButtonElement>('[data-launch-action="idle"]');
+                const dock = button?.closest(".vx-home__dock-wrap");
+                if (button && dock && !button.disabled && !button.closest('[inert], [aria-disabled="true"]')
+                  && getComputedStyle(dock).opacity === "1") {
+                  const box = button.getBoundingClientRect();
+                  const target = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+                  if (button.contains(target)) host.__launchReadyAt = performance.now();
+                }
+              }
               // The nominal timeline closes the launch flag after WORDMARK_FADE_END_MS
               // without a tail: disposeWordmark() turns the painter off in the same
               // frame, so record one terminal sample regardless of the wordmark mode.
@@ -857,7 +869,8 @@ appearanceTest.describe("L-21 terrain uprising wordmark", () => {
         const timing = await page.evaluate(() => {
           const samples = (window as unknown as { __wordmarkSamples?: WordmarkSample[] }).__wordmarkSamples ?? [];
           const on = samples.filter(sample => sample.intro === "on");
-          return { origin: performance.timeOrigin, firstOnAt: on[0]?.at ?? null, lastOnAt: on.at(-1)?.at ?? null };
+          const readyAt = (window as unknown as { __launchReadyAt?: number }).__launchReadyAt;
+          return { origin: performance.timeOrigin, firstOnAt: on[0]?.at ?? null, lastOnAt: on.at(-1)?.at ?? null, readyAt };
         });
         const active = samples.filter(sample => sample.intro === "on" && (sample.mode === "cold" || sample.mode === "replay"));
         // The wordmark may finish its landing in the tail after the launch flag
@@ -897,9 +910,9 @@ appearanceTest.describe("L-21 terrain uprising wordmark", () => {
         const firstOn = samples.find(sample => sample.intro === "on");
         const off = samples.find(sample => sample.intro === "off" && sample.at >= (firstOn?.at ?? 0));
         expect(off, "the intro reaches off").toBeTruthy();
-        // The shot is ~2 s by design (it ends when the camera settles and the
-        // console has risen); launch-ready stays well inside the 2.4 s deadline.
-        expect(off!.at - active[0].at, "launch-ready stays inside today's budget").toBeLessThanOrEqual(2250);
+        expect(timing.readyAt, "Launch is ready before the intro closes").toBeDefined();
+        expect(timing.readyAt! - active[0].at, "launch-ready stays inside today's budget").toBeLessThanOrEqual(2250);
+        expect(timing.readyAt!).toBeLessThanOrEqual(off!.at);
         expect(active.at(-1)!.time).toBeLessThanOrEqual(2100);
 
         expect(failures).toEqual([]);
@@ -916,7 +929,7 @@ appearanceTest.describe("L-21 terrain uprising wordmark", () => {
         await writeFile(resolve(directory, "frames.json"), JSON.stringify({
           theme, viewport: { width, height }, mode: "cold", onAt: timing.origin + (timing.firstOnAt ?? 0),
           frames: composited.map(frame => Math.round(frame.timestamp * 1000 - (timing.origin + (timing.firstOnAt ?? 0)))),
-          savedFrames: picks.length, samples,
+          savedFrames: picks.length, launchReadyMs: timing.readyAt! - active[0].at, samples,
         }, null, 2));
       });
     }
