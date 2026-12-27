@@ -754,6 +754,23 @@ describe("launcher controller", () => {
     expect(current.notice?.code).toBe("instance.required");
   });
 
+  it("takes Aurora's last 400 lines in batch order before handling a crash", async () => {
+    await render();
+    const lines = Array.from({ length: 402 }, (_, index) => ({
+      gameId: "Aurora", level: index % 2 ? "warn" : "game", message: String(index), timestamp: String(index),
+    }));
+    await act(async () => {
+      const log = listeners.get("launcher://log")!;
+      log(lines[0]);
+      for (let i = 1; i < lines.length; i += 32) log(lines.slice(i, i + 32));
+      log([{ ...lines[0], gameId: "Aurora-other" }]);
+      listeners.get("launcher://game-exit")!({ gameId: "Aurora", code: 1 });
+      log([lines[0]]);
+    });
+    expect(current.logs).toHaveLength(400);
+    expect(current.logs).toEqual(lines.slice(-400));
+  });
+
   it("keeps only the crashed game's output even when other launches log before and after exit", async () => {
     await render();
     await act(async () => {

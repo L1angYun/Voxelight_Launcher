@@ -716,12 +716,19 @@ export function useLauncherController(): LauncherContextValue {
           publishProgress(event, request);
         }
       }),
-      events<LogEntry>("launcher://log", (item) => {
-        if (!active || !item.gameId || recentlyExitedGames.current.includes(item.gameId)) return;
-        const buffer = gameLogs.current.get(item.gameId) ?? [];
-        if (buffer.length === 400) buffer.shift();
-        buffer.push(item);
-        gameLogs.current.set(item.gameId, buffer);
+      events<LogEntry | LogEntry[]>("launcher://log", (payload) => {
+        if (!active) return;
+        // Native game batches belong to one launch. Finish the update in this
+        // callback so an exit dispatched immediately afterwards sees the tail.
+        const batch = Array.isArray(payload) ? payload : [payload];
+        const gameId = batch[0]?.gameId;
+        if (!gameId || recentlyExitedGames.current.includes(gameId)) return;
+        const buffer = gameLogs.current.get(gameId) ?? [];
+        for (const item of batch) {
+          if (item.gameId === gameId) buffer.push(item);
+        }
+        if (buffer.length > 400) buffer.splice(0, buffer.length - 400);
+        gameLogs.current.set(gameId, buffer);
       }),
       events<Omit<GameExitEvent, "requestedStop"> & { requestedStop?: boolean }>("launcher://game-exit", (result) => {
         if (!active || recentlyExitedGames.current.includes(result.gameId)) return;
