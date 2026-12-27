@@ -35,6 +35,7 @@ mod file_inventory;
 mod game_folder_commands;
 mod game_folders;
 mod game_launch;
+mod game_output;
 mod game_libraries;
 mod game_window;
 mod game_process;
@@ -265,12 +266,15 @@ pub fn run() {
             let state = std::sync::Arc::new(state);
             let lumen = assistant::session::Sessions::attached(&state);
             let sessions = std::sync::Arc::downgrade(&lumen);
+            let launcher = std::sync::Arc::downgrade(&state);
             app.manage(lumen);
             tauri::async_runtime::spawn(async move {
                 loop {
                     tokio::time::sleep(std::time::Duration::from_secs(30)).await;
                     let Some(sessions) = sessions.upgrade() else { break };
                     sessions.expire(std::time::Instant::now());
+                    let Some(state) = launcher.upgrade() else { break };
+                    state.request_ledger.expire();
                 }
             });
             state.control.bind_events(app.handle().clone());

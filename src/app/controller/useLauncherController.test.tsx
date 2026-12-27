@@ -8,6 +8,7 @@ import { createLauncherI18n } from "../../i18n";
 import { GlassProvider } from "../../visual/glass/GlassSystem";
 import { AppearanceProvider } from "../AppearanceProvider";
 import {
+  acknowledgeGameLog,
   command,
   defaults,
   events,
@@ -22,6 +23,7 @@ import type { LauncherContextValue } from "./types";
 
 vi.mock("../../lib/launcher", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../../lib/launcher")>()),
+  acknowledgeGameLog: vi.fn(),
   command: vi.fn(),
   events: vi.fn(),
 }));
@@ -752,6 +754,73 @@ describe("launcher controller", () => {
     await act(async () => current.launchMultiplayer("1.21.1", "play.example.invalid:25565"));
     expect(commandMock).not.toHaveBeenCalledWith("launch_game", expect.anything());
     expect(current.notice?.code).toBe("instance.required");
+  });
+
+  it("acknowledges Aurora batches once applied and keeps cumulative gaps past the copied tail", async () => {
+    await render();
+    const log = listeners.get("launcher://log")!;
+    const gameId = "Aurora";
+    const line = (n: number) => ({ gameId, level: "game", message: String(n), timestamp: "now" });
+    await act(async () => {
+      for (let i = 0; i < 2048; i += 64) {
+        const batch = { gameId, sequence: i + 64, skipped: 7, lines: Array.from({ length: 64 }, (_, j) => line(i + j)) };
+        log(batch);
+        log(batch);
+      }
+      listeners.get("launcher://game-exit")!({ gameId, code: 1 });
+    });
+    expect(acknowledgeGameLog).toHaveBeenCalledWith(gameId, 2048);
+    expect(current.logs[0].output?.skipped).toBe(7);
+    expect(current.logs.slice(-2).map(row => row.message)).toEqual(["2046", "2047"]);
+    expect(current.logs).toHaveLength(400);
+  });
+
+  it("keeps one translatable Aurora warning when a large line fills the byte budget", async () => {
+    await render();
+    const gameId = "Aurora-gap";
+    const line = (message: string) => ({ gameId, level: "warn", message, timestamp: "now" });
+    await act(async () => {
+      listeners.get("launcher://log")!({
+        gameId, sequence: 8, skipped: 7, gap: true,
+        lines: [line("Game output queue full. Skipped 7 lines."), line("Aurora tail")],
+      });
+      listeners.get("launcher://game-exit")!({ gameId, code: 1, output: { skipped: 7 } });
+    });
+    expect(current.logs.map(row => row.message)).toEqual(["", "Aurora tail"]);
+    expect(current.logs[0].output?.skipped).toBe(7);
+  });
+
+  it("discards an unregistered Aurora launch without a crash or a late buffer", async () => {
+    await render();
+    const gameId = "Aurora-failed";
+    const log = listeners.get("launcher://log")!;
+    const initial = current.notice;
+    await act(async () => {
+      log({ gameId, level: "warn", message: "Aurora early output" });
+      log({ gameId, sequence: 2, discard: true, lines: [] });
+      log({ gameId, level: "warn", message: "Aurora late output" });
+      listeners.get("launcher://game-exit")!({ gameId, code: 1 });
+    });
+    expect(acknowledgeGameLog).toHaveBeenCalledWith(gameId, 2);
+    expect(current.notice).toBe(initial);
+    expect(current.logs).toEqual([]);
+  });
+
+  it("takes Aurora's last 400 lines in batch order before handling a crash", async () => {
+    await render();
+    const lines = Array.from({ length: 402 }, (_, index) => ({
+      gameId: "Aurora", level: index % 2 ? "warn" : "game", message: String(index), timestamp: String(index),
+    }));
+    await act(async () => {
+      const log = listeners.get("launcher://log")!;
+      log(lines[0]);
+      for (let i = 1; i < lines.length; i += 32) log(lines.slice(i, i + 32));
+      log([{ ...lines[0], gameId: "Aurora-other" }]);
+      listeners.get("launcher://game-exit")!({ gameId: "Aurora", code: 1 });
+      log([lines[0]]);
+    });
+    expect(current.logs).toHaveLength(400);
+    expect(current.logs).toEqual(lines.slice(-400));
   });
 
   it("keeps only the crashed game's output even when other launches log before and after exit", async () => {

@@ -88,6 +88,14 @@ pub(crate) fn step(handle: &tauri::AppHandle, name: &'static str) {
 
 /// The main window answers a native close request once its save guard agrees.
 pub(crate) fn listen(window: &tauri::WebviewWindow) {
+    // A successful native send only schedules the callback. The main
+    // controller confirms each sequence after applying it to its log buffer.
+    let output = window.state::<Arc<LauncherState>>().games.output.clone();
+    window.listen("launcher://log-ack", move |event| {
+        if let Ok(receipt) = serde_json::from_str(event.payload()) {
+            output.acknowledge(receipt);
+        }
+    });
     // Never infer approval from a missing renderer. Queue an early close
     // until React has installed both its guard and its cancellation listener.
     let app = window.app_handle().clone();
@@ -209,6 +217,12 @@ pub(crate) fn destroyed(handle: &tauri::AppHandle, label: &str) {
 pub(crate) fn finish(handle: &tauri::AppHandle) {
     let state = handle.state::<Arc<LauncherState>>().inner().clone();
     let clock = handle.state::<Exit>().start(state.data_dir.join("logs"), "exit");
+    // The normal close already flushed before destroying the window. Catch
+    // lines accepted during teardown and native exits without a window close.
+    clock.step("game-output");
+    if !state.games.output.flush() {
+        eprintln!("[voxelight/game] could not confirm game output during launcher exit");
+    }
     clock.step("notifications");
     crate::notifications::clear_on_exit(handle);
     clock.step("mcp-stop");

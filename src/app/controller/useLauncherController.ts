@@ -2,6 +2,7 @@ import { rememberServer } from "../../lib/quickPlay";
 import { measureLaunch, type LaunchProgress } from "../../lib/launchProgress";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+  acknowledgeGameLog,
   appearanceFields,
   command,
   configChanges,
@@ -11,6 +12,7 @@ import {
   type Bootstrap,
   type Config,
   type GameExitEvent,
+  type GameLogBatch,
   type LogEntry,
   type LaunchResult,
   type GameStopResult,
@@ -158,7 +160,7 @@ export function useLauncherController(): LauncherContextValue {
   // contain games launched elsewhere, for which we have no account or server.
   const firstAttempt = useRef<LaunchRequest>(undefined);
   const [logs, setLogs] = useState<LogEntry[]>([]);
-  const gameLogs = useRef(new Map<string, LogEntry[]>());
+  const gameLogs = useRef(new Map<string, { lines: LogEntry[]; sequence: number; skipped: number }>());
   const [busy, setBusy] = useState("");
   const [notice, setNotice] = useState<LauncherNotice | null>(null);
   const [lastLaunched, setLastLaunched] = useState<LaunchResult & { instanceId?: string }>();
@@ -716,19 +718,50 @@ export function useLauncherController(): LauncherContextValue {
           publishProgress(event, request);
         }
       }),
-      events<LogEntry>("launcher://log", (item) => {
-        if (!active || !item.gameId || recentlyExitedGames.current.includes(item.gameId)) return;
-        const buffer = gameLogs.current.get(item.gameId) ?? [];
-        if (buffer.length === 400) buffer.shift();
-        buffer.push(item);
-        gameLogs.current.set(item.gameId, buffer);
+      events<LogEntry | LogEntry[] | GameLogBatch>("launcher://log", (payload) => {
+        if (!active) return;
+        const batch = !Array.isArray(payload) && "sequence" in payload ? payload : undefined;
+        const lines = Array.isArray(payload) ? payload : "lines" in payload ? payload.lines : [payload];
+        const gameId = batch?.gameId ?? lines[0]?.gameId;
+        if (!gameId) return;
+        if (batch?.discard) {
+          gameLogs.current.delete(gameId);
+          if (!recentlyExitedGames.current.includes(gameId)) {
+            recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), gameId];
+          }
+          acknowledgeGameLog(gameId, batch.sequence);
+          return;
+        }
+        if (recentlyExitedGames.current.includes(gameId)) return;
+        const buffer = gameLogs.current.get(gameId) ?? { lines: [], sequence: 0, skipped: 0 };
+        // An acknowledgement can be lost after the page applied a batch.
+        if (!batch || batch.sequence > buffer.sequence) {
+          // The native gap marker is for the file. Keep its cumulative count
+          // outside the tail so the copied report can translate it exactly once.
+          for (const item of batch?.gap ? lines.slice(1) : lines) {
+            if (item.gameId === gameId) buffer.lines.push(item);
+          }
+          if (buffer.lines.length > 400) buffer.lines.splice(0, buffer.lines.length - 400);
+          if (batch) {
+            buffer.sequence = batch.sequence;
+            buffer.skipped = batch.skipped;
+          }
+          gameLogs.current.set(gameId, buffer);
+        }
+        if (batch) acknowledgeGameLog(gameId, batch.sequence);
       }),
       events<Omit<GameExitEvent, "requestedStop"> & { requestedStop?: boolean }>("launcher://game-exit", (result) => {
         if (!active || recentlyExitedGames.current.includes(result.gameId)) return;
         recentlyExitedGames.current = [...recentlyExitedGames.current.slice(-31), result.gameId];
         setLastLaunched(game => game?.gameId === result.gameId ? undefined : game);
         setRunningGames(games => games.filter((game) => game.gameId !== result.gameId));
-        const snapshot = gameLogs.current.get(result.gameId) ?? [];
+        const buffer = gameLogs.current.get(result.gameId);
+        const snapshot = buffer?.lines ?? [];
+        const output = { skipped: buffer?.skipped, ...result.output };
+        if (output.skipped || output.pageFailed || output.fileFailed || output.truncated) {
+          if (snapshot.length >= 400) snapshot.shift();
+          snapshot.unshift({ level: "warn", message: "", timestamp: "", output });
+        }
         gameLogs.current.delete(result.gameId);
         const locallyRequested = requestedStopGames.current.delete(result.gameId);
         // Pending force-stop consent does not mean a close reached Java.

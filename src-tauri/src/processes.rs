@@ -373,7 +373,7 @@ fn recover_games_once(app: &AppHandle, state: &Arc<LauncherState>) -> bool {
     }, |id, pid, process| {
         let (app, state) = (app.clone(), state.clone());
         tauri::async_runtime::spawn(async move {
-            finish_game(&app, &state, &id, pid, process.wait().await, None, None);
+            finish_game(&app, &state, &id, pid, process.wait().await, None, None, None);
         });
     })
 }
@@ -575,6 +575,7 @@ pub(crate) fn finish_game(
     exit: crate::game_process::GameExit,
     hint: Option<&str>,
     notice: Option<serde_json::Value>,
+    output: Option<crate::game_output::OutputStatus>,
 ) {
     match unregister(state, game_id, |games| {
         let _ = app.emit("launcher://games", games);
@@ -603,6 +604,9 @@ pub(crate) fn finish_game(
     let mut payload = exit.event_payload(game_id, pid, hint);
     if let Some(notice) = notice {
         payload["notice"] = notice;
+    }
+    if let Some(output) = output {
+        payload["output"] = serde_json::json!(output);
     }
     let _ = app.emit("launcher://game-exit", payload);
 }

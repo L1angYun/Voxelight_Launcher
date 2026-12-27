@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::OnceCell;
 
+mod snapshots;
+
 const DEFAULT_TTL: Duration = Duration::from_secs(10 * 60);
 
 struct Entry {
@@ -18,6 +20,7 @@ type Clock = dyn Fn() -> Instant + Send + Sync;
 /// Runs a replayed IPC command at most once per request id.
 pub(crate) struct RequestLedger {
     entries: Mutex<HashMap<String, Arc<Entry>>>,
+    snapshots: Arc<snapshots::Budget>,
     ttl: Duration,
     clock: Arc<Clock>,
 }
@@ -32,9 +35,60 @@ impl RequestLedger {
     fn with_clock(ttl: Duration, clock: Arc<Clock>) -> Self {
         Self {
             entries: Mutex::new(HashMap::new()),
+            snapshots: Default::default(),
             ttl,
             clock,
         }
+    }
+
+    /// The desktop timer also calls this when the player leaves the launcher idle.
+    pub(crate) fn expire(&self) {
+        drop(self.pruned_entries());
+    }
+
+    fn pruned_entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, Arc<Entry>>> {
+        let mut entries = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        let now = (self.clock)();
+        entries.retain(|_, entry| {
+            let finished = entry.finished_at.lock().unwrap_or_else(|e| e.into_inner());
+            finished.is_none_or(|at| now.saturating_duration_since(at) < self.ttl)
+        });
+        entries
+    }
+
+    /// Share the scan and its exact reply, including errors. Only the initializer
+    /// gets the original tree. Replays rebuild it without consulting live state.
+    pub(crate) async fn snapshot<T>(
+        &self, request_id: Option<&str>, directory: &std::path::Path,
+        run: impl Future<Output = Result<T, String>>,
+    ) -> Result<T, String>
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned + Send + 'static,
+    {
+        if !request_id.is_some_and(valid_id) {
+            return run.await;
+        }
+        let mut original = None;
+        // Keep distinct wire types distinct in the type-erased ledger even
+        // though their compressed representations have the same Rust type.
+        let (stored, _) = self.once(request_id, async {
+            let value = run.await?;
+            let budget = self.snapshots.clone();
+            let directory = directory.to_owned();
+            let (value, stored) = tokio::task::spawn_blocking(move || {
+                let stored = budget.store(&directory, &value);
+                (value, stored)
+            }).await.map_err(|error| error.to_string())?;
+            original = Some(value);
+            stored.map(|reply| (Arc::new(reply), std::marker::PhantomData::<fn() -> T>))
+                .map_err(|error| error.to_string())
+        }).await?;
+        if let Some(value) = original {
+            return Ok(value);
+        }
+        tokio::task::spawn_blocking(move || stored.read()).await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
     }
 
     /// The task goes on the heap before anything waits on it. Tauri builds each
@@ -56,19 +110,8 @@ impl RequestLedger {
         let Some(id) = request_id.filter(|id| valid_id(id)) else {
             return run.await;
         };
-        let now = (self.clock)();
         let entry = {
-            let mut entries = self.entries.lock().unwrap_or_else(|error| error.into_inner());
-            entries.retain(|_, entry| {
-                let finished = entry
-                    .finished_at
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner());
-                match *finished {
-                    Some(at) => now.saturating_duration_since(at) < self.ttl,
-                    None => true,
-                }
-            });
+            let mut entries = self.pruned_entries();
             if entries
                 .get(id)
                 .is_some_and(|entry| !entry.cell.is::<OnceCell<T>>())

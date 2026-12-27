@@ -301,3 +301,92 @@ fn a_finished_entry_older_than_ten_minutes_is_dropped_and_a_running_one_is_not()
         assert_eq!(runs.load(Ordering::SeqCst), 3);
     });
 }
+
+#[test]
+fn aurora_refreshes_replay_the_original_snapshot_without_retaining_value_trees() {
+    use serde_json::{json, Value};
+    let ledger = RequestLedger::default();
+    let dir = crate::staging::StagingDirectory::create(
+        std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
+    ).unwrap();
+    let fixture = |revision| json!({
+        "revision": revision, "instances": [{"name": "Aurora", "notes": "Aurora".repeat(2000)}],
+    });
+    block_on(async {
+        for n in 0..30 {
+            let id = format!("Aurora-{n}");
+            let reply = ledger.snapshot(Some(&id), dir.path(), async { Ok::<_, String>(fixture(n)) }).await;
+            assert_eq!(reply.unwrap(), fixture(n));
+        }
+        let replay = ledger.snapshot(Some("Aurora-0"), dir.path(), async { Err::<Value, _>("ran again".to_owned()) }).await;
+        assert_eq!(replay.unwrap(), fixture(0));
+    });
+    let entries = ledger.entries.lock().unwrap();
+    assert_eq!(entries.len(), 30);
+    assert!(!entries.values().any(|e| e.cell.is::<OnceCell<Result<Value, String>>>()));
+}
+
+#[test]
+fn aurora_over_budget_snapshots_and_errors_replay_until_idle_expiry() {
+    let dir = crate::staging::StagingDirectory::create(
+        std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
+    ).unwrap();
+    let start = Instant::now();
+    let now = Arc::new(Mutex::new(start));
+    let clock = now.clone();
+    let mut ledger = RequestLedger::with_clock(DEFAULT_TTL, Arc::new(move || *clock.lock().unwrap()));
+    Arc::get_mut(&mut ledger.snapshots).unwrap().limit = 128;
+    let small = serde_json::json!({"name": "Aurora"});
+    let large = serde_json::json!({"name": "Aurora", "instances": (0..500).collect::<Vec<_>>()});
+    block_on(async {
+        for (id, reply) in [("Aurora-small", Ok(small)), ("Aurora-big", Ok(large)), ("Aurora-error", Err("Aurora".to_string()))] {
+            let first = ledger.snapshot(Some(id), dir.path(), async { reply.clone() }).await;
+            assert_eq!(first, reply);
+            let again = ledger.snapshot(Some(id), dir.path(), async { panic!("Aurora ran twice") }).await;
+            assert_eq!(again, reply);
+        }
+        let used = ledger.snapshots.used.load(Ordering::Relaxed);
+        assert!(used > 0 && used <= 128);
+        *now.lock().unwrap() = start + Duration::from_secs(599);
+        ledger.expire();
+        assert_eq!(ledger.entries.lock().unwrap().len(), 3);
+        *now.lock().unwrap() = start + Duration::from_secs(600);
+        ledger.expire();
+        assert!(ledger.entries.lock().unwrap().is_empty());
+        assert_eq!(ledger.snapshots.used.load(Ordering::Relaxed), 0);
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 0);
+    });
+}
+
+fn aurora_version(n: usize) -> crate::models::InstalledVersion {
+    crate::models::InstalledVersion {
+        id: format!("Aurora-{n}"), version_type: "release".into(), installed: true,
+        launchable: false, reason: Some("Aurora test version".into()), reason_code: Some("fixture".into()),
+        java_major: Some(21), loader: "fabric".into(), loader_version: "0.16.9".into(),
+        effective_loader: Some(("fabric".into(), "0.16.9".into(), true)),
+    }
+}
+
+#[test]
+fn aurora_scan_replays_the_wire_reply_and_shares_the_bootstrap_budget() {
+    use crate::launch_commands::scan_reply;
+    let dir = crate::staging::StagingDirectory::create(
+        std::env::temp_dir().join(format!("Aurora-{}", uuid::Uuid::new_v4())),
+    ).unwrap();
+    let ledger = RequestLedger::default();
+    block_on(async {
+        let first = scan_reply(&ledger, dir.path(), Some("Aurora-scan"), async {
+            Ok((0..500).map(aurora_version).collect())
+        }).await.unwrap();
+        let replay = scan_reply(&ledger, dir.path(), Some("Aurora-scan"), async {
+            panic!("Aurora scan repeated")
+        }).await.unwrap();
+        let wire = serde_json::to_value(&first).unwrap();
+        assert_eq!(wire, serde_json::to_value(&replay).unwrap());
+        assert!(wire[0].get("loader").is_none());
+        let used = ledger.snapshots.used.load(Ordering::Relaxed);
+        assert!(used > 0 && used < serde_json::to_vec(&wire).unwrap().len());
+        ledger.snapshot(Some("Aurora-bootstrap"), dir.path(), async { Ok(wire) }).await.unwrap();
+        assert!(ledger.snapshots.used.load(Ordering::Relaxed) > used);
+    });
+}

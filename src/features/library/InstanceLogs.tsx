@@ -135,7 +135,7 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
   }, []);
 
   // A new start makes the diagnosis of the last one stale, also one still on its way.
-  // The game can start and end between two renders, and its end alone changes nothing.
+  // The same start can also gain final Java evidence when it ends.
   const latestGame = gameId ?? sessionId;
   // A restart and an old reply can share a render, before the effect invalidates the request.
   const currentResult = result?.gameId === latestGame ? result : null;
@@ -247,8 +247,18 @@ export function InstanceLogs({ versionId, instanceId, report = 0, onReportTaken 
     }
   };
 
+  const previousRunning = useRef(gameId);
   const analyzeRef = useRef(analyze);
   analyzeRef.current = analyze;
+  useEffect(() => {
+    const ended = previousRunning.current;
+    previousRunning.current = gameId;
+    // Native exit follows the last Java write. Replace any still-visible or
+    // pending analysis from this run, including a reply that arrives later.
+    if (ended && !gameId && sessionId === ended && (analyzing || diagnosisOpen) && !report) {
+      void analyzeRef.current();
+    }
+  }, [gameId, sessionId, analyzing, diagnosisOpen, report]);
   useEffect(() => {
     if (report) void analyzeRef.current(report);
   }, [report]);

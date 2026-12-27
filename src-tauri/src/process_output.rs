@@ -97,10 +97,15 @@ pub(crate) async fn next_process_line_with<R: AsyncBufRead + Unpin>(
 }
 
 pub(crate) fn append_log(directory: &Path, record: &str) -> io::Result<()> {
+    append_logs(directory, &[record])
+}
+
+/// Share one lock and one append per shard, even when a batch straddles rotation.
+pub(crate) fn append_logs(directory: &Path, records: &[impl AsRef<str>]) -> io::Result<()> {
     let _guard = WRITE_LOG
         .lock()
         .map_err(|_| io::Error::other("log lock poisoned"))?;
-    append_limited(directory, record.as_bytes(), LOG_SHARD_BYTES)
+    append_limited(directory, records, LOG_SHARD_BYTES)
 }
 
 fn ordinary(path: &Path) -> io::Result<Option<u64>> {
@@ -121,35 +126,52 @@ fn ordinary(path: &Path) -> io::Result<Option<u64>> {
     }
 }
 
-fn append_limited(directory: &Path, record: &[u8], shard_limit: u64) -> io::Result<()> {
-    let marker = "输出记录过大，已省略\n".as_bytes();
-    let record = if record.len() as u64 > shard_limit {
-        marker
-    } else {
-        record
-    };
-    if record.len() as u64 > shard_limit {
-        return Err(io::Error::other("bad log size limit"));
-    }
+fn append_limited(directory: &Path, records: &[impl AsRef<str>], shard_limit: u64) -> io::Result<()> {
     crate::storage::checked_absolute(directory).map_err(io::Error::other)?;
     fs::create_dir_all(directory)?;
     let current = directory.join("launcher-current.log");
-    let length = ordinary(&current)?.unwrap_or(0);
-    if length.saturating_add(record.len() as u64) > shard_limit {
-        // Rotate only this format's owned names. Legacy dated logs and
-        // unrelated files in the directory never enter this loop.
-        let archive = |n| directory.join(format!("launcher-current.{n}.log"));
-        let last = archive(ACTIVE_LOGS - 1);
-        if ordinary(&last)?.is_some() {
-            fs::remove_file(last)?;
+    let mut length = ordinary(&current)?.unwrap_or(0);
+    let mut bytes = Vec::new();
+    for record in records {
+        let mut record = record.as_ref().as_bytes();
+        if record.len() as u64 > shard_limit {
+            record = "输出记录过大，已省略\n".as_bytes();
         }
-        for n in (1..ACTIVE_LOGS - 1).rev() {
-            let previous = archive(n);
-            if ordinary(&previous)?.is_some() {
-                fs::rename(previous, archive(n + 1))?;
-            }
+        if record.len() as u64 > shard_limit {
+            return Err(io::Error::other("bad log size limit"));
         }
-        fs::rename(&current, archive(1))?;
+        if length.saturating_add(record.len() as u64) > shard_limit {
+            write_shard(&current, &bytes)?;
+            bytes.clear();
+            rotate(directory, &current)?;
+            length = 0;
+        }
+        bytes.extend_from_slice(record);
+        length += record.len() as u64;
+    }
+    write_shard(&current, &bytes)
+}
+
+fn rotate(directory: &Path, current: &Path) -> io::Result<()> {
+    // Rotate only this format's owned names. Legacy dated logs and
+    // unrelated files in the directory never enter this loop.
+    let archive = |n| directory.join(format!("launcher-current.{n}.log"));
+    let last = archive(ACTIVE_LOGS - 1);
+    if ordinary(&last)?.is_some() {
+        fs::remove_file(last)?;
+    }
+    for n in (1..ACTIVE_LOGS - 1).rev() {
+        let previous = archive(n);
+        if ordinary(&previous)?.is_some() {
+            fs::rename(previous, archive(n + 1))?;
+        }
+    }
+    fs::rename(current, archive(1))
+}
+
+fn write_shard(current: &Path, record: &[u8]) -> io::Result<()> {
+    if record.is_empty() {
+        return Ok(());
     }
     OpenOptions::new()
         .create(true)
@@ -293,11 +315,23 @@ mod tests {
     }
 
     #[test]
+    fn aurora_rotates_between_records_inside_a_batch() {
+        let path = test_directory();
+        let records = ["Aurora-1\n", "Aurora-2\n", "Aurora-3\n", "Aurora-4\n"];
+        append_limited(&path, &["Aurora-0\n"], 18).unwrap();
+        append_limited(&path, &records, 18).unwrap();
+        assert_eq!(fs::read_to_string(path.join("launcher-current.2.log")).unwrap(), "Aurora-0\nAurora-1\n");
+        assert_eq!(fs::read_to_string(path.join("launcher-current.1.log")).unwrap(), "Aurora-2\nAurora-3\n");
+        assert_eq!(fs::read_to_string(path.join("launcher-current.log")).unwrap(), "Aurora-4\n");
+        fs::remove_dir_all(path).unwrap();
+    }
+
+    #[test]
     fn m07_log_rotates_only_owned_shards_and_keeps_the_latest_record() {
         let path = test_directory();
         fs::write(path.join("launcher-2026-11-01.log"), "existing history").unwrap();
         for n in 0..12 {
-            append_limited(&path, format!("record {n:02}\n").as_bytes(), 15).unwrap();
+            append_limited(&path, &[format!("record {n:02}\n")], 15).unwrap();
         }
         let current = path.join("launcher-current.log");
         assert_eq!(fs::read_to_string(current).unwrap(), "record 11\n");

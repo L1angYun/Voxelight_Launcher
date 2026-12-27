@@ -99,6 +99,8 @@
   "anotherRunning": "Otra instancia está en ejecución",
   "show": "Ver",
   "crashed": "El juego se cerró inesperadamente (código de salida {{code}})",
+  "outputSkipped": "El lanzador omitió {{lines}} líneas de la salida del juego porque la cola estaba llena.",
+  "outputIncomplete": "El registro del juego podría estar incompleto.",
   "crashBody": "Consulta el registro del juego para ver los detalles. Puedes copiarlo al pedir ayuda.",
   "crashGraphicsRace": "El juego se detuvo mientras cargaba su biblioteca gráfica. Lo más probable es que sea un fallo de sincronización conocido de esta versión de LWJGL que provocan algunos mods, no un problema de tus archivos. Volver a iniciarlo suele funcionar.",
   "crashPrompt": "{{name}} se cerró con el código de salida {{code}}. Explica la causa probable y la solución más segura según el registro.",
