@@ -2529,6 +2529,44 @@ fn aurora_pin(version: &mut serde_json::Value, id: &str) {
     }]);
 }
 
+#[test]
+fn aurora_cancel_while_staging_discards_earlier_updates() {
+    let (root, state) = resource_fixture();
+    let directory = mods(&state);
+    fs::create_dir_all(&directory).unwrap();
+    fs::write(directory.join("a1.jar"), b"a1").unwrap();
+    fs::write(directory.join("n1.jar"), b"n1").unwrap();
+    let before = c8_snapshot(&directory);
+    let cdn = RangeServer::new(vec![Scripted::ok(b"a2", "\"a\""), Scripted::silent()]);
+    let a2 = aurora_version("a2", "Aurora", 2, &cdn);
+    let n2 = aurora_version("n2", "Night", 2, &cdn);
+    let local = json(serde_json::json!({
+        format!("{:x}", Sha512::digest(b"a1")): aurora_version("a1", "Aurora", 1, &cdn),
+        format!("{:x}", Sha512::digest(b"a2")): a2,
+        format!("{:x}", Sha512::digest(b"n1")): aurora_version("n1", "Night", 1, &cdn),
+    }));
+    let api = RangeServer::new(vec![local.clone(), json(a2), local, json(n2)]);
+    let endpoints = Endpoints::set(&state, &api, &cdn);
+    let updates = vec![aurora_request("a1.jar", "a2"), aurora_request("n1.jar", "n2")];
+    let (result, ()) = c8_runtime().block_on(async {
+        let update = crate::resource_updates::update_resources_for_state(&state, "fabric-test".into(), None, updates);
+        let cancel = async {
+            tokio::time::timeout(Duration::from_secs(60), async {
+                while cdn.count() < 2 { tokio::time::sleep(Duration::from_millis(10)).await; }
+            }).await.unwrap();
+            let job = state.control.list().into_iter().find(|job| job.kind == "resource-update").unwrap();
+            state.control.cancel(&job.id);
+        };
+        futures_util::future::join(update, cancel).await
+    });
+    let after = c8_snapshot(&directory);
+    drop(endpoints);
+    drop(state);
+    cleanup_fixture(root);
+    assert_eq!(after, before);
+    assert_eq!(result.err().unwrap().code, "download.cancelled");
+}
+
 fn aurora_pair(night_first: bool, relation: &str, pin: Option<&str>) -> (Vec<usize>, Vec<bool>) {
     let (root, state) = resource_fixture();
     let directory = mods(&state);

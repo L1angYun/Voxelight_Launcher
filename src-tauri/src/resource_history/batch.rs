@@ -296,8 +296,9 @@ impl Batch {
     pub(crate) fn publish(
         &mut self, game: &Path, transaction: &Path,
         require_no_pending: impl Fn(&Path) -> Result<(), String>,
+        begin_commit: impl FnOnce() -> Result<(), String>,
     ) -> AppResult<()> {
-        self.apply(game, transaction, None, require_no_pending, move_file)
+        self.apply(game, transaction, None, require_no_pending, begin_commit, move_file)
     }
 
     pub(crate) fn restored_files(&self) -> usize {
@@ -309,6 +310,7 @@ impl Batch {
     fn apply(
         &mut self, game: &Path, transaction: &Path, selected: Option<usize>,
         require_no_pending: impl Fn(&Path) -> Result<(), String>,
+        begin_commit: impl FnOnce() -> Result<(), String>,
         mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
     ) -> AppResult<()> {
         let undo = match self.status.as_str() {
@@ -340,6 +342,7 @@ impl Batch {
                 step.verify(self, &step.saved)?;
             }
         }
+        begin_commit()?;
         // From this durable intent through the final journal write there is
         // no cancellation. On any error the very same recovery runs now.
         self.status = if undo { "rollingBack" } else { "committing" }.into();
@@ -426,7 +429,7 @@ pub(crate) fn rollback(game: &Path, id: &str, selected: Option<usize>) -> AppRes
     require_idle(game)?;
     let (mut batch, transaction) = Batch::read(game, id)?;
     if batch.status != "committed" { return Err(INVALID.into()); }
-    batch.apply(game, &transaction, selected, |_| Ok(()), move_file)?;
+    batch.apply(game, &transaction, selected, |_| Ok(()), || Ok(()), move_file)?;
     Ok(batch)
 }
 

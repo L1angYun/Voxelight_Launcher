@@ -365,11 +365,8 @@ async fn stage_updates(
                 }
             }
             Err(error) => {
+                state.control.checkpoint().await?;
                 failures.push((index, error));
-                if let Err(cancelled) = state.control.checkpoint().await {
-                    failures.extend((index + 1..updates.len()).map(|i| (i, expected(cancelled.clone()))));
-                    break;
-                }
             }
         }
     }
@@ -387,11 +384,16 @@ async fn stage_updates(
         result.failure.get_or_insert(error);
     }
     if !batch.items.is_empty() {
+        state.control.checkpoint().await?;
         batch.prepare(&transaction)?;
-        // The empty staged record is sufficient until publish writes the
-        // complete intent. The stage must outlive any interrupted file move.
-        stage.preserve();
-        batch.publish(game, &transaction, crate::resource_transactions::require_no_pending)?;
+        state.control.checkpoint().await?;
+        batch.publish(game, &transaction, crate::resource_transactions::require_no_pending, || {
+            // Verification can take time. Only hand the stage to recovery
+            // once the full plan is ready to commit without interruption.
+            state.control.task_cancellation().check()?;
+            stage.preserve();
+            Ok(())
+        })?;
         result.cleanup_pending = batch.cleanup_pending(game);
         resource_history::tidy_batches(game);
     }

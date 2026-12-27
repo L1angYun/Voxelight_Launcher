@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Cancelling a batch before installation starts now leaves all the selected files unchanged, including updates that finished downloading.
 - After restoring an instance backup, you can finish undoing the first mod installed into an empty folder.
 - If a resource update was interrupted, finish recovery before copying the instance.
 - Retrying a failed install now stops if the instance was replaced or its game folder changed. Choose the destination again to continue.
