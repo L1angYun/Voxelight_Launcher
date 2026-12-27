@@ -491,6 +491,8 @@
     "assistant.unsupportedEffort": "此模型或地址不支持所选思考模式，请选择其他模式。",
     "assistant.imageRefused": "当前服务无法接收这条带图片的消息。请更换模型或仅发送文字。",
     "assistant.imageTooLarge": "图片太大，请减少数量或换用较小的图片。",
+    "assistant.imageStorage": "Lumen 无法更新本机保存的对话。",
+    "assistant.imageLimit": "此对话的图片已达上限，请新建对话或移除图片。",
     "assistant.emptyReply": "模型返回了空白回复。",
     "assistant.textToolCall": "模型把工具请求写进了回复正文。这些请求没有执行，请重试。",
     "assistant.emptyMessage": "发送前请输入消息内容。",
@@ -723,7 +725,8 @@
       "size": "图片不能超过 20 MB 或 6400 万像素。",
       "count": "每条消息最多添加 4 张图片。",
       "read": "无法读取这张图片，请换一张。",
-      "preparing": "正在处理图片…"
+      "preparing": "正在处理图片…",
+      "saved": "发送后，此对话将保存在本机。"
     },
     "inputLabel": "发给 Lumen 的消息",
     "inputPlaceholder": "向 Lumen 询问实例、崩溃日志、模组、下载或服务端…",

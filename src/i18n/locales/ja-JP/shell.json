@@ -491,6 +491,8 @@
     "assistant.unsupportedEffort": "このモデルまたは接続先では選択した思考設定を使えません。別の設定を選択してください。",
     "assistant.imageRefused": "サービスが画像付きのメッセージを受け付けませんでした。別のモデルを試すか、テキストのみ送信してください。",
     "assistant.imageTooLarge": "画像が大きすぎます。枚数を減らすか、小さい画像をお試しください。",
+    "assistant.imageStorage": "Lumen が端末に保存した会話を更新できませんでした。",
+    "assistant.imageLimit": "この会話の画像が上限に達しました。新しい会話を始めるか、画像を削除してください。",
     "assistant.emptyReply": "モデルからの回答が空でした。",
     "assistant.textToolCall": "モデルが返信の本文にツールのリクエストを書き込んだため、そのリクエストは実行されませんでした。もう一度お試しください。",
     "assistant.emptyMessage": "送信する前にメッセージを入力してください。",
@@ -723,7 +725,8 @@
       "size": "20 MB、6400 万画素以下の画像を使用してください。",
       "count": "画像は 4 枚まで追加できます。",
       "read": "画像を読み込めません。別の画像をお試しください。",
-      "preparing": "画像を処理中…"
+      "preparing": "画像を処理中…",
+      "saved": "送信すると、この会話はこの端末に保存されます。"
     },
     "inputLabel": "Lumen へのメッセージ",
     "inputPlaceholder": "インスタンス、クラッシュログ、MOD、ダウンロード、サーバーについて Lumen に質問…",

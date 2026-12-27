@@ -491,6 +491,8 @@
     "assistant.unsupportedEffort": "此模型或位址不支援所選思考模式，請選擇其他模式。",
     "assistant.imageRefused": "目前的服務無法接收這則含有圖片的訊息。請更換模型或僅傳送文字。",
     "assistant.imageTooLarge": "圖片太大，請減少數量或改用較小的圖片。",
+    "assistant.imageStorage": "Lumen 無法更新本機儲存的對話。",
+    "assistant.imageLimit": "這段對話的圖片已達上限，請開啟新對話或移除圖片。",
     "assistant.emptyReply": "模型傳回了空白回覆。",
     "assistant.textToolCall": "模型將工具請求寫進了回覆內文。這些請求並未執行，請重試。",
     "assistant.emptyMessage": "傳送前請輸入訊息內容。",
@@ -723,7 +725,8 @@
       "size": "圖片不能超過 20 MB 或 6400 萬像素。",
       "count": "每則訊息最多可加入 4 張圖片。",
       "read": "無法讀取這張圖片，請換一張。",
-      "preparing": "正在處理圖片…"
+      "preparing": "正在處理圖片…",
+      "saved": "傳送後，這段對話會儲存在本機。"
     },
     "inputLabel": "傳送給 Lumen 的訊息",
     "inputPlaceholder": "向 Lumen 詢問實例、崩潰日誌、模組、下載或伺服器…",

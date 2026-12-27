@@ -493,6 +493,8 @@
     "assistant.unsupportedEffort": "El modelo o servicio no admite este ajuste de razonamiento. Elige otro.",
     "assistant.imageRefused": "El servicio no ha aceptado el mensaje con imágenes. Prueba con otro modelo o envía solo el texto.",
     "assistant.imageTooLarge": "Las imágenes son demasiado grandes. Envía menos imágenes o usa otras más pequeñas.",
+    "assistant.imageStorage": "Lumen no ha podido actualizar las conversaciones guardadas en el dispositivo.",
+    "assistant.imageLimit": "Has alcanzado el límite de imágenes. Inicia otra conversación o quita las imágenes.",
     "assistant.emptyReply": "El modelo devolvió una respuesta vacía.",
     "assistant.textToolCall": "El modelo escribió solicitudes de herramientas en la respuesta. Esas solicitudes no se ejecutaron. Vuelve a intentarlo.",
     "assistant.emptyMessage": "Escribe un mensaje antes de enviar.",
@@ -727,7 +729,8 @@
       "size": "Usa una imagen de hasta 20 MB y 64 megapíxeles.",
       "count": "Puedes añadir hasta 4 imágenes.",
       "read": "No se pudo leer la imagen. Prueba con otra.",
-      "preparing": "Preparando imágenes…"
+      "preparing": "Preparando imágenes…",
+      "saved": "Al enviar, esta conversación se guardará en el dispositivo."
     },
     "inputLabel": "Mensaje para Lumen",
     "inputPlaceholder": "Pregunta a Lumen sobre instancias, registros de fallos, mods, descargas o servidores…",

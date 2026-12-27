@@ -492,6 +492,8 @@
     "assistant.unsupportedEffort": "This model or endpoint cannot use the selected thinking setting. Choose another setting.",
     "assistant.imageRefused": "The service couldn’t accept this message with images. Try another model or send just the text.",
     "assistant.imageTooLarge": "The images are too large for this request. Try fewer or smaller images.",
+    "assistant.imageStorage": "Lumen couldn’t update saved chats on this device.",
+    "assistant.imageLimit": "This chat has reached its image limit. Start a new chat or remove the images.",
     "assistant.emptyReply": "The model returned an empty reply.",
     "assistant.textToolCall": "The model wrote tool requests in its reply. Those requests did not run. Try again.",
     "assistant.emptyMessage": "Enter a message before sending.",
@@ -726,7 +728,8 @@
       "size": "Use an image up to 20 MB and 64 megapixels.",
       "count": "You can add up to 4 images.",
       "read": "Couldn’t read this image. Try another one.",
-      "preparing": "Preparing images…"
+      "preparing": "Preparing images…",
+      "saved": "This chat will be saved on this device when you send."
     },
     "inputLabel": "Message for Lumen",
     "inputPlaceholder": "Ask Lumen about instances, crash logs, mods, downloads, or servers…",

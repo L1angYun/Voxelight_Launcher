@@ -17,7 +17,7 @@ import {
   resumeAssistantTurn, retryAssistantAnswer, setDefaultProfile, updateProfile,
 } from "../../lib/assistantCommands";
 import { composing } from "../../lib/composition";
-import { normalizeError, type LauncherError } from "../../lib/errors";
+import { normalizeError, LauncherError } from "../../lib/errors";
 import { Badge } from "../../components/ui/Badge";
 import { Button, IconButton } from "../../components/ui/Button";
 import { Collapse } from "../../components/ui/Collapse";
@@ -59,6 +59,7 @@ import { useFinalInk, type InkHandoff } from "./streamInk";
 import { createLiveAnswer, LiveAnswer } from "./LiveAnswer";
 import { ImageStrip, type Preview } from "./ImageStrip";
 import { useImageDraft, type DraftImage } from "./useImageDraft";
+import { fitsChat, saveRows, useImageHistory, useSaveChat, type History, type SavedChat } from "./imageHistory";
 import "./assistant.css";
 
 interface TranscriptEntry extends ChatMessage {
@@ -297,9 +298,18 @@ interface AssistantDialogProps {
 }
 
 export function AssistantDialog(props: AssistantDialogProps) {
+  const history = useImageHistory();
+  return history && <AssistantDeck {...props} history={history} />;
+}
+
+function AssistantDeck(props: AssistantDialogProps & { history: History }) {
   const { t } = useTranslation();
-  const { open, onOpenChange } = props;
-  const deck = useConversations(open, props.wakeRequest);
+  const { open, onOpenChange, history } = props;
+  const [storageFailed, setStorageFailed] = useState(history.failed);
+  const warn = useCallback(() => setStorageFailed(true), []);
+  const deck = useConversations(open, props.wakeRequest, history.chats.map(chat => chat.id), id => {
+    if (history.db) void saveRows(history.db, id, [], 0).catch(warn);
+  });
   const [preview, setPreview] = useState<Preview>();
   const [viewing, setViewing] = useState(false);
   const view = useCallback((image: Preview) => { setPreview(image); setViewing(true); }, []);
@@ -366,6 +376,9 @@ export function AssistantDialog(props: AssistantDialogProps) {
         />
       </>}
     >
+      <Collapse open={Boolean(storageFailed)}>
+        <Notice tone="danger">{t("shell:errors.assistant.imageStorage")}</Notice>
+      </Collapse>
       <Collapse open={deck.threads.length > 1}><ConversationTabs deck={deck} /></Collapse>
       <div className="vx-threads__stage">
         {deck.threads.map(item => {
@@ -374,6 +387,7 @@ export function AssistantDialog(props: AssistantDialogProps) {
           return <AssistantConversation key={item.id} {...props}
             open={open && active} wakeRequest={active ? deck.wake : null}
             active={active} visual={visual} direction={deckSwitch.direction} threadId={item.id}
+            db={history.db} saved={history.chats.find(chat => chat.id === item.id)} onStorageError={warn}
             onView={view} report={deck.report} maximized={maximized}
             activeTranscript={activeTranscript} profileSlot={profileSlot}
             blockProfileChange={deck.blockProfileChange} />;
@@ -388,6 +402,9 @@ export function AssistantDialog(props: AssistantDialogProps) {
 }
 
 interface ConversationProps extends AssistantDialogProps {
+  db?: IDBDatabase;
+  saved?: SavedChat;
+  onStorageError: () => void;
   onView: (image: Preview) => void;
   active: boolean;
   visual: ConversationVisual;
@@ -406,7 +423,8 @@ const emptyProfiles: ModelProfile[] = [];
 
 function AssistantConversation({
   open, onOpenChange, onConfigure, onMutated, notificationsEnabled, wakeRequest, onConsumeWake, profiles = emptyProfiles,
-  active, visual, direction, threadId, onView, report, maximized, activeTranscript, profileSlot, blockProfileChange,
+  db, saved, onStorageError, active, visual, direction, threadId, onView, report, maximized,
+  activeTranscript, profileSlot, blockProfileChange,
 }: ConversationProps) {
   const { tier } = useMotionTier();
   const { t, i18n } = useTranslation();
@@ -416,11 +434,21 @@ function AssistantConversation({
   const [changingDefault, setSwitching] = useState(false);
   const [pendingService, setPendingService] = useState<string | null>(null);
   const status = managed ? contextStatus : localStatus;
-  const [entries, setEntries] = useState<TranscriptItem[]>([]);
+  const [entries, setEntries] = useState<TranscriptItem[]>(() => {
+    if (!saved) return [];
+    const rows = saved.rows.map((row): TranscriptItem => {
+      const id = `saved-${row.index}`;
+      if (row.role === "boundary") return { id, role: "boundary", reason: "fresh" };
+      return { id, role: row.role, content: row.content, images: row.images?.map((url, id) => ({ url, id })) };
+    });
+    if (rows.at(-1)?.role !== "boundary") rows.push({ id: "restored", role: "boundary", reason: "fresh" });
+    return rows;
+  });
   const [input, setInput] = useState("");
   const { images, preparing, issue, paste, remove, reset: resetImages } = useImageDraft();
   const [repair, setRepair] = useState<RepairOffer | null>(null);
   const [busy, setBusy] = useState(false);
+  useSaveChat(db, threadId, saved, entries, busy, onStorageError);
   const [answerPhase, setAnswerPhase] = useState<"waiting" | "writing" | null>(null);
   const liveAnswer = useRef<ReturnType<typeof createLiveAnswer> | null>(null);
   const [requestError, setError] = useState<LauncherError | null>(null);
@@ -938,6 +966,10 @@ function AssistantConversation({
     const content = rawPrompt.trim();
     const attachments = !wake && !textOnly && images.length ? images : undefined;
     if ((!content && !attachments) || (!wake && preparing) || switching || inFlightRef.current) return;
+    if (attachments && !fitsChat(entriesRef.current, attachments)) {
+      setError(new LauncherError("assistant.imageLimit"));
+      return;
+    }
     if (lastRequestRef.current?.kind === "retry") startSession(false, "fresh");
     else expireIdleConversation();
     const currentEntries = entriesRef.current;
@@ -1664,7 +1696,9 @@ function AssistantConversation({
             }} />
             <span role="status">
               {issue && t(`shell:assistant.images.${issue}`)}
-              {preparing && !issue && t("shell:assistant.images.preparing")}
+              {issue && images.length > 0 && " "}
+              {preparing && !issue ? t("shell:assistant.images.preparing")
+                : images.length > 0 && t("shell:assistant.images.saved")}
             </span>
           </Collapse>
           <textarea

@@ -13,7 +13,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- Paste up to four images into Lumen with Ctrl+V. Preview or remove them before sending, or send just the text if your model cannot read images.
+- Paste up to four images into Lumen with Ctrl+V. Preview or remove them before sending, or send just the text if your model cannot read images. Chats with images are saved on this device until you clear or close the conversation.
 
 ### Changed
 
