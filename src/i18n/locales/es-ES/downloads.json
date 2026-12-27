@@ -8,6 +8,7 @@
   "taskTitle": "{{kind}}: {{target}}",
   "interruptedDescription": "El iniciador se cerró antes de completar esta tarea. Reintenta para reutilizar los archivos verificados.",
   "interruptedNoRetry": "El iniciador se cerró antes de completar esta tarea.",
+  "interruptedRestart": "El iniciador se cerró antes de completar esta tarea. Para volver a intentarlo, vuelve al lugar donde iniciaste la tarea.",
   "tasks": {
     "kind": {
       "install": "Instalación del juego",

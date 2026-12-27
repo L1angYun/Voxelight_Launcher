@@ -265,15 +265,26 @@ pub(crate) fn write_profile(state: &LauncherState, root: &Path, profile: &Value)
             }
             repaired = Some(existing);
         } else {
+            let data = state.snapshot()?;
             // Reuse and compatible artifact repairs preserve the parent.
             // An incompatible replacement could strand a parked descendant.
-            let pending = crate::instance_guards::pending_version_profiles(state, &state.snapshot()?, root)?;
+            let pending = crate::instance_guards::pending_version_profiles(state, &data, root)?;
             if !pending.is_empty() {
                 let parked: Vec<_> = pending.iter().map(|(name, _)| name.clone()).collect();
                 let affected = crate::instance_records::version_dependants_including(root, id, pending)?;
                 if affected.iter().any(|name| parked.contains(name)) {
                     return Err(crate::errors::RESTORE_PENDING.into());
                 }
+            }
+            // Ownership is keyed by path. A rediscovered pack can have
+            // moved to another game root with its receipt still intact.
+            let registered = data.instances.iter().any(|record| {
+                crate::models::matches_version_folder(record, &root.to_string_lossy(), id)
+            });
+            if registered && (data.owned_profiles.contains_key(&crate::loader_switch::owned_profile_key(&destination))
+                || destination.with_file_name(crate::pack_lock::LOCK).try_exists().map_err(|e| e.to_string())?)
+            {
+                return Err(format!("{}{id}", crate::errors::PROFILE_CONFLICT_PREFIX));
             }
         }
         crate::instance_profiles::keep_profile_backup(

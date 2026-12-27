@@ -6,7 +6,7 @@ use crate::{
     sources::{identity_url, valid_sha1},
     state::LauncherState,
     storage::{safe_join, validate_id},
-    verified_downloads::{Download, DownloadPolicy, download_from, ensure_download_with_policy, ensure_json_download_with_source_and_control_resolved, file_valid, part_store_for},
+    verified_downloads::{Download, DownloadPolicy, download_from, ensure_download_with_policy, ensure_json_download_with_source_and_control_resolved, file_valid_with_policy, part_store_for},
     version_profiles::resolve_metadata_resolved,
 };
 use futures_util::{StreamExt, TryStreamExt, stream};
@@ -112,8 +112,9 @@ async fn prepare_client_alias(
     client: &Download,
 ) -> Result<bool, String> {
     use crate::{loader_switch::owned_profile_key, storage::{publish_archive_file, sha256}};
+    let policy = DownloadPolicy::Foreground(&state.control);
     let mut alias = Download { path: client_jar_path(root, id, false)?, ..client.clone() };
-    if file_valid(&alias).await? {
+    if file_valid_with_policy(&alias, policy).await? {
         return Ok(false);
     }
     let exists = alias.path.try_exists().map_err(|error| error.to_string())?;
@@ -121,8 +122,11 @@ async fn prepare_client_alias(
     let private = if exists {
         let path = alias.path.clone();
         match recorded.as_ref() {
-            Some(expected) => tokio::task::spawn_blocking(move || sha256(&path))
-                .await.map_err(|error| error.to_string())?? != *expected,
+            Some(expected) => {
+                let checkpoint = state.control.blocking_checkpoint();
+                tokio::task::spawn_blocking(move || crate::storage::sha256_controlled(&path, &checkpoint))
+                    .await.map_err(|error| error.to_string())?? != *expected
+            }
             None => true,
         }
     } else {
@@ -130,7 +134,8 @@ async fn prepare_client_alias(
     };
     if private {
         alias.path = client_jar_path(root, id, true)?;
-        if alias.path == client.path || file_valid(&alias).await? {
+        if alias.path == client.path || file_valid_with_policy(&alias, policy).await? {
+            state.control.checkpoint().await?;
             return Ok(true);
         }
     }
@@ -139,14 +144,18 @@ async fn prepare_client_alias(
     let staged = folder.join(format!(".launcher-{}.part", uuid::Uuid::new_v4()));
     let mut part = crate::download_io::DownloadPart::create(staged.clone()).map_err(|e| e.to_string())?;
     let mut source = tokio::fs::File::open(&client.path).await.map_err(|e| e.to_string())?;
-    tokio::io::copy(&mut source, part.file()).await.map_err(|e| e.to_string())?;
+    crate::download_io::copy_controlled(&state.control, &mut source, part.file()).await?;
     part.file().flush().await.map_err(|e| e.to_string())?;
-    if !file_valid(&Download { path: staged.clone(), ..client.clone() }).await? {
+    if !file_valid_with_policy(&Download { path: staged.clone(), ..client.clone() }, policy).await? {
         return Err("SHA-1 或文件大小校验失败".into());
     }
     let key = owned_profile_key(&alias.path);
+    let checkpoint = state.control.blocking_checkpoint();
     let hash = tokio::task::spawn_blocking(move || {
-        let hash = sha256(&staged)?;
+        let hash = crate::storage::sha256_controlled(&staged, &checkpoint)?;
+        crate::test_points::at(&alias.path, "client-ready");
+        // Once the first rename starts, finish publication and ownership together.
+        checkpoint()?;
         if private {
             part.publish(&alias.path).map_err(|e| e.to_string())?;
         } else if !exists {
@@ -240,7 +249,7 @@ async fn install_with_effective_source_resolved_inner(
         Some(&format!("versions/{client_id}/{client_id}.jar")),
     )?;
     // Only the ownership-checked alias publisher may replace a public client.
-    let public_valid = file_valid(&client).await?;
+    let public_valid = file_valid_with_policy(&client, DownloadPolicy::Foreground(&state.control)).await?;
     let stage;
     if !public_valid {
         client.path = client_jar_path(root, &client_id, true)?;
@@ -384,6 +393,7 @@ async fn install_with_effective_source_resolved_inner(
     .buffer_unordered(config.download_concurrency.clamp(1, 16))
     .try_collect::<Vec<_>>()
     .await?;
+    state.control.checkpoint().await?;
     let private_base = !public_valid && prepare_client_alias(state, root, &client_id, &client).await?;
     let private = if client_id == id {
         private_base

@@ -395,12 +395,12 @@ fn n2_a_staged_publish_rejects_a_missing_or_changed_expected_file() {
     fs::write(stage.join("mods/a.jar"), b"a").unwrap();
     fs::write(stage.join("mods/b.jar"), b"b").unwrap();
     let expected = collect_files(&stage).unwrap();
-    verify_staged_files(&stage, &expected).unwrap();
+    verify_staged_files(&stage, &expected, None).unwrap();
     fs::remove_file(stage.join("mods/b.jar")).unwrap();
-    let error = verify_staged_files(&stage, &expected).unwrap_err();
+    let error = verify_staged_files(&stage, &expected, None).unwrap_err();
     assert!(error.contains("mods/b.jar"), "{error}");
     fs::write(stage.join("mods/b.jar"), b"changed").unwrap();
-    assert!(verify_staged_files(&stage, &expected).is_err(), "changed bytes are refused too");
+    assert!(verify_staged_files(&stage, &expected, None).is_err(), "changed bytes are refused too");
     fs::write(stage.join("mods/b.jar"), b"b").unwrap();
     require_staged_file(&stage, "mods/a.jar").unwrap();
     assert!(require_staged_file(&stage, "mods/missing.jar").is_err());
@@ -413,9 +413,9 @@ fn audit_b_staged_publish_refuses_unexpected_extra_files() {
     fs::create_dir_all(stage.join("mods")).unwrap();
     fs::write(stage.join("mods/a.jar"), b"a").unwrap();
     let expected = collect_files(&stage).unwrap();
-    verify_staged_files(&stage, &expected).unwrap();
+    verify_staged_files(&stage, &expected, None).unwrap();
     fs::write(stage.join("unexpected.txt"), b"extra").unwrap();
-    let error = verify_staged_files(&stage, &expected).unwrap_err();
+    let error = verify_staged_files(&stage, &expected, None).unwrap_err();
     assert!(error.contains("unexpected.txt"), "{error}");
 }
 
@@ -6094,11 +6094,11 @@ fn aurora_review7_cancel_after_first_hash_chunk_stops_before_the_second() {
         let task = state.control.begin("backup", "test", "Aurora").unwrap();
         let worker = state.clone();
         let again = path.clone();
-        crate::test_points::hook(&path, "hash-chunk", move || {
+        crate::test_points::hook(&path, "sha256-chunk", move || {
             worker.control.cancel(&task);
-            crate::test_points::hook(&again, "hash-chunk", || panic!("hashed another chunk"));
+            crate::test_points::hook(&again, "sha256-chunk", || panic!("hashed another chunk"));
         });
-        let result = crate::storage::sha256_with_checkpoint(&path, state.control.blocking_checkpoint());
+        let result = crate::storage::sha256_controlled(&path, &state.control.blocking_checkpoint());
         crate::test_points::HOOKS.lock().unwrap().retain(|(file, _, _)| file != &path);
         assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
     });

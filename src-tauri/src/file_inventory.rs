@@ -30,14 +30,27 @@ pub(crate) fn sync_checkpoint(state: &LauncherState) -> Result<(), String> {
 /// A staged publish must contain exactly the files the plan or import
 /// inventoried. A cleanup, a failed write or an external deletion between the
 /// inventory and the rename must abort before the folder is published.
-pub(crate) fn verify_staged_files(stage: &Path, expected: &[FileRecord]) -> Result<(), String> {
-    verify_staged_files_controlled(stage, expected, None)
-}
-
-pub(crate) fn verify_staged_files_controlled(
+pub(crate) fn verify_staged_files(
     stage: &Path, expected: &[FileRecord], control: Option<&LauncherState>,
 ) -> Result<(), String> {
-    let actual = collect_files_controlled(stage, control)?;
+    verify_inventory(collect_files_controlled(stage, control)?, expected)
+}
+
+pub(crate) async fn verify_staged_files_controlled(
+    state: &LauncherState,
+    stage: &Path,
+    expected: Vec<FileRecord>,
+) -> Result<(), String> {
+    let stage = stage.to_owned();
+    let checkpoint = state.control.blocking_checkpoint();
+    tokio::task::spawn_blocking(move || {
+        let actual = collect_with_checkpoint(&stage, InventoryScope::All, &checkpoint)?;
+        verify_inventory(actual, &expected)?;
+        checkpoint()
+    }).await.map_err(|error| error.to_string())?
+}
+
+fn verify_inventory(actual: Vec<FileRecord>, expected: &[FileRecord]) -> Result<(), String> {
     let actual: BTreeMap<String, &FileRecord> = actual
         .iter()
         .map(|record| (record.relative.to_lowercase(), record))
@@ -165,7 +178,7 @@ pub(crate) fn runtime_directory_name(path: &Path) -> bool {
 
 fn file_hash(path: &Path, control: Option<&LauncherState>) -> Result<String, String> {
     match control {
-        Some(state) => crate::storage::sha256_with_checkpoint(path, state.control.blocking_checkpoint()),
+        Some(state) => crate::storage::sha256_controlled(path, &state.control.blocking_checkpoint()),
         None => sha256(path),
     }
 }
@@ -194,6 +207,14 @@ pub(crate) fn collect_files_in_scope(
     scope: InventoryScope,
     control: Option<&LauncherState>,
 ) -> Result<Vec<FileRecord>, String> {
+    collect_with_checkpoint(root, scope, &|| control.map_or(Ok(()), sync_checkpoint))
+}
+
+pub(crate) fn collect_with_checkpoint(
+    root: &Path,
+    scope: InventoryScope,
+    checkpoint: &dyn Fn() -> Result<(), String>,
+) -> Result<Vec<FileRecord>, String> {
     checked_absolute(root)?;
     if !root.is_dir() {
         return Err("实例目录不存在".into());
@@ -206,15 +227,13 @@ pub(crate) fn collect_files_in_scope(
         total: &mut u64,
         walked: &mut usize,
         scope: InventoryScope,
-        control: Option<&LauncherState>,
+        checkpoint: &dyn Fn() -> Result<(), String>,
     ) -> Result<(), String> {
         if depth > MAX_TREE_DEPTH {
             return Err(TREE_TOO_DEEP.into());
         }
         for entry in fs::read_dir(dir).map_err(|e| format!("无法读取实例目录：{e}"))? {
-            if let Some(state) = control {
-                sync_checkpoint(state)?;
-            }
+            checkpoint()?;
             *walked += 1;
             if *walked > MAX_TREE_FILES * 2 {
                 return Err(TREE_TOO_MANY_ENTRIES.into());
@@ -237,7 +256,7 @@ pub(crate) fn collect_files_in_scope(
                 if scratch || finished {
                     continue;
                 }
-                visit(root, &path, depth + 1, files, total, walked, scope, control)?;
+                visit(root, &path, depth + 1, files, total, walked, scope, checkpoint)?;
             } else if metadata.is_file() {
                 if files.len() >= MAX_TREE_FILES {
                     return Err(TREE_TOO_MANY_FILES.into());
@@ -257,7 +276,7 @@ pub(crate) fn collect_files_in_scope(
                 files.push(FileRecord {
                     relative,
                     size: metadata.len(),
-                    sha256: file_hash(&path, control)?,
+                    sha256: crate::storage::sha256_controlled(&path, checkpoint)?,
                 });
             } else {
                 return Err(TREE_SPECIAL_FILE.into());
@@ -266,7 +285,7 @@ pub(crate) fn collect_files_in_scope(
         Ok(())
     }
     let mut files = Vec::new();
-    visit(root, root, 0, &mut files, &mut 0, &mut 0, scope, control)?;
+    visit(root, root, 0, &mut files, &mut 0, &mut 0, scope, checkpoint)?;
     files.sort_by(|a, b| a.relative.cmp(&b.relative));
     Ok(files)
 }

@@ -602,7 +602,7 @@ pub(crate) fn copy_version_folder(
             }
         }
     }
-    crate::file_inventory::verify_staged_files_controlled(staging.path(), &expected, Some(state))?;
+    crate::file_inventory::verify_staged_files(staging.path(), &expected, Some(state))?;
     prepare_isolated_folders(staging.path())?;
     let destination = safe_join(root, &format!("versions/{name}"))?;
     if destination.exists() {

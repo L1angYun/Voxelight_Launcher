@@ -753,7 +753,10 @@ fn project_icon_responses_enforce_status_content_and_length_without_failing_inst
     let instance = crate::instance_scan::build_version_instance(
         "Installed pack", "Installed pack", &dir, &config.game_directory, "fabric", "0.16.9",
     ).unwrap();
+    fs::write(dir.join(crate::pack_lock::LOCK), b"Aurora").unwrap();
     let mut result = PackImportResult {
+        icon_url: None,
+        lock_sha256: Some(crate::storage::sha256_bytes(b"Aurora")),
         instance: crate::instance_scan::register_version_instance(&state, instance).unwrap(),
         downloaded: 0,
         skipped_optional: 0,
@@ -765,7 +768,7 @@ fn project_icon_responses_enforce_status_content_and_length_without_failing_inst
         for _ in 0..5 {
             keep_project_icon(&state, &mut result, Some(request())).await;
             assert!(result.instance.icon_path.is_none());
-            assert!(top_level_files(&dir).is_empty());
+            assert_eq!(top_level_files(&dir), [crate::pack_lock::LOCK]);
         }
         for (file_name, bytes) in valid_formats {
             keep_project_icon(&state, &mut result, Some(request())).await;
@@ -979,8 +982,8 @@ fn imports_install_into_named_version_folders_with_verified_profiles() {
     assert!(body.contains("pack_staging_directory("), "staging is outside versions/");
     assert!(body.contains("import_folder_name("));
     assert!(body.contains("write_instance_profile_at("));
-    assert!(body.contains("verify_staged_files("), "the inventory is verified before publish");
-    assert!(body.find("verify_staged_files(").unwrap() < body.find("publish_stage(&mut owned_stage, &final_dir)").unwrap());
+    assert!(body.contains("verify_staged_files_controlled("), "the inventory is verified before publish");
+    assert!(body.find("verify_staged_files_controlled(").unwrap() < body.find("publish_stage(&mut owned_stage, &final_dir)").unwrap());
     assert!(body.contains("build_version_instance("));
     assert!(body.contains("register_version_instance("));
     let (_, personal) = source.split_once("async fn import_personal_backup(").unwrap();
@@ -1873,6 +1876,7 @@ fn c2_imports_refuse_before_staging_while_a_game_from_the_root_runs() {
     assert!(online.contains(".once(request_id, async {"), "the command is guarded by the request ledger");
     assert!(online.find("state.operation.lock().await").unwrap() < online.find("install.await").unwrap());
     assert!(online.contains("result.map_err(crate::errors::expected)"), "the code reaches the UI");
+    assert!(online.find("drop(_operation)").unwrap() < online.find("spawn_project_icon(").unwrap());
     let command = body("pub async fn install_modrinth_modpack(");
     assert!(command.contains("install_modrinth_modpack_body("));
     assert!(command.contains("run_modrinth_modpack_command("));
@@ -1917,12 +1921,12 @@ fn c1_online_install_sweeps_guards_and_verifies_the_staged_copy() {
     let (fetch, _) = fetch.split_once("\n}").unwrap();
     // Both the cache hit and the download stage through stage_copy, which
     // ends by verifying the staged copy.
-    assert_eq!(fetch.matches("stage_copy(&cache, target, ").count(), 2);
-    assert!(fetch.contains("stage_copy(&cache, target, false, &matches)") && fetch.contains("stage_copy(&cache, target, true, &matches)"));
+    assert_eq!(fetch.matches("stage_copy(&state.control, &cache, target, ").count(), 2);
+    assert!(fetch.contains("stage_copy(&state.control, &cache, target, false, &matches)") && fetch.contains("stage_copy(&state.control, &cache, target, true, &matches)"));
     assert!(!fetch.contains("staged_receipt("), "the receipt comes from stage_copy");
     let (_, stage) = source.split_once("async fn stage_copy(").unwrap();
     let (stage, _) = stage.split_once("\n}").unwrap();
-    assert!(stage.trim_end().ends_with("staged_receipt(target, downloaded, matches)"));
+    assert!(stage.trim_end().ends_with("staged_receipt(control, target, downloaded, matches).await"));
     assert_eq!(stage.matches("staged_receipt(").count(), 1);
     assert!(!stage.contains("VerifiedPackFile::receipt("), "stage_copy takes its receipt only from the staged copy");
     assert!(stage.contains("part.publish_new(target)"), "the stage never replaces a file");
@@ -1959,11 +1963,12 @@ fn c1_staged_receipt_rejects_and_removes_a_copy_that_does_not_match() {
     fs::create_dir_all(&root).unwrap();
     let target = root.join("file.jar");
     fs::write(&target, b"tampered").unwrap();
-    let error = staged_receipt(&target, false, |values| values.2 == 8 && values.0 == "0".repeat(40));
+    let control = crate::downloads::DownloadControl::default();
+    let error = block_on(staged_receipt(&control, &target, false, |values| values.2 == 8 && values.0 == "0".repeat(40)));
     let removed = !target.exists();
     fs::write(&target, b"expected").unwrap();
     let sha1 = format!("{:x}", Sha1::digest(b"expected"));
-    let receipt = staged_receipt(&target, true, |values| values.0 == sha1).unwrap();
+    let receipt = block_on(staged_receipt(&control, &target, true, |values| values.0 == sha1)).unwrap();
     cleanup(&root);
     assert!(error.is_err() && removed);
     assert!(receipt.downloaded);
@@ -2263,11 +2268,12 @@ fn u0266_staging_a_cached_file_never_replaces_one_that_appeared() {
     let sizes = (format!("{:x}", Sha1::digest(bytes)), format!("{:x}", Sha512::digest(bytes)), bytes.len() as u64);
     let matches = |values: &(String, String, u64)| *values == sizes;
     let target = root.join("stage").join("mods").join("a.jar");
-    let receipt = block_on(stage_copy(&cache, &target, true, &matches)).unwrap();
+    let control = crate::downloads::DownloadControl::default();
+    let receipt = block_on(stage_copy(&control, &cache, &target, true, &matches)).unwrap();
     assert_eq!((receipt.size, receipt.downloaded), (bytes.len() as u64, true));
     assert_eq!(fs::read(&target).unwrap(), bytes);
     fs::write(&target, b"user file").unwrap();
-    let error = block_on(stage_copy(&cache, &target, false, &matches)).err().unwrap();
+    let error = block_on(stage_copy(&control, &cache, &target, false, &matches)).err().unwrap();
     assert!(error.contains("已存在"), "{error}");
     assert_eq!(fs::read(&target).unwrap(), b"user file");
     let leftovers: Vec<_> = fs::read_dir(target.parent().unwrap()).unwrap().flatten().map(|entry| entry.file_name()).collect();
@@ -3234,6 +3240,7 @@ fn c12_curseforge_install_orders_its_guards_and_wraps_requests() {
     assert!(body_call < command.find(forget).unwrap());
     assert!(command.find(forget).unwrap() < command.find(".finish_with_result(&task,").unwrap());
     assert!(command.contains("request_ledger"), "the CurseForge install is guarded");
+    assert!(command.find("drop(_operation)").unwrap() < command.find("spawn_project_icon(").unwrap());
     assert!(command.contains("result.map_err(crate::errors::expected)"));
     let queued = body("pub(crate) async fn run_queued_curseforge_modpack(");
     let run = queued.find(".run_queued(&state.operation, &task,").unwrap();
@@ -3338,12 +3345,15 @@ fn install_modrinth_modpack_duplicate_request_creates_one_job() {
                         let _ = started_tx.send(());
                         gate.notified().await;
                         Ok(PackImportResult {
+                            icon_url: None,
+                            lock_sha256: None,
                             instance: Instance { id: "pack-instance".into(), ..Default::default() },
                             downloaded: 1,
                             skipped_optional: 0,
                             warnings: Vec::new(),
                         })
                     },
+                    |_| {},
                 )
                 .await
             }
@@ -3362,12 +3372,15 @@ fn install_modrinth_modpack_duplicate_request_creates_one_job() {
                     async move {
                         calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                         Ok(PackImportResult {
+                            icon_url: None,
+                            lock_sha256: None,
                             instance: Instance { id: "pack-instance".into(), ..Default::default() },
                             downloaded: 2,
                             skipped_optional: 0,
                             warnings: Vec::new(),
                         })
                     },
+                    |_| {},
                 )
                 .await
             }
@@ -3390,12 +3403,15 @@ fn install_modrinth_modpack_duplicate_request_creates_one_job() {
             async {
                 calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 Ok(PackImportResult {
+                    icon_url: None,
+                    lock_sha256: None,
                     instance: Instance { id: "pack-instance".into(), ..Default::default() },
                     downloaded: 3,
                     skipped_optional: 0,
                     warnings: Vec::new(),
                 })
             },
+            |_| {},
         )
         .await
         .expect("the finished result is returned");
@@ -3941,4 +3957,181 @@ fn pack_cache_sweep_removes_the_oldest_above_the_size_cap() {
     assert!(!paths[1].exists(), "the next oldest goes until the total fits");
     assert!(paths[2].is_file() && paths[3].is_file(), "the newer entries stay under the cap");
     cleanup(&root);
+}
+
+#[test]
+fn aurora_import_avoids_loader_destinations() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let root = Path::new(&config.game_directory);
+    for name in ["fabric-loader-0.16.9-1.21.1", "1.20.4-OptiFine_HD_U_I7"] {
+        let folder = import_folder_name(&state, &config, root, name, "1.20.4").unwrap();
+        assert!(!crate::instance_profiles::installer_shaped_folder_name(&folder), "{folder}");
+    }
+}
+
+#[test]
+fn aurora_import_avoids_retained_shared_settings() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let root = Path::new(&config.game_directory);
+    let mut old = crate::instance_scan::build_version_instance(
+        "Aurora", "Aurora", root, &config.game_directory, "vanilla", "",
+    ).unwrap();
+    old.isolated = false;
+    old.hidden = true;
+    let mut second = old.clone();
+    second.version_id = "Aurora-É".into();
+    second.id = crate::instance_records::version_instance_id(&config.game_directory, &second.version_id);
+    state.update(|data| { data.instances.extend([old, second]); Ok(()) }).unwrap();
+    for name in ["aurora", "Aurora-é"] {
+        assert_eq!(import_folder_name(&state, &config, root, name, "1.20.4").unwrap(), format!("{name}-2"));
+    }
+}
+
+#[test]
+fn aurora_import_avoids_a_missing_loader_parent() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let root = Path::new(&config.game_directory);
+    let mut child = crate::instance_scan::build_version_instance(
+        "Aurora", "Aurora", &root.join("versions/Aurora"), &config.game_directory, "forge", "1",
+    ).unwrap();
+    child.kind = "managed".into();
+    child.derived_from = Some("Legacy".into());
+    state.update(|data| { data.instances.push(child); Ok(()) }).unwrap();
+    assert_eq!(import_folder_name(&state, &config, root, "legacy", "1.20.4").unwrap(), "legacy-2");
+}
+
+#[test]
+fn aurora_preview_cancelled_during_inventory_without_mods_stops() {
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let (state, instance) = shared_export_fixture(fixture.path());
+    let state = Arc::new(state);
+    let root = Path::new(&instance.game_directory);
+    let task = state.control.begin("export", &instance.id, "Aurora").unwrap();
+    let cancel = state.clone();
+    let file = root.join("saves/Example/level.dat");
+    fs::write(&file, vec![7; 384 * 1024]).unwrap();
+    hook(&file, "sha256-chunk", move || cancel.control.cancel(&task));
+    hook(&file, "sha256-chunk", || panic!("continued hashing the world after cancellation"));
+    let result = block_on(build_shared_export_plan(&state, &instance, root, Default::default()));
+    assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+}
+
+#[test]
+fn aurora_cancelled_cache_hit_does_not_stage_a_file() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let directory = state.data_dir.join("pack-cache");
+    fs::create_dir_all(&directory).unwrap();
+    let bytes = &vec![7u8; 384 * 1024];
+    let sha512 = format!("{:x}", Sha512::digest(bytes));
+    let cache = directory.join(format!("{sha512}.bin"));
+    fs::write(&cache, bytes).unwrap();
+    let expected = BTreeMap::from([("sha512".to_owned(), sha512)]);
+    let target = holder.path().join("game/versions/Aurora/mods/a.jar");
+    let task = state.control.begin("modpack", "Aurora", "Aurora").unwrap();
+    let cancel = state.clone();
+    hook(&cache, "pack-hash-chunk", move || cancel.control.cancel(&task));
+    hook(&cache, "pack-hash-chunk", || panic!("continued hashing the cache after cancellation"));
+    let result = block_on(fetch_verified(&state, &[], &target, bytes.len() as u64, &expected));
+    assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+    assert!(!target.exists() && cache.is_file());
+}
+
+#[test]
+fn aurora_late_icon_cannot_attach_to_a_replacement() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let dir = holder.path().join("game/versions/Aurora");
+    fs::create_dir_all(&dir).unwrap();
+    let instance = crate::instance_scan::build_version_instance(
+        "Aurora", "Aurora", &dir, &config.game_directory, "fabric", "0.16.9",
+    ).unwrap();
+    fs::write(dir.join(crate::pack_lock::LOCK), b"Aurora").unwrap();
+    let mut result = PackImportResult {
+        icon_url: None,
+        lock_sha256: Some(crate::storage::sha256_bytes(b"Aurora")),
+        instance: crate::instance_scan::register_version_instance(&state, instance).unwrap(),
+        downloaded: 0, skipped_optional: 0, warnings: Vec::new(),
+    };
+    state.update(|data| { data.instances[0].created_at = "replacement".into(); Ok(()) }).unwrap();
+    let server = RangeServer::new(vec![Scripted::ok(PACK_ICON_PNG, "fixture")]);
+    let request = client(&state, true).unwrap().get(local(&server));
+    block_on(keep_project_icon(&state, &mut result, Some(request)));
+    assert!(state.snapshot().unwrap().instances[0].icon_path.is_none());
+    assert!(!dir.join("icon.png").exists());
+}
+
+#[test]
+fn aurora_final_pack_inventory_stops_on_the_first_cancelled_chunk() {
+    let fixture = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(fixture.path());
+    let game = fixture.path().join("game");
+    let archive = fixture.path().join("Aurora.mrpack");
+    let index = json!({
+        "formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Aurora",
+        "files": [], "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.9"}
+    });
+    write_zip_entries(&archive, &[
+        ("modrinth.index.json", index.to_string().as_bytes()),
+        ("overrides/config/large.dat", &vec![7; 384 * 1024]),
+    ]);
+    let task = state.control.begin("modpack", "Aurora", "Aurora").unwrap();
+    let cancel = state.clone();
+    let root = game.clone();
+    set_import_install(move |deps| {
+        let stage = fs::read_dir(root.join(PACK_STAGING_DIRECTORY)).unwrap()
+            .flatten().map(|entry| entry.path()).find(|path| path.is_dir()).unwrap();
+        let file = stage.join("config/large.dat");
+        hook(&file, "sha256-chunk", move || cancel.control.cancel(&task));
+        hook(&file, "sha256-chunk", || panic!("continued verifying after cancellation"));
+        import_fabric_install(root)(deps)
+    });
+    let result = block_on(import_inner(None, &state, &archive, None, None, false, None));
+    assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+    assert!(!game.join("versions/Aurora").exists());
+}
+
+#[test]
+fn aurora_late_icon_skips_a_pending_restore() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let dir = holder.path().join("game/versions/Aurora");
+    fs::create_dir_all(&dir).unwrap();
+    let instance = crate::instance_scan::build_version_instance(
+        "Aurora", "Aurora", &dir, &config.game_directory, "fabric", "0.16.9",
+    ).unwrap();
+    fs::write(dir.join(crate::pack_lock::LOCK), b"Aurora").unwrap();
+    let mut result = PackImportResult {
+        icon_url: None,
+        lock_sha256: Some(crate::storage::sha256_bytes(b"Aurora")),
+        instance: crate::instance_scan::register_version_instance(&state, instance).unwrap(),
+        downloaded: 0, skipped_optional: 0, warnings: Vec::new(),
+    };
+    let recovery = state.data_dir.join("instance-backups").join(&result.instance.id);
+    fs::create_dir_all(&recovery).unwrap();
+    fs::write(recovery.join("restore-in-progress.json"), b"unfinished").unwrap();
+    let server = RangeServer::new(vec![Scripted::ok(PACK_ICON_PNG, "fixture")]);
+    let request = client(&state, true).unwrap().get(local(&server));
+    block_on(keep_project_icon(&state, &mut result, Some(request)));
+    assert!(state.snapshot().unwrap().instances[0].icon_path.is_none());
+    assert!(!dir.join("icon.png").exists());
+}
+
+#[test]
+fn aurora_interactive_pack_commands_do_not_await_the_icon() {
+    let source = crate::storage::executable_source(include_str!("../modpacks.rs"));
+    for command in ["async fn run_modrinth_modpack_command<", "pub async fn install_curseforge_modpack("] {
+        let body = source.split_once(command).unwrap().1.split_once("\n}").unwrap().0;
+        let unlocked = body.split_once("drop(_operation)").unwrap().1;
+        assert!(!unlocked.split_once("Ok(pack)").unwrap().0.contains(".await"), "{command}");
+        assert!(unlocked.contains("spawn_project_icon("));
+    }
 }

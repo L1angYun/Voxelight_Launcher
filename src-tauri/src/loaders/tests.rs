@@ -1700,12 +1700,13 @@ fn optifine_reinstall_refreshes_both_artifacts_and_keeps_customizations() {
     fs::write(&wrapper, b"new wrapper").unwrap();
     install();
     let repaired = crate::sources::parse_json(&fs::read(&path).unwrap()).unwrap();
-    for (i, file) in [(1, patched), (2, wrapper)] {
+    for (i, bytes) in [(1, &b"new patch"[..]), (2, &b"new wrapper"[..])] {
         let artifact = &mut custom["libraries"][i]["downloads"]["artifact"];
-        let bytes = fs::read(&file).unwrap();
-        artifact["sha1"] = json!(format!("{:x}", Sha1::digest(&bytes)));
+        let relative = repaired["libraries"][i]["downloads"]["artifact"]["path"].as_str().unwrap();
+        assert_eq!(fs::read(game.join("libraries").join(relative)).unwrap(), bytes);
+        artifact["sha1"] = json!(format!("{:x}", Sha1::digest(bytes)));
         artifact["size"] = json!(bytes.len());
-        artifact["path"] = json!(file.strip_prefix(stage.join("libraries")).unwrap().to_string_lossy().replace('\\', "/"));
+        artifact["path"] = json!(relative);
     }
     assert_eq!(repaired, custom);
     assert!(state.data_dir.join(crate::instance_profiles::PROFILE_BACKUP_FOLDER).is_dir());
@@ -2417,4 +2418,95 @@ fn l2_a_replaced_loader_profile_is_kept_in_the_data_folder_not_in_versions() {
         .collect();
     assert_eq!(kept.len(), 2, "each replaced profile is kept once");
     assert!(kept.iter().any(|bytes| bytes.as_slice() == theirs), "the other launcher's profile survives");
+}
+
+#[test]
+fn aurora_loader_preserves_a_registered_pack_profile() {
+    let holder = crate::staging::StagingDirectory::create(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/loader-tests").join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let state = loader_state(holder.path(), crate::storage::test_client());
+    let root = holder.path().join("game");
+    let id = "fabric-loader-0.16.9-1.21.1";
+    let folder = root.join("versions").join(id);
+    fs::create_dir_all(&folder).unwrap();
+    crate::instance_profiles::write_instance_profile_at(
+        &state, &root, &folder, id, "1.20.4", "1.20.4", "vanilla",
+    ).unwrap();
+    let pack = crate::instance_scan::build_version_instance(
+        "Aurora", id, &folder, &root.to_string_lossy(), "vanilla", "",
+    ).unwrap();
+    crate::instance_scan::register_version_instance(&state, pack).unwrap();
+    let path = folder.join(format!("{id}.json"));
+    let before = fs::read(&path).unwrap();
+    let profile = json!({
+        "id": id, "inheritsFrom": "1.21.1",
+        "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+        "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.9"}],
+        "launcherMetadata": {"loader": "fabric", "loaderVersion": "0.16.9"}
+    });
+    let result = write_profile(&state, &root, &profile);
+    assert_eq!(fs::read(&path).unwrap(), before);
+    assert!(result.unwrap_err().starts_with(crate::errors::PROFILE_CONFLICT_PREFIX));
+}
+
+#[test]
+fn aurora_optifine_reinstall_keeps_the_first_child_launchable() {
+    let holder = crate::staging::StagingDirectory::create(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/loader-tests").join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let (stage, game) = (holder.path().join("stage"), holder.path().join("game"));
+    let info = patched_info(Some("2.3"));
+    fake_patcher_output(&stage, &info);
+    let state = loader_state(holder.path(), crate::storage::test_client());
+    let base = json!({"id":"1.20.4","arguments":{"game":[]}});
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let install = || runtime.block_on(finish_optifine_install(
+        &state, &stage, &game, &base, &info, &|_, _, _| {},
+    )).unwrap();
+    let id = install();
+    let child = |name| crate::instance_profiles::instance_profile_value(
+        &game, name, "1.20.4", &id, "optifine",
+    ).unwrap();
+    let first = child("Aurora");
+    fs::write(optifine_library_path(&stage, &info).unwrap(), b"new patch").unwrap();
+    fs::write(launchwrapper_library_path(&stage, "2.3").unwrap(), b"new wrapper").unwrap();
+    install();
+    for profile in [first, child("Aurora-2")] {
+        for library in profile["libraries"].as_array().unwrap() {
+            let artifact = &library["downloads"]["artifact"];
+            let bytes = fs::read(game.join("libraries").join(artifact["path"].as_str().unwrap())).unwrap();
+            assert_eq!(artifact["sha1"], format!("{:x}", Sha1::digest(bytes)));
+        }
+    }
+}
+
+#[test]
+fn aurora_rediscovered_pack_receipt_protects_an_unowned_profile() {
+    let holder = crate::staging::StagingDirectory::create(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/loader-tests").join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let state = loader_state(holder.path(), crate::storage::test_client());
+    let root = holder.path().join("game");
+    let id = "fabric-loader-0.16.9-1.21.1";
+    let folder = root.join("versions").join(id);
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{id}.json"));
+    let original = json!({"id": id, "inheritsFrom": "1.20.4"}).to_string();
+    fs::write(&path, &original).unwrap();
+    fs::write(folder.join(crate::pack_lock::LOCK), b"{}").unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
+    let data = state.snapshot().unwrap();
+    assert!(data.instances.iter().any(|item| item.version_id == id));
+    assert!(data.owned_profiles.is_empty());
+    let profile = json!({
+        "id": id, "inheritsFrom": "1.21.1", "mainClass": "net.fabricmc.loader.Main",
+        "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.9"}],
+        "launcherMetadata": {"loader": "fabric", "loaderVersion": "0.16.9"}
+    });
+    let result = write_profile(&state, &root, &profile);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert!(result.unwrap_err().starts_with(crate::errors::PROFILE_CONFLICT_PREFIX));
+    fs::remove_file(folder.join(crate::pack_lock::LOCK)).unwrap();
+    assert_eq!(write_profile(&state, &root, &profile).unwrap(), id);
 }

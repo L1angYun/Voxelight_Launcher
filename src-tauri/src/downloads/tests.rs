@@ -805,6 +805,8 @@ fn check_published_pack(previous: Option<Instance>, recorded_version: &str) {
     let pending = job(&restored, &task);
     assert_eq!(pending.status, "interrupted");
     assert!(!pending.retryable && pending.result_instance_id.is_none());
+    assert!(pending.interruption_action.is_none());
+    assert_eq!(restored.clear_history(&[], true).unwrap().tasks, 0);
     let mut state = LauncherState::test_fixture(journal.0.clone(), data, crate::storage::test_client());
     state.control = restored;
     crate::instance_scan::sync_version_instances(&state).unwrap();
@@ -1032,7 +1034,7 @@ fn gone(store: &PartStore, key: &PartKey) -> bool {
 }
 
 #[test]
-fn clearing_a_retry_never_revives_an_interrupted_modpack_even_after_restart() {
+fn aurora_clearing_a_retry_never_revives_an_interrupted_modpack_even_after_restart() {
     let request = RetryRequest::ModrinthModpack {
         project_id: "pack".into(), modpack_version_id: "release".into(), name: None, include_optional: false,
     };
@@ -1051,11 +1053,11 @@ fn clearing_a_retry_never_revives_an_interrupted_modpack_even_after_restart() {
             control.finish(&child, None);
         }
         assert!(!job(&control, "original").retryable);
-        assert_eq!(control.clear_history(&[], true).unwrap().tasks, 1);
+        assert_eq!(job(&control, "original").interruption_action, Some(InterruptionAction::Dismiss));
+        assert_eq!(control.clear_history(&[], true).unwrap().tasks, 2);
         for control in [control, journal.load()] {
-            assert!(!job(&control, "original").retryable);
-            assert_eq!(control.queue_retry("original").unwrap_err(), ALREADY_RETRIED);
-            assert!(serde_json::to_value(control.snapshot()).unwrap()["tasks"][0].get("superseded").is_none());
+            assert!(control.list().is_empty());
+            assert!(control.queue_retry("original").is_err());
         }
     }
 }
@@ -1317,8 +1319,8 @@ fn a_retry_keeps_earlier_owners_when_history_reaches_its_limit() {
 }
 
 #[test]
-fn clear_keeps_the_part_of_every_attempt_an_interrupted_retry_came_from() {
-    for (status, removed) in [("failed", 2), ("interrupted", 1)] {
+fn aurora_clear_keeps_the_part_of_every_attempt_an_interrupted_retry_came_from() {
+    for (status, removed) in [("failed", 2), ("interrupted", 2)] {
         check_retry_parts_after_clear(status, removed);
     }
 }
@@ -1334,7 +1336,7 @@ fn check_retry_parts_after_clear(first_status: &str, removed: usize) {
     let control = journal.load();
     let store = PartStore::new(journal.0.join("parts"));
     let first = owned_part(&store, 51, 9, &["a"]);
-    assert_eq!(control.clear_unfinished(std::slice::from_ref(&store)).unwrap().tasks, removed);
+    assert_eq!(control.clear_history(std::slice::from_ref(&store), true).unwrap().tasks, removed);
     assert!(!gone(&store, &first), "c resumes the part a wrote");
 
     // After a restart a later clear still keeps it: c carries what it inherited.
@@ -1706,4 +1708,46 @@ fn a_connection_freed_during_a_pause_waits_for_the_resume() {
         drop(permit);
         control.finish(&task, None);
     });
+}
+
+#[test]
+fn aurora_download_commands_leave_journal_waits_to_blocking_workers() {
+    let source = crate::storage::executable_source(include_str!("../download_commands.rs"));
+    for command in ["list_download_tasks", "set_download_paused", "cancel_download_task"] {
+        let (_, rest) = source.split_once(&format!("pub async fn {command}(")).expect(command);
+        let (body, _) = rest.split_once("\n}").unwrap();
+        assert!(body.contains("spawn_blocking"), "{command}");
+    }
+}
+
+#[test]
+fn aurora_nested_installs_cannot_finish_loader_or_pack_progress() {
+    for kind in ["loader", "modpack", "modpack-update", "launcher-import"] {
+        let control = DownloadControl::default();
+        let task = control.begin(kind, "Aurora", "Aurora").unwrap();
+        let event = control.record_progress(ProgressEvent {
+            task_id: String::new(), operation: String::new(), version_id: "1.21.1".into(),
+            stage: "complete".into(), completed: 1, total: 1,
+            bytes_completed: 1, bytes_total: 1, message: "Aurora".into(),
+        });
+        assert!(event.is_none(), "{kind}");
+        assert_ne!(job(&control, &task).stage, "complete");
+        control.finish(&task, None);
+        assert_eq!(job(&control, &task).stage, "complete");
+    }
+}
+
+#[test]
+fn aurora_history_clears_unsupported_interruptions_but_keeps_resumable_tasks() {
+    let journal = Journal::new(serde_json::json!([
+        row("java", "java", "Aurora", "running"),
+        row("local", "modpack", "Aurora", "paused"),
+        row("install", "install", "1.21.1", "queued"),
+    ]));
+    let control = journal.load();
+    assert_ne!(job(&control, "java").message, job(&control, "install").message);
+    assert_eq!(job(&control, "local").interruption_action, Some(InterruptionAction::Restart));
+    assert!(job(&control, "install").interruption_action.is_none());
+    assert_eq!(control.clear_history(&[], true).unwrap().tasks, 2);
+    assert!(job(&control, "install").retryable);
 }

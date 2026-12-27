@@ -48,6 +48,11 @@ pub(crate) fn download_from(
 }
 
 pub(crate) async fn file_valid(file: &Download) -> Result<bool, String> {
+    file_valid_with_policy(file, DownloadPolicy::Uncapped).await
+}
+
+pub(crate) async fn file_valid_with_policy(file: &Download, policy: DownloadPolicy<'_>) -> Result<bool, String> {
+    policy.checkpoint().await?;
     let metadata = match tokio::fs::symlink_metadata(&file.path).await {
         Ok(m) => m,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
@@ -74,9 +79,13 @@ pub(crate) async fn file_valid(file: &Download) -> Result<bool, String> {
     loop {
         let n = input.read(&mut buffer).await.map_err(|e| e.to_string())?;
         if n == 0 {
+            policy.checkpoint().await?;
             break;
         }
         hash.update(&buffer[..n]);
+        #[cfg(test)]
+        crate::test_points::at(&file.path, "sha1-chunk");
+        policy.checkpoint().await?;
     }
     Ok(format!("{:x}", hash.finalize()) == file.sha1)
 }
@@ -374,8 +383,7 @@ pub(crate) async fn ensure_download_with_policy(
     loader_install: bool,
     parts: Option<&crate::part_store::PartStore>,
 ) -> Result<bool, String> {
-    policy.checkpoint().await?;
-    if file_valid(file).await? {
+    if file_valid_with_policy(file, policy).await? {
         return Ok(false);
     }
     // Files of 1 MiB or more continue their part across attempts, cancels and

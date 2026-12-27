@@ -771,7 +771,7 @@ fn every_new_file_looks_for_room_first() {
     let source = crate::storage::executable_source(concat!(include_str!("pack_files.rs"), include_str!("pack_update.rs")));
     for (function, write) in [
         ("async fn fetch_verified(", "download.into_cache("),
-        ("async fn stage_copy(", "tokio::io::copy("),
+        ("async fn stage_copy(", "copy_controlled("),
         ("fn extract_entry(", "output.write_all("),
     ] {
         let (_, body) = source.split_once(function).unwrap();

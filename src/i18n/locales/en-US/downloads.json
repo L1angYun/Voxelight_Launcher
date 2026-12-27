@@ -7,6 +7,7 @@
   "taskTitle": "{{kind}}: {{target}}",
   "interruptedDescription": "The launcher closed before this task finished. Retry to reuse verified files.",
   "interruptedNoRetry": "The launcher closed before this task finished.",
+  "interruptedRestart": "The launcher closed before this task finished. To try again, return to where you started this task.",
   "tasks": {
     "kind": {
       "install": "Game installation",

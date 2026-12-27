@@ -842,15 +842,51 @@ pub(crate) async fn verify_runtime_files(
     Ok(())
 }
 
+fn retire_previous_runtime(staging: &Path, previous: &Path) {
+    // After this move the existing removal sweep can finish a partial delete.
+    let removing = staging.join(format!("removing-{}", uuid::Uuid::new_v4()));
+    if crate::storage::rename_owned_directory(previous, &removing).is_ok() {
+        let _ = remove_runtime_tree(&removing);
+    }
+}
+
+/// The parked tree mirrors runtimes/<component>/<version>. The profile
+/// lock excludes another publisher while startup resolves the two renames.
+pub(crate) fn recover_runtime_replacements(data_dir: &Path) {
+    let Some(staging) = runtime_staging_directory(data_dir, false) else { return };
+    for (component, versions) in runtime_components(&staging.join("previous")) {
+        for (version, previous, _) in versions {
+            let Ok(target) = safe_join(data_dir, &format!("runtimes/{component}/{version}")) else { continue };
+            match target.try_exists() {
+                Ok(false) => {
+                    let Some(parent) = target.parent() else { continue };
+                    if fs::create_dir_all(parent).is_err() { continue }
+                    let _ = crate::storage::retry_transient_io(|| {
+                        crate::storage::rename_owned_directory(&previous, &target)
+                    });
+                }
+                Ok(true) if target.join("bin").join(JAVA_EXECUTABLE).is_file() => {
+                    retire_previous_runtime(&staging, &previous);
+                }
+                _ => {} // Keep the backup when the destination cannot be identified.
+            }
+        }
+    }
+}
+
 pub(crate) fn publish_runtime(
     stage: &mut crate::staging::StagingDirectory,
     target: &Path,
 ) -> Result<(), String> {
     use crate::storage::rename_owned_directory;
     fs::create_dir_all(target.parent().ok_or("下载路径缺少父目录")?).map_err(|e| e.to_string())?;
-    let previous = stage.path().with_file_name(format!("previous-{}", uuid::Uuid::new_v4()));
+    let staging = stage.path().parent().ok_or("Missing runtime staging folder")?.to_owned();
+    let component = target.parent().and_then(Path::file_name).and_then(|s| s.to_str()).ok_or("Missing runtime component")?;
+    let version = target.file_name().and_then(|s| s.to_str()).ok_or("Missing runtime version")?;
+    let previous = safe_join(&staging, &format!("previous/{component}/{version}"))?;
     let replacing = target.is_dir();
     if replacing {
+        fs::create_dir_all(previous.parent().unwrap()).map_err(|e| e.to_string())?;
         rename_owned_directory(target, &previous).map_err(|e| e.to_string())?;
     }
     if let Err(error) = stage.publish(target) {
@@ -860,7 +896,7 @@ pub(crate) fn publish_runtime(
         return Err(error.to_string());
     }
     if replacing {
-        let _ = remove_runtime_tree(&previous);
+        retire_previous_runtime(&staging, &previous);
     }
     Ok(())
 }

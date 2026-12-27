@@ -19,25 +19,34 @@ pub struct RetryFailedResult {
 }
 
 #[tauri::command]
-pub fn list_download_tasks(state: State<'_, Arc<LauncherState>>) -> DownloadSnapshot {
-    state.control.snapshot()
+pub async fn list_download_tasks(state: State<'_, Arc<LauncherState>>) -> AppResult<DownloadSnapshot> {
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        state.control.snapshot()
+    }).await.map_err(|error| error.to_string().into())
 }
 #[tauri::command]
-pub fn set_download_paused(
+pub async fn set_download_paused(
     state: State<'_, Arc<LauncherState>>,
     task_id: String,
     paused: bool,
-) -> DownloadSnapshot {
-    state.control.set_paused(&task_id, paused);
-    state.control.snapshot()
+) -> AppResult<DownloadSnapshot> {
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        state.control.set_paused(&task_id, paused);
+        state.control.snapshot()
+    }).await.map_err(|error| error.to_string().into())
 }
 #[tauri::command]
-pub fn cancel_download_task(
+pub async fn cancel_download_task(
     state: State<'_, Arc<LauncherState>>,
     task_id: String,
-) -> DownloadSnapshot {
-    state.control.cancel(&task_id);
-    state.control.snapshot()
+) -> AppResult<DownloadSnapshot> {
+    let state = state.inner().clone();
+    tokio::task::spawn_blocking(move || {
+        state.control.cancel(&task_id);
+        state.control.snapshot()
+    }).await.map_err(|error| error.to_string().into())
 }
 #[tauri::command]
 pub async fn reserve_launch_task(

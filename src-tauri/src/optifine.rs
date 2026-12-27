@@ -348,6 +348,27 @@ pub(crate) async fn finish_optifine_install(
         &output_jar,
         launchwrapper_jar.as_deref(),
     )?;
+    // Named instances keep their own copy of these checksums. Leave an
+    // earlier patch or wrapper in place if this installer made different bytes.
+    let live = safe_join(root, "libraries")?;
+    for library in profile["libraries"].as_array_mut().into_iter().flatten() {
+        let Some(artifact) = library.get_mut("downloads").and_then(|entry| entry.get_mut("artifact")) else { continue };
+        let Some(relative) = artifact["path"].as_str() else { continue };
+        let path = safe_join(&live, relative)?;
+        if !path.try_exists().map_err(|e| e.to_string())? {
+            continue;
+        }
+        let sha1 = artifact["sha1"].as_str().unwrap_or_default();
+        if crate::verified_downloads::file_valid(&crate::verified_downloads::Download {
+            path, url: String::new(), sha1: sha1.into(), size: artifact["size"].as_u64(),
+        }).await? {
+            continue;
+        }
+        let distinct = format!("{}-{sha1}.jar", relative.trim_end_matches(".jar"));
+        fs::rename(safe_join(&stage_libraries, relative)?, safe_join(&stage_libraries, &distinct)?)
+            .map_err(|e| e.to_string())?;
+        artifact["path"] = json!(distinct);
+    }
     validate_profile(&profile, &info.mc_version)?;
     let total = applicable_library_count(&profile);
     let verified = prepare_profile(state, &mut profile, &stage_libraries, None, 0, total, progress).await?;

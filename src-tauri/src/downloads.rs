@@ -118,6 +118,13 @@ impl PackInstallation {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum InterruptionAction {
+    Restart,
+    Dismiss,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadJob {
@@ -173,6 +180,9 @@ pub struct DownloadJob {
     /// value is never trusted.
     #[serde(default)]
     pub retryable: bool,
+    /// Snapshot only. Pending recovery and resumable tasks must stay.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    interruption_action: Option<InterruptionAction>,
     /// The error by code and parameters, for every language. Computed for a
     /// snapshot where the code is known, and never read back.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
@@ -180,6 +190,17 @@ pub struct DownloadJob {
 }
 
 impl DownloadJob {
+    fn interruption_action(&self, refusal: Option<&str>) -> Option<InterruptionAction> {
+        if self.status != "interrupted" || self.pack_deferred {
+            return None;
+        }
+        match refusal {
+            Some(RETRY_UNSUPPORTED) => Some(InterruptionAction::Restart),
+            Some(ALREADY_RETRIED) => Some(InterruptionAction::Dismiss),
+            _ => None,
+        }
+    }
+
     fn reconcile_pack(&mut self, data: &crate::models::Persisted) {
         let Some(pack) = &self.pack_installation else { return };
         if self.status != "interrupted" || self.kind != "modpack" {
@@ -524,7 +545,18 @@ fn snapshot_of(state: &Scheduler) -> DownloadSnapshot {
         .cloned()
         .collect();
     for task in &mut tasks {
-        task.retryable = !task.pack_deferred && retry_plan(task, &state.jobs).is_ok();
+        let plan = retry_plan(task, &state.jobs);
+        task.retryable = !task.pack_deferred && plan.is_ok();
+        task.interruption_action = task.interruption_action(plan.err());
+        if task.status == "interrupted" {
+            task.message = if task.retryable {
+                "Task interrupted. Retry to reuse verified files."
+            } else if task.interruption_action == Some(InterruptionAction::Restart) {
+                "Task interrupted. To try again, return to where you started this task."
+            } else {
+                "Task interrupted"
+            }.into();
+        }
         if let Some(serde_json::Value::Object(payload)) = &mut task.retry {
             payload.remove("gameFolder");
         }
@@ -588,6 +620,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         inherited_parts: Vec::new(),
         superseded: None,
         retryable: false,
+        interruption_action: None,
         cause: None,
     });
     state.live.insert(
@@ -679,12 +712,10 @@ impl DownloadControl {
                             job.superseded = Some(true);
                         }
                         if matches!(job.status.as_str(), "running" | "paused" | "queued") {
-                            update_state(
-                                job,
-                                "interrupted",
-                                Some("interrupted"),
-                                "上次运行被中断，可重试继续复用已校验文件",
-                            );
+                            update_state(job, "interrupted", Some("interrupted"), "Task interrupted");
+                        } else if job.status == "interrupted" {
+                            // Earlier journals promised a retry even without a runner.
+                            job.message = "Task interrupted".into();
                         }
                         job.reconcile_pack(data);
                     }
@@ -1099,7 +1130,7 @@ impl DownloadControl {
 
     /// The history clear behind the Downloads page: failed and cancelled rows,
     /// and with `include_completed` the completed ones too. Paused and
-    /// interrupted rows stay (they can resume), and the same refusal and part
+    /// resumable or deferred interruptions stay, and the same refusal and part
     /// rules as `clear_unfinished` apply.
     pub(crate) fn clear_history(&self, stores: &[crate::part_store::PartStore], include_completed: bool) -> Result<ClearUnfinishedResult, String> {
         self.clear_history_if(stores, include_completed, None, || true)
@@ -1141,7 +1172,13 @@ impl DownloadControl {
                 resumable.extend(chain.iter().cloned());
                 job.inherited_parts = chain;
             }
-            state.jobs.retain(|job| !(matches!(job.status.as_str(), "failed" | "cancelled") || include_completed && job.status == "completed"));
+            let dismissible: std::collections::HashSet<_> = state.jobs.iter()
+                .filter(|job| include_completed && job.status == "interrupted"
+                    && job.interruption_action(retry_plan(job, &state.jobs).err()).is_some())
+                .map(|job| job.id.clone())
+                .collect();
+            state.jobs.retain(|job| !(matches!(job.status.as_str(), "failed" | "cancelled")
+                || include_completed && job.status == "completed" || dismissible.contains(&job.id)));
             Some(before - state.jobs.len())
         })?;
         match (tasks, refusal) {
@@ -1406,6 +1443,13 @@ impl DownloadControl {
             }
             let network_bytes = state.live.get(&id)?.network_bytes;
             let job = state.jobs.iter_mut().find(|job| job.id == id)?;
+            // These tasks still have a profile or an instance to publish.
+            // Only finish_with_target can mark the enclosing task complete.
+            if progress.stage == "complete"
+                && matches!(job.kind.as_str(), "loader" | "modpack" | "modpack-update" | "instance-create" | "launcher-import")
+            {
+                return None;
+            }
             // A nested game install shows its amounts and speed under the stage of
             // the enclosing resource task, and cannot finish that task.
             if job.kind == "resource" && job.stage == "resource-loader" && !progress.stage.starts_with("resource-") {

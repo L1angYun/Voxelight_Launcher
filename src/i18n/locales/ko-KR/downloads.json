@@ -7,6 +7,7 @@
   "taskTitle": "{{kind}}: {{target}}",
   "interruptedDescription": "이 작업이 끝나기 전에 런처가 종료되었습니다. 다시 시도하면 이미 검증된 파일을 재사용합니다.",
   "interruptedNoRetry": "이 작업이 끝나기 전에 런처가 종료되었습니다.",
+  "interruptedRestart": "이 작업이 끝나기 전에 런처가 종료되었습니다. 다시 시도하려면 이 작업을 시작한 화면으로 돌아가세요.",
   "tasks": {
     "kind": {
       "install": "게임 설치",

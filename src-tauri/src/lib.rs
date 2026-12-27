@@ -250,6 +250,7 @@ pub fn run() {
                     fail_startup(integrity::with_update_failure(message, failure))
                 }
             };
+            java_runtimes::recover_runtime_replacements(&state.data_dir);
             // Upgrade offline before the first settings draft takes a revision.
             // Recovery remains available from Lumen even if storage is busy.
             let _ = assistant::profiles::list(&state);

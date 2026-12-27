@@ -48,6 +48,19 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Retrying a failed install now stops before touching a replacement instance or a different game folder. If the original destination was never saved, choose it again to start a new install.
 - Toggling a world data pack now keeps any ZIP or manifest that appears while the launcher waits for a file to unlock.
 - Undo stops if the resource folder changes during its checks. If a file lock prevents the launcher from putting your files back, you can finish recovery after it unlocks.
+- Clear history now removes interrupted tasks you already retried, along with local imports and Java installations that cannot be retried.
+- Installing a modpack or loader no longer shows completion while its dependencies are still being installed.
+- The Downloads window stays responsive while the launcher saves a pause or cancellation to disk.
+- A late modpack icon no longer changes files during recovery. The Library shows the pack immediately and adds its icon when the download finishes.
+- Pause and Cancel now work while the launcher copies cached modpack files and during the final check before an import finishes.
+- Cancelling a shared pack preview now stops the file scan, even while it checks a large world.
+- Cancelling a Minecraft installation now stops the final client file check or copy, even when the file is already installed.
+- Imported packs stay visible in the Library when another instance still refers to a missing loader folder with the same name.
+- If the launcher closes while replacing Java, it restores the previous runtime on the next start when the replacement is missing.
+- Reinstalling OptiFine keeps the files other instances need, even if the installer produces different files for the same edition.
+- Copies from other launchers avoid names still used by missing instances or loader folders. Downloads waits for the copy to finish before showing completion.
+- An interrupted pack import no longer picks up shared worlds and mods from a missing instance with the same name.
+- Installing a loader no longer replaces an imported pack’s version settings when their folder names match, even after you move the pack to another game folder.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
 - When a model declines an image, Lumen offers to send just the text even if the service returned several answers out of order.
