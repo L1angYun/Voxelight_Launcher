@@ -833,7 +833,7 @@ p.vx-account-list__feedback {
 }
 
 .vx-account-login-step[data-state="current"] .vx-account-login-step__index {
-  color: color-mix(in oklab, var(--accent-ink) 90%, var(--text-primary));
+  color: var(--text-primary);
 }
 
 .vx-account-login-step[data-state="done"] .vx-account-login-step__index {

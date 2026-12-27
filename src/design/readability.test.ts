@@ -52,9 +52,9 @@ it("reserves space for Spanish Aurora task types in both history layouts", () =>
 });
 
 it.each([
-  ["features/assistant/assistant", '.vx-threads__tab[aria-selected="true"]', "color-mix(in oklab, var(--accent-ink) 60%, var(--text-primary))"],
-  ["features/accounts/accounts", '.vx-account-login-step[data-state="current"] .vx-account-login-step__index', "color-mix(in oklab, var(--accent-ink) 90%, var(--text-primary))"],
-  ["design/global", ".vx-tour__card a", "var(--accent-ink-on-glass)"],
+  ["features/assistant/assistant", '.vx-threads__tab[aria-selected="true"]', "var(--text-primary)"],
+  ["features/accounts/accounts", '.vx-account-login-step[data-state="current"] .vx-account-login-step__index', "var(--text-primary)"],
+  ["app/tour", ".vx-tour__card a", "var(--accent-ink-on-glass)"],
   ["design/controls", ".vx-settings-page .vx-learn-more", "var(--accent-ink-on-glass)"],
   ["features/home/quick-play", ':root[data-theme="light"] .vx-quick-play__trigger[aria-expanded="true"]', "var(--text-primary)"],
   ["features/discover/discover", ':root[data-theme="light"] .vx-project-card__identity > span', "var(--text-secondary)"],
