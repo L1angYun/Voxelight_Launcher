@@ -1580,7 +1580,7 @@ fn aurora_copy_refuses_an_instance_with_parked_mods() {
     crate::resource_history::save_journal(&transaction.join("journal.json"), &crate::resource_history::Journal {
         id, name: "Aurora".into(), created_at: chrono::Utc::now().to_rfc3339(),
         status: "parking".into(), directory: live.to_string_lossy().into_owned(),
-        projects: vec![], before_exists: true,
+        projects: vec![], before_exists: true, returning_inventory: None,
         before: crate::file_inventory::collect_files(&transaction.join("before")).unwrap(),
         after: vec![],
     }).unwrap();

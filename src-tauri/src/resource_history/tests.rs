@@ -406,7 +406,7 @@ fn only_old_updates_beyond_the_newest_ones_go_by_themselves() {
         let path = journal_path(&root, &id).unwrap();
         save_journal(&path, &Journal {
             id: id.clone(), name: "Fixture".into(), created_at: chrono::DateTime::<chrono::Utc>::from(now - Duration::from_secs(days * 24 * 60 * 60)).to_rfc3339(), status: status.into(),
-            directory: String::new(), projects: vec![], before_exists: true, before: vec![], after: vec![],
+            directory: String::new(), projects: vec![], before_exists: true, returning_inventory: None, before: vec![], after: vec![],
         }).unwrap();
         id
     };

@@ -687,6 +687,8 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             modpacks::NOT_MRPACK => "modpack.notMrpack",
             modpacks::SHARED_ROOT => "modpack.sharedRoot",
             modpacks::PLATFORM_UNREACHABLE | modpacks::PLATFORM_INTERRUPTED => "modpack.platformUnavailable",
+            RESOURCE_RECOVERY_CONFLICT => RESOURCE_RECOVERY_CONFLICT,
+            RESOURCE_RECOVERY_INCOMPLETE => RESOURCE_RECOVERY_INCOMPLETE,
             RESOURCE_RECOVERY_REQUIRED => "resource.recoveryRequired",
             RESOURCE_PLAN_CHANGED => "resource.planChanged",
             RESOURCE_NOT_NEWER => "resource.notNewer",

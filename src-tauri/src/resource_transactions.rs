@@ -1029,18 +1029,34 @@ impl RecoveryPlan {
         live: &Path,
         mut move_directory: impl FnMut(&Path, &Path) -> Result<(), String>,
         journal: &mut Journal,
-        save: impl FnOnce(&Journal) -> Result<(), String>,
+        mut save: impl FnMut(&Journal) -> Result<(), String>,
     ) -> Result<(), String> {
         if let Some(destination) = self.preserve_live {
             move_directory(live, &destination)
                 .map_err(|error| format!("无法保留中断后的资源目录：{error}"))?;
             // A writer can finish after the live inventory but before the move.
             // Never let history cleanup claim those files as our own.
-            if !matches!(snapshot(&destination), Ok(Some(files)) if files == journal.after) {
-                move_directory(&destination, live)?;
+            let parked = snapshot(&destination);
+            if !matches!(&parked, Ok(Some(files)) if files == &journal.after) {
+                let mut retry_marker = false;
                 if journal.status == "rollingBack" {
+                    if let Ok(Some(files)) = &parked {
+                        // Keep the original after inventory intact. The fingerprint
+                        // only authorizes returning this tree, never discarding it.
+                        journal.returning_inventory = Some(inventory_digest(files)?);
+                        retry_marker = save(journal).is_err();
+                    }
+                }
+                // Still try to return the files if the marker write failed.
+                // A successful return can persist the committed state directly.
+                if move_directory(&destination, live).is_err() {
+                    if retry_marker { let _ = save(journal); }
+                    return Err(crate::errors::RESOURCE_RECOVERY_INCOMPLETE.into());
+                }
+                if journal.status == "rollingBack" {
+                    journal.returning_inventory = None;
                     journal.status = "committed".into();
-                    save(journal)?;
+                    save(journal).map_err(|_| crate::errors::RESOURCE_RECOVERY_INCOMPLETE)?;
                 }
                 return Err(crate::errors::RESOURCE_RECOVERY_CONFLICT.into());
             }
@@ -1147,6 +1163,11 @@ fn plan_commit_recovery(
     Ok(plan)
 }
 
+fn inventory_digest(files: &[FileRecord]) -> Result<String, String> {
+    let bytes = serde_json::to_vec(files).map_err(|error| error.to_string())?;
+    Ok(crate::storage::sha256_bytes(&bytes))
+}
+
 fn plan_rollback(
     live: &Path,
     transaction: &Path,
@@ -1223,7 +1244,7 @@ pub(super) fn recover_one(live: &Path, id: &str) -> AppResult<RollbackResult> {
 fn recover_one_using(
     live: &Path,
     id: &str,
-    move_directory: impl FnMut(&Path, &Path) -> Result<(), String>,
+    mut move_directory: impl FnMut(&Path, &Path) -> Result<(), String>,
     mut save: impl FnMut(&Path, &Journal) -> Result<(), String>,
 ) -> AppResult<RollbackResult> {
     let path = journal_path(&history_root(live).map_err(recovery_conflict)?, id)
@@ -1241,6 +1262,25 @@ fn recover_one_using(
             Err(AppError::new(crate::errors::RESOURCE_RECOVERY_NOT_NEEDED))
         };
     };
+    if journal.status == "rollingBack" {
+        if let Some(expected) = &journal.returning_inventory {
+            let forward = safe_join(transaction, "rolled-forward").map_err(recovery_conflict)?;
+            let parked = snapshot(&forward).map_err(recovery_conflict)?;
+            let active = snapshot(live).map_err(recovery_conflict)?;
+            match (parked, active) {
+                (Some(files), None) if inventory_digest(&files).as_ref() == Ok(expected) => {
+                    move_directory(&forward, live).map_err(recovery_incomplete)?;
+                }
+                // The return succeeded before an interrupted journal write.
+                (None, Some(files)) if inventory_digest(&files).as_ref() == Ok(expected) => {}
+                _ => return Err(AppError::new(crate::errors::RESOURCE_RECOVERY_CONFLICT)),
+            }
+            journal.returning_inventory = None;
+            journal.status = "committed".into();
+            save(&path, &journal).map_err(recovery_incomplete)?;
+            return Ok(RollbackResult { update_id: journal.id, restored_files: 0, status: journal.status });
+        }
+    }
     let plan = match kind {
         Recovery::Commit => plan_commit_recovery(live, transaction, &mut journal),
         Recovery::Rollback => plan_rollback(live, transaction, &journal),
@@ -1252,7 +1292,11 @@ fn recover_one_using(
         save(&path, &journal).map_err(recovery_incomplete)?;
     }
     plan.execute(live, move_directory, &mut journal, |row| save(&path, row))
-        .map_err(recovery_incomplete)?;
+        .map_err(|error| if error == crate::errors::RESOURCE_RECOVERY_CONFLICT {
+            recovery_conflict(error)
+        } else {
+            recovery_incomplete(error)
+        })?;
     journal.status = match kind {
         Recovery::Commit => "recovered",
         Recovery::Rollback => "rolledBack",
@@ -1640,6 +1684,7 @@ where
         directory: directory.to_string_lossy().into_owned(),
         projects,
         before_exists,
+        returning_inventory: None,
         before,
         after,
     };
@@ -1857,7 +1902,7 @@ fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, 
         let journal = read_journal(&path, directory)?;
         let can_recover = match recovery_kind(&journal, folder)? {
             None => false,
-            Some(Recovery::Rollback) if has_copy(folder, "rolled-forward") => true,
+            Some(Recovery::Rollback) if journal.returning_inventory.is_some() || has_copy(folder, "rolled-forward") => true,
             // Parked originals can reappear even if next cannot be inspected right now.
             Some(_) if has_copy(folder, "before") => true,
             Some(Recovery::Commit) if matches!(journal.status.as_str(), "staged" | "parking") => has_copy(folder, "next"),
@@ -1913,7 +1958,7 @@ pub(super) fn rollback(directory: &Path, id: &str) -> Result<RollbackResult, Str
         recovery_kind(&journal, transaction)?,
         Some(Recovery::Rollback)
     ) {
-        return recover_one_using(directory, id, rename_to_vacant, save_journal).map_err(|error| error.detail.unwrap_or(error.code));
+        return recover_one_using(directory, id, rename_to_vacant, save_journal).map_err(|error| error.code);
     }
     if journal.status != "committed" {
         return Err("此资源事务已经回滚或未成功提交".into());
@@ -1932,10 +1977,10 @@ pub(super) fn rollback(directory: &Path, id: &str) -> Result<RollbackResult, Str
         }
     };
     journal.status = "rollingBack".into();
-    save_journal(&path, &journal)?;
+    save_journal(&path, &journal).map_err(|_| crate::errors::RESOURCE_RECOVERY_INCOMPLETE)?;
     plan.execute(directory, rename_to_vacant, &mut journal, |row| save_journal(&path, row))?;
     journal.status = "rolledBack".into();
-    save_journal(&path, &journal)?;
+    save_journal(&path, &journal).map_err(|_| crate::errors::RESOURCE_RECOVERY_INCOMPLETE)?;
     if let Err(error) = crate::resource_history::trim(transaction, &journal) {
         eprintln!("[voxelight/resources] cannot reduce {}: {error}", transaction.display());
     }

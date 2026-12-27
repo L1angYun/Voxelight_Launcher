@@ -36,7 +36,7 @@ fn setup() -> (PathBuf, PathBuf, PathBuf, PathBuf, Journal) {
         status: "staged".into(),
         directory: directory.to_string_lossy().into_owned(),
         projects: vec!["project".into()],
-        before_exists: true,
+        before_exists: true, returning_inventory: None,
         before: inventory(&directory).unwrap(),
         after: inventory(&next).unwrap(),
     };
@@ -864,6 +864,69 @@ fn publishing_failure_restores_the_complete_original_directory() {
     cleanup(&root);
 }
 #[test]
+fn aurora_undo_retries_failed_compensation_without_losing_late_edits() {
+    let (root, live, transaction, path, mut journal) = setup();
+    commit_using(&live, &transaction, &path, &mut journal, fs_rename).unwrap();
+    journal.status = "rollingBack".into();
+    save_journal(&path, &journal).unwrap();
+    let result = recover_one_using(&live, &journal.id, |from, to| {
+        if from != live { return Err("Aurora obstruction".into()); }
+        fs::write(live.join("Aurora.jar"), b"late").unwrap();
+        rename_to_vacant(from, to)
+    }, save_journal);
+    assert_eq!(result.err().unwrap().code, crate::errors::RESOURCE_RECOVERY_INCOMPLETE);
+    assert!(require_launch_ready(&root).is_err());
+    let parked = transaction.join("rolled-forward/Aurora.jar");
+    fs::write(&parked, b"later").unwrap();
+    assert_eq!(recover_one(&live, &journal.id).err().unwrap().code, crate::errors::RESOURCE_RECOVERY_CONFLICT);
+    let failure = rollback(&live, &journal.id).err().unwrap();
+    assert_eq!(expected(failure).code, crate::errors::RESOURCE_RECOVERY_CONFLICT);
+    fs::write(&parked, b"late").unwrap();
+    let recovered = recover_one(&live, &journal.id).unwrap();
+    assert_eq!(recovered.status, "committed");
+    assert_eq!(fs::read(live.join("Aurora.jar")).unwrap(), b"late");
+    assert!(live.join("new.jar").exists());
+    assert!(transaction.join("before/old.jar").exists());
+    require_launch_ready(&root).unwrap();
+    cleanup(&root);
+}
+
+#[test]
+fn aurora_undo_handles_an_interrupted_compensation_write() {
+    for fail_on_marker in [true, false] {
+        let (root, live, transaction, path, mut journal) = setup();
+        commit_using(&live, &transaction, &path, &mut journal, fs_rename).unwrap();
+        journal.status = "rollingBack".into();
+        save_journal(&path, &journal).unwrap();
+        let result = recover_one_using(&live, &journal.id, |from, to| {
+            if from == live { fs::write(live.join("Aurora.jar"), b"late").unwrap(); }
+            rename_to_vacant(from, to)
+        }, |path, row| {
+            if row.returning_inventory.is_some() == fail_on_marker {
+                return Err("Aurora write interrupted".into());
+            }
+            save_journal(path, row)
+        });
+        if fail_on_marker {
+            assert_eq!(result.err().unwrap().code, crate::errors::RESOURCE_RECOVERY_CONFLICT);
+        } else {
+            assert_eq!(result.err().unwrap().code, crate::errors::RESOURCE_RECOVERY_INCOMPLETE);
+            assert_eq!(recover_one(&live, &journal.id).unwrap().status, "committed");
+        }
+        assert_eq!(read_journal(&path, &live).unwrap().status, "committed");
+        assert_eq!(fs::read(live.join("Aurora.jar")).unwrap(), b"late");
+        cleanup(&root);
+    }
+}
+
+#[test]
+fn aurora_undo_conflict_keeps_its_command_error_code() {
+    for code in [crate::errors::RESOURCE_RECOVERY_CONFLICT, crate::errors::RESOURCE_RECOVERY_INCOMPLETE] {
+        assert_eq!(expected(code).code, code);
+    }
+}
+
+#[test]
 fn aurora_undo_rechecks_the_folder_after_parking_it() {
     let (root, live, transaction, path, mut journal) = setup();
     commit_using(&live, &transaction, &path, &mut journal, fs_rename).unwrap();
@@ -875,7 +938,7 @@ fn aurora_undo_rechecks_the_folder_after_parking_it() {
         }
         rename_to_vacant(from, to)
     }, save_journal);
-    assert!(result.is_err());
+    assert_eq!(result.err().unwrap().code, crate::errors::RESOURCE_RECOVERY_CONFLICT);
     assert_eq!(fs::read(live.join("Aurora.jar")).unwrap(), b"late");
     assert_eq!(read_journal(&path, &live).unwrap().status, "committed");
     assert!(live.join("new.jar").exists());
