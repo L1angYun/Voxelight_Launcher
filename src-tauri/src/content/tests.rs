@@ -538,8 +538,17 @@ fn world_backup_and_import_roundtrip_never_replace_original_world() {
     });
 }
 
+fn aurora_level() -> Vec<u8> {
+    fastnbt::to_bytes(&std::collections::HashMap::from([(
+        "Data".to_string(),
+        fastnbt::Value::Compound(std::collections::HashMap::from([(
+            "LevelName".into(), fastnbt::Value::String("Aurora".into()),
+        )])),
+    )])).unwrap()
+}
+
 #[test]
-fn world_backup_accepts_highly_compressible_files_but_import_still_refuses_ratio() {
+fn aurora_world_backup_round_trips_highly_compressible_files() {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let root = root();
         let game = root.join("game");
@@ -547,7 +556,7 @@ fn world_backup_accepts_highly_compressible_files_but_import_still_refuses_ratio
         fs::create_dir_all(&data).unwrap();
         let world = game.join("saves/Zeros");
         fs::create_dir_all(&world).unwrap();
-        fs::write(world.join("level.dat"), b"nbt").unwrap();
+        fs::write(world.join("level.dat"), aurora_level()).unwrap();
         fs::write(world.join("region.bin"), vec![0u8; 4 * 1024 * 1024]).unwrap();
         let state = Arc::new(LauncherState::test_fixture(
             data,
@@ -567,16 +576,15 @@ fn world_backup_accepts_highly_compressible_files_but_import_still_refuses_ratio
         assert_eq!(backup.files, 2);
         let mut archive = ZipArchive::new(fs::File::open(&output).unwrap()).unwrap();
         let entry = archive.by_name("Zeros/region.bin").unwrap();
-        assert!(
-            entry.size() / entry.compressed_size() > 1000,
-            "fixture precondition: the backed-up file exceeds the import ratio limit"
-        );
+        assert_eq!(entry.compression(), zip::CompressionMethod::Stored);
         drop(entry);
         drop(archive);
-        let error = import_world_inner(&state, &game, &output, Some("Imported".into()))
-            .err()
-            .expect("importing a high-ratio archive must be refused");
-        assert_eq!(error, "ZIP 压缩比例异常，拒绝解压");
+        let copy = state.clone();
+        let game_copy = game.clone();
+        tokio::task::spawn_blocking(move || {
+            import_world_inner(&copy, &game_copy, &output, Some("Aurora".into()))
+        }).await.unwrap().unwrap();
+        assert_eq!(fs::read(game.join("saves/Aurora/region.bin")).unwrap(), vec![0u8; 4 * 1024 * 1024]);
         drop(state);
         fs::remove_dir_all(root).unwrap();
     });

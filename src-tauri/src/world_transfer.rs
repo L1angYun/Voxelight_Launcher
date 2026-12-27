@@ -9,7 +9,7 @@ use crate::{
 };
 use serde::Serialize;
 use serde_json::json;
-use std::{collections::HashSet, fs, io::Read, path::Path, sync::Arc};
+use std::{collections::HashSet, fs, io::{Read, Seek}, path::Path, sync::Arc};
 use tauri::{AppHandle, State};
 use zip::{CompressionMethod, ZipArchive, ZipWriter, write::SimpleFileOptions};
 
@@ -82,10 +82,16 @@ pub(crate) fn backup_world_using(
             .large_file(true);
         for file in &files {
             crate::file_inventory::sync_checkpoint(state)?;
+            let mut source = fs::File::open(safe_join(&world, &file.relative)?).map_err(|e| e.to_string())?;
+            let options = if crate::instance_backups::packs_too_small(&mut source, file.size).map_err(|e| e.to_string())? {
+                options.compression_method(CompressionMethod::Stored)
+            } else {
+                options
+            };
+            source.rewind().map_err(|e| e.to_string())?;
             archive
                 .start_file(format!("{folder}/{}", file.relative), options)
                 .map_err(|e| e.to_string())?;
-            let source = fs::File::open(safe_join(&world, &file.relative)?).map_err(|e| e.to_string())?;
             copy_content(state, source, &mut archive)?;
         }
         crate::file_inventory::sync_checkpoint(state)?;
@@ -101,7 +107,7 @@ pub(crate) fn backup_world_using(
             .map_err(|e| e.to_string())?
             .sync_all()
             .map_err(|e| e.to_string())?;
-        inspect_world_archive_structure(&temporary)?;
+        inspect_world_archive_limits_plan(&temporary, MAX_WORLD_FILES, MAX_WORLD_BYTES)?;
         if crate::file_inventory::collect_files_controlled(&world, Some(state))? != files {
             return Err("备份期间世界发生变化，请退出游戏后重试；原世界未改变".into());
         }
@@ -171,16 +177,10 @@ pub async fn backup_world(
         .await
 }
 
-pub(crate) fn inspect_world_archive_structure(path: &Path) -> Result<String, String> {
-    inspect_world_archive_limits_plan(path, MAX_WORLD_FILES, MAX_WORLD_BYTES, false)
-        .map(|(prefix, _)| prefix)
-}
-
 pub(crate) fn inspect_world_archive_limits_plan(
     path: &Path,
     max_files: usize,
     max_bytes: u64,
-    check_ratio: bool,
 ) -> Result<(String, u64), String> {
     crate::storage::checked_absolute(path)?;
     let zip_size = fs::metadata(path).map_err(|e| e.to_string())?.len();
@@ -229,8 +229,7 @@ pub(crate) fn inspect_world_archive_limits_plan(
         {
             manifest = Some((entry.size(), entry.compressed_size()));
         }
-        if check_ratio
-            && !entry.is_dir()
+        if !entry.is_dir()
             && crate::archives::suspicious_ratio(entry.size(), entry.compressed_size())
         {
             return Err("ZIP 压缩比例异常，拒绝解压".into());
@@ -264,7 +263,7 @@ pub(crate) fn inspect_world_archive_limits_plan(
         return Err("世界 ZIP 超过 32 GiB".into());
     }
     let expanded = total - size;
-    if check_ratio && crate::archives::suspicious_ratio(expanded, zip_size) {
+    if crate::archives::suspicious_ratio(expanded, zip_size) {
         return Err("ZIP 压缩比例异常，拒绝解压".into());
     }
     Ok((prefix, expanded))
@@ -338,7 +337,6 @@ pub(crate) fn import_world_inner(
         path,
         MAX_WORLD_FILES,
         MAX_WORLD_BYTES,
-        true,
     )?;
     let saves = safe_join(root, "saves")?;
     let mut folder = name
@@ -521,6 +519,6 @@ pub(crate) fn inspect_world_archive(path: &Path) -> Result<String, String> {
 
 #[cfg(test)]
 pub(crate) fn inspect_world_archive_limits(path: &Path, max_files: usize, max_bytes: u64) -> Result<String, String> {
-    inspect_world_archive_limits_plan(path, max_files, max_bytes, true)
+    inspect_world_archive_limits_plan(path, max_files, max_bytes)
         .map(|(prefix, _)| prefix)
 }
