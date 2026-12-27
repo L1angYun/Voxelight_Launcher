@@ -123,7 +123,14 @@ pub(crate) fn copy_shared_worlds(root: &Path, version_dir: &Path) -> Result<(), 
         }
         let name = entry.file_name();
         let destination = target.join(&name);
-        if destination.exists() {
+        if destination.try_exists().map_err(|error| error.to_string())? {
+            // The previous attempt may have published this world before
+            // another failed. Never silently select a stale or different save.
+            if !destination.is_dir()
+                || crate::file_inventory::collect_files(&path)? != crate::file_inventory::collect_files(&destination)?
+            {
+                return Err(crate::errors::INSTANCE_WORLD_COPY_CONFLICT.into());
+            }
             continue;
         }
         copy_world_atomically(root, &path, &target, &name)?;

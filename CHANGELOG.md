@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Copying shared worlds now stops if a world with the same name has different files. Both saves are kept, so you can choose which to play.
+
 - Restoring a backup now warns you if the parent version can no longer provide the loader build the instance used.
 
 - Opening a missing version folder no longer creates an empty folder that blocks restore recovery.

@@ -336,6 +336,7 @@
     "instance.folderNameTaken": "この名前のインスタンスフォルダーはゲームフォルダーにすでに存在します。別の名前を選んでください。",
     "instance.createUnsupportedLoader": "インスタンスの作成にはこのローダーを使用できません。代わりにインストーラーをインポートしてください。",
     "instance.isolationUnsupported": "ゲームディレクトリを切り替えられるのは、標準のバージョンフォルダー形式のインスタンスだけです。",
+    "instance.worldCopyConflict": "共有フォルダーと専用フォルダーに、内容が異なる同名のワールドがあります。どちらも保持されています。片方の名前を変更するか、ワールドをコピーせずに切り替えてください。",
     "instance.isolationCopyOnly": "ワールドをコピーできるのは、専用ゲームディレクトリへ切り替えるときだけです。",
     "instance.convertUnsupported": "変換できるのは、ランチャーが管理するインスタンスフォルダーだけです。",
     "instance.convertNotNeeded": "このインスタンスはすでに標準のバージョンフォルダーです。",

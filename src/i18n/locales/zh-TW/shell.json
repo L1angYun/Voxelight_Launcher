@@ -336,6 +336,7 @@
     "instance.folderNameTaken": "遊戲資料夾中已有同名的實例資料夾，請換一個名稱。",
     "instance.createUnsupportedLoader": "建立實例時無法使用此載入器，請改為匯入其安裝程式。",
     "instance.isolationUnsupported": "只有標準版本資料夾實例才能切換遊戲資料夾。",
+    "instance.worldCopyConflict": "共用目錄和獨立目錄中有同名但內容不同的世界。兩個世界都已保留。請先將其中一個重新命名，或在切換時不要複製世界。",
     "instance.isolationCopyOnly": "只有切換到獨立遊戲資料夾時才能複製世界。",
     "instance.convertUnsupported": "只有由啟動器管理的實例資料夾才能轉換。",
     "instance.convertNotNeeded": "此實例已經是標準版本資料夾。",

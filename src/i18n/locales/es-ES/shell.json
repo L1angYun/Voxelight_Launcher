@@ -338,6 +338,7 @@
     "instance.folderNameTaken": "Ya existe una carpeta de instancia con este nombre en la carpeta del juego. Elige otro nombre.",
     "instance.createUnsupportedLoader": "Este cargador no se puede usar al crear una instancia. Importa su instalador en su lugar.",
     "instance.isolationUnsupported": "Solo una instancia con carpeta de versión estándar puede cambiar su directorio del juego.",
+    "instance.worldCopyConflict": "Hay dos mundos con el mismo nombre y archivos distintos en las carpetas compartida y propia. Se conservan ambos. Cambia el nombre de uno o cambia de carpeta sin copiar mundos.",
     "instance.isolationCopyOnly": "Los mundos solo se pueden copiar al cambiar a un directorio del juego dedicado.",
     "instance.convertUnsupported": "Solo se puede convertir una carpeta de instancia gestionada por el iniciador.",
     "instance.convertNotNeeded": "Esta instancia ya es una carpeta de versión estándar.",

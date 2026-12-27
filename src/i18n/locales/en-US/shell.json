@@ -337,6 +337,7 @@
     "instance.folderNameTaken": "An instance folder with this name already exists in the game folder. Choose another name.",
     "instance.createUnsupportedLoader": "This loader cannot be used when creating an instance. Import its installer instead.",
     "instance.isolationUnsupported": "Only a standard version-folder instance can switch its game directory.",
+    "instance.worldCopyConflict": "A world with the same name has different files in the shared and dedicated folders. Both copies are safe. Rename one before copying, or switch without copying worlds.",
     "instance.isolationCopyOnly": "Worlds can only be copied while switching to a dedicated game directory.",
     "instance.convertUnsupported": "Only a launcher-managed instance folder can be converted.",
     "instance.convertNotNeeded": "This instance is already a standard version folder.",

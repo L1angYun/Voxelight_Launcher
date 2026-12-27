@@ -189,6 +189,7 @@ pub(crate) const INSTANCE_CONVERT_UNSUPPORTED: &str = "instance.convertUnsupport
 pub(crate) const INSTANCE_CONVERT_NOT_NEEDED: &str = "instance.convertNotNeeded";
 pub(crate) const INSTANCE_CONVERSION_NOT_PENDING: &str = "instance.conversionNotPending";
 pub(crate) const INSTANCE_ISOLATION_UNSUPPORTED: &str = "instance.isolationUnsupported";
+pub(crate) const INSTANCE_WORLD_COPY_CONFLICT: &str = "instance.worldCopyConflict";
 pub(crate) const INSTANCE_ISOLATION_COPY_ONLY: &str = "instance.isolationCopyOnly";
 pub(crate) const PROFILE_CONFLICT_PREFIX: &str = "版本配置的来源无法确认，原文件已保留：";
 pub(crate) const PROFILE_OFFLINE_UNVERIFIED_PREFIX: &str =
@@ -275,6 +276,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | INSTANCE_CONVERSION_NOT_PENDING
             | INSTANCE_ISOLATION_UNSUPPORTED
             | INSTANCE_ISOLATION_COPY_ONLY
+            | INSTANCE_WORLD_COPY_CONFLICT
             | content::SCREENSHOT_INVALID
             | content::SCREENSHOT_TOO_LARGE
             | assistant::ASSISTANT_REPLY_TRUNCATED

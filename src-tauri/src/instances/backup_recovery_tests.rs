@@ -5689,3 +5689,21 @@ fn aurora_vs08_restore_refuses_a_changed_inherited_loader() {
         restore_inner(&state, &child.id, &backup.id).unwrap();
     });
 }
+
+#[test]
+fn aurora_vs09_retry_detects_a_world_that_changed_since_the_first_copy() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let shared = Path::new(&pack.game_folder).join("saves/Aurora");
+    fs::create_dir_all(&shared).unwrap();
+    fs::write(shared.join("level.dat"), b"old").unwrap();
+    let isolated = Path::new(&pack.game_directory);
+    crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, false, false).unwrap();
+    crate::instance_isolation::copy_shared_worlds(Path::new(&pack.game_folder), isolated).unwrap();
+    crate::instance_isolation::copy_shared_worlds(Path::new(&pack.game_folder), isolated).unwrap();
+    fs::write(shared.join("level.dat"), b"new").unwrap();
+    let result = crate::instance_isolation::set_instance_isolation_inner(&state, &pack.id, true, true);
+    assert_eq!(crate::errors::expected(result.unwrap_err()).code, "instance.worldCopyConflict");
+    assert!(!current(&state, &pack.id).isolated);
+    assert_eq!(fs::read(isolated.join("saves/Aurora/level.dat")).unwrap(), b"old");
+    assert_eq!(fs::read(shared.join("level.dat")).unwrap(), b"new");
+}
