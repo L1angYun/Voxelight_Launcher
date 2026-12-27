@@ -38,13 +38,12 @@ import { DISCOVER_PAGE_SIZE, DISCOVER_RESULT_LIMIT, DISCOVER_SORTS, useDiscover,
 import { InstallTargetDialog } from "./InstallTargetDialog";
 import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import type { ResourceContext } from "./types";
-import { modLoader, type FittableInstance } from "./versionFits";
+import { MOD_LOADERS, modLoader, type FittableInstance } from "./versionFits";
 import "./discover.css";
 import "./queue.css";
 
 const resourceTypes = ["modpack", "mod", "resourcepack", "shader"] as const;
 const resourceIcons = { mod: Box, resourcepack: Layers3, shader: Sparkles, modpack: Package };
-const loaderFilterValues = ["vanilla", "fabric", "forge", "neoforge", "quilt"] as const;
 
 function instanceContextKey(instance: Instance) {
   return JSON.stringify([instance.id, instance.versionId, instance.loader, instance.loaderVersion]);
@@ -163,15 +162,14 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     loader ? t("discover:filter.loader", { value: loaderDisplayName(loader, t) }) : "",
   ].filter(Boolean);
   const contextLoader = context ? (context.loader ?? "vanilla") : "";
-  const lockedFilters = Boolean(boundInstance) || matchInstance;
-  const shownGameVersion = lockedFilters ? context?.gameVersion ?? "" : gameVersion;
-  const shownLoader = supportsLoader && lockedFilters ? (contextLoader === "optifine" ? "" : contextLoader) : loader;
+  const shownGameVersion = matchInstance ? context?.gameVersion ?? "" : gameVersion;
+  const shownLoader = supportsLoader && matchInstance ? modLoader(contextLoader) : loader;
   // `get_resource_context` resolves to a context or rejects; a missing answer
   // still leaves the browsing UI usable instead of dereferencing nothing.
   const vanillaTarget = resourceType === "mod" && context != null && !modLoader(context.loader);
   // Matching a vanilla instance can find no mods at all: the empty state says
   // why and how to go on, instead of "nothing found" beside a loader notice.
-  const vanillaEmpty = !favoritesOnly && vanillaTarget && (matchInstance || Boolean(boundInstance)) && !loading && !error && resources.length === 0;
+  const vanillaEmpty = !favoritesOnly && vanillaTarget && matchInstance && !loading && !error && resources.length === 0;
   const headingActions = (
     <div className="vx-discover-heading__actions">
       {vanillaTarget && !vanillaEmpty ? <Notice className="vx-discover-vanilla" tone="info" live="off">{t("discover:vanillaNotice")}</Notice> : null}
@@ -224,7 +222,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   }, [context?.gameVersion, manifest?.versions, t]);
   const loaderOptions = [
     { value: "", label: t("discover:anyLoader") },
-    ...loaderFilterValues.map(value => ({ value, label: loaderDisplayName(value, t) })),
+    ...MOD_LOADERS.map(value => ({ value, label: loaderDisplayName(value, t) })),
   ];
   const instanceOptions = data.instances.map((instance) => {
     const resolved = instanceContexts[instanceContextKey(instance)];
@@ -290,8 +288,8 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         ...instanceOptions,
       ]} />
       <label className="vx-discover-match">
-        <input type="checkbox" checked={matchInstance} onChange={(event) => setMatchInstance(event.target.checked)} />
-        <span>{t("discover:matchInstance")}</span>
+        <input type="checkbox" checked={matchInstance} disabled={!targetVersionId} onChange={(event) => setMatchInstance(event.target.checked)} />
+        <span>{t(!selectedInstance && targetVersionId ? "discover:matchVersion" : "discover:matchInstance")}</span>
       </label>
     </div>
   );
@@ -351,12 +349,12 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               <SectionHeading variant="overline" title={t("discover:filterTitle")} />
               <div className="vx-discover-filter">
                 <span id={versionLabelId}>{t("discover:installTarget.gameVersion")}</span>
-                <Select aria-labelledby={versionLabelId} aria-label={t("discover:installTarget.gameVersion")} value={shownGameVersion} disabled={lockedFilters}
+                <Select aria-labelledby={versionLabelId} aria-label={t("discover:installTarget.gameVersion")} value={shownGameVersion} disabled={matchInstance}
                   onChange={setGameVersion} options={versionOptions} />
               </div>
               <div className="vx-discover-filter">
                 <span id={loaderLabelId}>{t("library:loader")}</span>
-                <Select aria-labelledby={loaderLabelId} aria-label={t("library:loader")} value={shownLoader} disabled={lockedFilters || !supportsLoader}
+                <Select aria-labelledby={loaderLabelId} aria-label={t("library:loader")} value={shownLoader} disabled={matchInstance || !supportsLoader}
                   onChange={(value) => setLoader(value as DiscoverLoaderFilter)} options={loaderOptions} />
               </div>
               {boundInstance ? null : <Button variant="ghost" size="sm" disabled={!matchInstance && !gameVersion && !loader} onClick={clearFilters}>{t("discover:clearFilters")}</Button>}
@@ -380,7 +378,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
           {vanillaEmpty ? <EmptyState graphic="blueprint" title={t("discover:vanillaEmpty.title")}
             description={boundInstance ? t("discover:vanillaEmpty.descriptionBound") : t("discover:vanillaEmpty.description")}
             action={boundInstance ? undefined : <div className="vx-action-row">
-              <Button variant="secondary" size="sm" onClick={() => setMatchInstance(false)}>{t("discover:vanillaEmpty.browseAll")}</Button>
+              <Button variant="secondary" size="sm" onClick={clearFilters}>{t("discover:vanillaEmpty.browseAll")}</Button>
             </div>} /> : null}
           {favoritesOnly && !loading && !error && !resources.length ? <EmptyState graphic="blueprint"
             title={t("discover:queue.noFavorites")} description={t("discover:queue.favoritesHint")}

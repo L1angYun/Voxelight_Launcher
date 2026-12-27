@@ -299,6 +299,100 @@ describe("Aurora Discover filters", () => {
     }
   });
 
+  it("offers only working loader choices when Aurora has no mod loader", async () => {
+    await render(true, "en-US");
+    await act(async () => match().click());
+    expect(combobox("Loader").textContent).toBe("Any loader");
+    expect(container.querySelector(".vx-discover-heading__chips")?.textContent).toBe("Version: 1.21.1");
+    await act(async () => combobox("Loader").click());
+    expect([...document.querySelectorAll<HTMLElement>('[role="option"]')].map(option => option.dataset.value))
+      .toEqual(["", "fabric", "forge", "neoforge", "quilt"]);
+  });
+
+  it("clears the game version when browsing all mods from an empty vanilla search", async () => {
+    searchMock.mockResolvedValue(searchPage([]));
+    await render(true, "en-US");
+    const browse = [...container.querySelectorAll("button")].find(button => button.textContent === "Browse all mods")!;
+    await act(async () => browse.click());
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      gameVersion: undefined, loader: undefined, offset: 0,
+    }));
+    expect(combobox("Game version").textContent).toBe("Any game version");
+    expect(combobox("Loader").textContent).toBe("Any loader");
+    expect(container.querySelector(".vx-discover-heading__chips")).toBeNull();
+  });
+
+  it("keeps filters editable without a target and keeps manual choices when a target appears", async () => {
+    mockLauncher.selectedInstance = undefined;
+    mockLauncher.selectedVersionId = "";
+    await render(true, "en-US");
+    expect(match().checked).toBe(false);
+    expect(match().disabled).toBe(true);
+    expect(combobox("Game version").disabled).toBe(false);
+    expect(combobox("Loader").disabled).toBe(false);
+    await chooseFilter("Loader", "neoforge");
+    mockLauncher.selectedInstance = mockLauncher.data.instances[0];
+    mockLauncher.selectedVersionId = fabricVersion;
+    await render(true, "en-US");
+    expect(match().disabled).toBe(false);
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      gameVersion: undefined, loader: "neoforge",
+    }));
+    expect(badge()?.textContent).toContain("NeoForge");
+    expect(badge()?.textContent).not.toContain("Fits");
+    await act(async () => match().click());
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      gameVersion: "1.21.1", loader: "fabric",
+    }));
+  });
+
+  it("restores matching on return and names the version folder when no instance is selected", async () => {
+    mockLauncher.selectedInstance = undefined;
+    mockLauncher.selectedVersionId = fabricVersion;
+    await render(true, "en-US");
+    await act(async () => match().click());
+    await chooseFilter("Loader", "quilt");
+    await chooseCurseForge();
+    await render(false);
+    await render(true, "en-US");
+    expect(match().checked).toBe(true);
+    expect(match().closest("label")?.textContent).toBe("Match selected version");
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      gameVersion: "1.21.1", loader: "fabric", offset: 0, sort: "relevance",
+    }));
+    expect(badge()?.textContent).toContain("1.21.1 + Fabric");
+    expect(badge()?.textContent).not.toContain("Fits");
+  });
+
+  it("uses the latest loader when the search text settles and ignores the earlier response", async () => {
+    await render(true, "en-US");
+    await act(async () => match().click());
+    vi.useFakeTimers();
+    try {
+      const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, " Aurora ");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      let finish!: (page: SearchPage) => void;
+      searchMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await chooseFilter("Loader", "quilt");
+      await act(async () => vi.advanceTimersByTimeAsync(299));
+      expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ query: "", loader: "quilt" }));
+      searchMock.mockResolvedValue(searchPage([{ ...project, project_id: "aurora", loaders: ["quilt"] }], 1));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+        query: "Aurora", gameVersion: "1.21.1", loader: "quilt", offset: 0,
+      }));
+      await act(async () => finish(searchPage([project], 35)));
+      expect(container.querySelector('[data-project-id="aurora"]')).not.toBeNull();
+      expect(container.querySelector('[data-project-id="sodium"]')).toBeNull();
+      expect(badge()?.textContent).toContain("1.21.1 + Quilt");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("shows 26.4.1 on the rows when the version folder still uses 1.20.4", async () => {
     mockLauncher.selectedInstance = undefined;
     mockLauncher.selectedVersionId = "fabric-1.20.4";

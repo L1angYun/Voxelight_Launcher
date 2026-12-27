@@ -27,6 +27,7 @@
   "installTo": "インストール先",
   "chooseWhenInstalling": "インストール時に選択",
   "matchInstance": "このインスタンスに合わせる",
+  "matchVersion": "選択中のバージョンに合わせる",
   "anyVersion": "すべてのゲームバージョン",
   "anyLoader": "すべてのローダー",
   "clearFilters": "フィルターを解除",

@@ -1,7 +1,7 @@
 import type { ResourceProject } from "../../lib/launcher";
 import type { ResourceVersion } from "./types";
 
-const KNOWN_MOD_LOADERS = new Set(["fabric", "neoforge", "forge", "quilt"]);
+export const MOD_LOADERS = ["fabric", "forge", "neoforge", "quilt"] as const;
 
 /**
  * An instance with its game version and loader resolved through the backend's
@@ -21,9 +21,9 @@ export interface FittableInstance {
 
 const normalized = (value: string) => value.trim().toLowerCase();
 
-export function modLoader(value: string | null | undefined): string {
+export function modLoader(value: string | null | undefined): typeof MOD_LOADERS[number] | "" {
   const loader = normalized(value ?? "");
-  return KNOWN_MOD_LOADERS.has(loader) ? loader : "";
+  return MOD_LOADERS.find(name => name === loader) ?? "";
 }
 
 /**
@@ -60,8 +60,8 @@ export function projectDeclaredLoaders(
   const raw = project.loaders?.length ? project.loaders : (project.categories ?? []);
   const out: string[] = [];
   for (const item of raw) {
-    const value = normalized(item);
-    if (KNOWN_MOD_LOADERS.has(value) && !out.includes(value)) out.push(value);
+    const value = modLoader(item);
+    if (value && !out.includes(value)) out.push(value);
   }
   return out;
 }

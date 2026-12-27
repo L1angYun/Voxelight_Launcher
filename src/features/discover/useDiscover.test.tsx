@@ -123,6 +123,48 @@ async function startAuroraQueue(guard = false) {
   return release;
 }
 
+it("keeps Aurora's matched search on its displayed filters if a repeat profile read fails", async () => {
+  await render();
+  vi.mocked(command).mockRejectedValueOnce(new Error("Aurora unavailable"));
+  await act(async () => current.setSort("updated"));
+  expect(current.context).toEqual({ gameVersion: "1.21.1", loader: "fabric" });
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({
+    gameVersion: "1.21.1", loader: "fabric", sort: "updated",
+  })]);
+});
+
+it.each([
+  ["modrinth", ["relevance", "downloads", "follows", "newest", "updated"]],
+  ["curseforge", ["downloads", "updated", "featured", "popularity", "name"]],
+] as const)("pages Aurora searches on %s with the same type, sort and effective filters", async (source, sorts) => {
+  searchMock.mockImplementation(async (_, args) => args.offset === 0 ? page([project], 40, 20) : page([more], 40, 40));
+  await render();
+  await act(async () => {
+    current.setSource(source);
+    current.setSearch("Aurora");
+    current.setMatchInstance(false);
+  });
+  for (const type of ["mod", "resourcepack", "shader", "modpack"] as const) {
+    for (const sort of sorts) {
+      await act(async () => {
+        current.setResourceType(type);
+        current.setSort(sort);
+        current.setGameVersion("26.4.1");
+        current.setLoader("forge");
+      });
+      const expected = {
+        query: "Aurora", resourceType: type, sort, limit: 20,
+        gameVersion: type === "modpack" ? undefined : "26.4.1",
+        loader: type === "mod" ? "forge" : undefined,
+      };
+      expect(lastSearch()).toEqual(["search_" + source, { ...expected, offset: 0 }]);
+      await act(async () => current.loadMore());
+      expect(lastSearch()).toEqual(["search_" + source, { ...expected, offset: 20 }]);
+      expect(current.resources).toEqual([project, more]);
+    }
+  }
+});
+
 it("keeps the Aurora batch after an unrelated profile refresh", async () => {
   const release = await startAuroraQueue();
   await act(async () => recheckInstanceGameVersions());

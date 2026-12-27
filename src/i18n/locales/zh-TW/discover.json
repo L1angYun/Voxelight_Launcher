@@ -27,6 +27,7 @@
   "installTo": "安裝至",
   "chooseWhenInstalling": "安裝時再選",
   "matchInstance": "與此實例一致",
+  "matchVersion": "與所選版本一致",
   "anyVersion": "任意遊戲版本",
   "anyLoader": "任意載入器",
   "clearFilters": "清除篩選",

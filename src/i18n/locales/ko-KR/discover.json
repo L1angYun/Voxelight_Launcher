@@ -27,6 +27,7 @@
   "installTo": "설치 대상",
   "chooseWhenInstalling": "설치할 때 선택",
   "matchInstance": "이 인스턴스에 맞추기",
+  "matchVersion": "선택한 버전에 맞추기",
   "anyVersion": "모든 게임 버전",
   "anyLoader": "모든 로더",
   "clearFilters": "필터 지우기",

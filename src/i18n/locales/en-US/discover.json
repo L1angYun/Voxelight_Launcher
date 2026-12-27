@@ -27,6 +27,7 @@
   "installTo": "Install to",
   "chooseWhenInstalling": "Choose when installing",
   "matchInstance": "Match this instance",
+  "matchVersion": "Match selected version",
   "anyVersion": "Any game version",
   "anyLoader": "Any loader",
   "clearFilters": "Clear filters",

@@ -27,6 +27,7 @@
   "installTo": "Instalar en",
   "chooseWhenInstalling": "Elegir al instalar",
   "matchInstance": "Filtrar por instancia",
+  "matchVersion": "Filtrar por la versión elegida",
   "anyVersion": "Cualquier versión del juego",
   "anyLoader": "Cualquier cargador",
   "clearFilters": "Quitar filtros",

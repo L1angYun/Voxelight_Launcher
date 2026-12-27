@@ -27,6 +27,7 @@
   "installTo": "Установить в",
   "chooseWhenInstalling": "Выбрать при установке",
   "matchInstance": "Для этого экземпляра",
+  "matchVersion": "Для выбранной версии",
   "anyVersion": "Любая версия игры",
   "anyLoader": "Любой загрузчик",
   "clearFilters": "Сбросить фильтры",

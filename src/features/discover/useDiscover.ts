@@ -130,8 +130,7 @@ function chooseableTargets(project: ResourceProject, instances: readonly Fittabl
   });
 }
 
-const loaderFilterValues = ["vanilla", "fabric", "forge", "neoforge", "quilt"] as const;
-export type DiscoverLoaderFilter = typeof loaderFilterValues[number] | "";
+export type DiscoverLoaderFilter = ReturnType<typeof modLoader>;
 
 export function useDiscover(callbacks: DiscoverOptions = {}) {
   const { selectedVersionId, selectedInstance, run, refresh, selectInstance, selectVersion, watchSelection } = useLauncher();
@@ -150,7 +149,8 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const [retryNonce, setRetryNonce] = useState(0);
   const [rawSort, updateSort] = useState<DiscoverSort>(DEFAULT_SORT.modrinth);
   const sort = DISCOVER_SORTS[source].includes(rawSort) ? rawSort : DEFAULT_SORT[source];
-  const [matchInstance, updateMatchInstance] = useState(true);
+  const [matchRequested, updateMatchInstance] = useState(Boolean(targetVersionId));
+  const matchInstance = bound || (matchRequested && Boolean(targetVersionId));
   const [gameVersion, updateGameVersion] = useState("");
   const [loader, updateLoader] = useState<DiscoverLoaderFilter>("");
   const [result, setResult] = useState<DiscoverResult>({ key: "", items: [], hasMore: false });
@@ -249,27 +249,26 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   }, [search]);
   /** Unlocks the filters and seeds them with the target's resolved values. */
   const setMatchInstance = useCallback((next: boolean) => {
-    if (next === matchInstance) return;
+    if (bound || !targetVersionId || next === matchInstance) return;
     restartSearch();
     if (!next) {
-      const inherited = (context?.loader ?? "vanilla").toLowerCase();
       updateGameVersion(context?.gameVersion ?? "");
-      updateLoader((loaderFilterValues as readonly string[]).includes(inherited) ? inherited as DiscoverLoaderFilter : "");
+      updateLoader(modLoader(context?.loader));
     }
     updateMatchInstance(next);
-  }, [context, matchInstance]);
+  }, [bound, context, matchInstance, targetVersionId]);
   const setGameVersionFilter = useCallback((next: string) => {
-    if (matchInstance && !bound) return;
-    if (next === gameVersion) return;
+    if (matchInstance || next === gameVersion) return;
     restartSearch();
+    updateMatchInstance(false);
     updateGameVersion(next);
-  }, [bound, gameVersion, matchInstance]);
+  }, [gameVersion, matchInstance]);
   const setLoaderFilter = useCallback((next: DiscoverLoaderFilter) => {
-    if (matchInstance && !bound) return;
-    if (next === loader) return;
+    if (matchInstance || next === loader) return;
     restartSearch();
+    updateMatchInstance(false);
     updateLoader(next);
-  }, [bound, loader, matchInstance]);
+  }, [loader, matchInstance]);
   const clearFilters = useCallback(() => {
     if (bound || (!matchInstance && !gameVersion && !loader)) return;
     restartSearch();
@@ -309,18 +308,19 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       let value: ResourceContext | undefined;
       if (targetVersionId) {
         try { value = await command<ResourceContext>("get_resource_context", { versionId: targetVersionId, instanceId: targetInstanceId }); }
-        catch { /* A missing target must not block browsing. */ }
+        // A failed repeat lookup must not widen the search while the controls
+        // still show the last answer for this exact profile and revision.
+        catch { value = context; }
       }
       if (!current()) return;
       // A failed background lookup is not evidence of a changed loader.
       // Keep the last answer for this destination until a retry resolves it.
       setResolvedContext(previous => !value && previous?.profileKey === profileKey
         ? previous : { key: selectionKey, profileKey, value });
-      const matching = bound || matchInstance;
-      const filters = matching
+      const filters = matchInstance
         ? searchFilters(source, resourceType, value?.gameVersion, value?.loader)
         : searchFilters(source, resourceType, gameVersion, loader);
-      const matchedTarget = matching && targetInstanceId ? value : undefined;
+      const matchedTarget = matchInstance && targetInstanceId ? value : undefined;
       if (favoritesOnly) {
         const needle = search.toLowerCase();
         const items = (saved ?? []).filter(item => [item.title, item.author, item.slug].some(value => value?.toLowerCase().includes(needle)));
