@@ -246,33 +246,58 @@ fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> AppResult<[u8;
     let directory = path.parent().ok_or("目录无效")?;
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
     let _lock = lock_bookmarks(directory)?;
-    let backup = if path.exists() {
-        let backup = directory.join(format!("{SERVER_BACKUP_PREFIX}{}", uuid::Uuid::new_v4()));
-        fs::copy(path, &backup).map_err(|e| e.to_string())?;
-        if let Ok(handle) = fs::OpenOptions::new().write(true).open(&backup) {
-            let _ = handle.set_modified(std::time::SystemTime::now());
+    struct PendingFile(PathBuf, bool);
+    impl PendingFile {
+        fn write(path: PathBuf, bytes: &[u8]) -> Result<Self, String> {
+            let mut handle = fs::File::create_new(&path).map_err(|e| e.to_string())?;
+            let pending = Self(path, true);
+            handle.write_all(bytes).map_err(|e| e.to_string())?;
+            Ok(pending)
         }
-        Some(backup)
-    } else {
-        None
-    };
-    let temp = directory.join(format!("servers-{}.tmp", uuid::Uuid::new_v4()));
-    fs::write(&temp, &bytes).map_err(|e| e.to_string())?;
-    crate::test_points::at(directory, "bookmark-publish");
-    if target.snapshot(bookmark_bytes(target)?.as_deref()) != file.snapshot {
-        let _ = fs::remove_file(temp);
+    }
+    impl Drop for PendingFile {
+        fn drop(&mut self) {
+            if self.1 {
+                let _ = crate::storage::retry_transient_io(|| fs::remove_file(&self.0));
+            }
+        }
+    }
+
+    let temp = PendingFile::write(directory.join(format!("servers-{}.tmp", uuid::Uuid::new_v4())), &bytes)?;
+    let current = bookmark_bytes(target)?;
+    if target.snapshot(current.as_deref()) != file.snapshot {
         return Err(snapshot_changed());
     }
-    if backup.is_some() {
-        fs::rename(temp, path).map_err(|e| e.to_string())?;
-    } else {
-        crate::storage::publish_archive_file(&temp, path).map_err(|error| match error.kind() {
-            ErrorKind::AlreadyExists => snapshot_changed(),
-            _ => error.to_string().into(),
-        })?;
+    let backup = current.as_deref().map(|original| {
+        PendingFile::write(directory.join(format!("{SERVER_BACKUP_PREFIX}{}", uuid::Uuid::new_v4())), original)
+    }).transpose()?;
+    crate::test_points::at(directory, "bookmark-publish");
+    let result = crate::storage::retry_transient_io(|| {
+        // A scanner may have delayed the last attempt. Check every time.
+        if bookmark_bytes(target).map_err(std::io::Error::other)? != current {
+            return Ok(false);
+        }
+        if current.is_some() {
+            fs::rename(&temp.0, path)?;
+        } else {
+            match crate::storage::publish_archive_file(&temp.0, path) {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
+                result => result?,
+            }
+        }
+        Ok(true)
+    });
+    if let Some(mut backup) = backup {
+        if matches!(result, Ok(true)) || !bookmark_bytes(target).is_ok_and(|bytes| bytes == current) {
+            // The backup may now be the only remaining copy.
+            if matches!(result, Ok(true)) {
+                prune_server_backups(directory, &backup.0);
+            }
+            backup.1 = false;
+        }
     }
-    if let Some(backup) = &backup {
-        prune_server_backups(directory, backup);
+    if !result.map_err(|e| e.to_string())? {
+        return Err(snapshot_changed());
     }
     Ok(target.snapshot(Some(&bytes)))
 }

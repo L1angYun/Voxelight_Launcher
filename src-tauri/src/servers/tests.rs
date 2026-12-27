@@ -588,3 +588,26 @@ fn aurora_stale_bookmark_publication_preserves_the_other_edit() {
     assert_eq!(write_servers(&target, &saved).unwrap_err().code, "server.snapshotChanged");
     assert!(!target.path.exists());
 }
+
+#[cfg(windows)]
+#[test]
+fn aurora_blocked_bookmark_saves_leave_no_copies() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let directory = crate::staging::StagingDirectory::create(
+        PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/server-bookmark-tests")
+            .join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let target = ServerTarget {
+        path: directory.path().join("servers.dat"), version_id: "Aurora", instance_id: None,
+    };
+    let original = fixture_bytes(1);
+    fs::write(&target.path, &original).unwrap();
+    let file = read_servers(&target).unwrap();
+    let lock = fs::OpenOptions::new().read(true).share_mode(3).open(&target.path).unwrap();
+    for _ in 0..2 {
+        assert!(write_servers(&target, &file).is_err());
+    }
+    drop(lock);
+    assert_eq!(fs::read(&target.path).unwrap(), original);
+    assert_eq!(crate::parts::file_count(directory.path()), 1);
+}
