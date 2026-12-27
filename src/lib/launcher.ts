@@ -507,5 +507,7 @@ export interface ResourceProject {
   versions: string[];
   categories?: string[];
   loaders?: string[];
+  /** Loader declarations grouped by game version when the source supplies file data. */
+  loaders_by_version?: Record<string, string[]>;
   external_url?: string;
 }

@@ -27,7 +27,9 @@
   "installTo": "安裝至",
   "chooseWhenInstalling": "安裝時再選",
   "matchInstance": "與此實例一致",
+  "matchVersion": "與所選版本一致",
   "anyVersion": "任意遊戲版本",
+  "loaderNeedsVersion": "請先選擇遊戲版本，再依載入器篩選 CurseForge 模組。",
   "anyLoader": "任意載入器",
   "clearFilters": "清除篩選",
   "versionDirectory": "所選版本",
@@ -75,12 +77,14 @@
     "earlier": "正在顯示先前的結果"
   },
   "filter": {
+    "applied": "篩選條件：{{filters}}",
     "gameVersion": "遊戲版本：{{value}}",
     "loader": "載入器：{{value}}"
   },
   "loadMore": "再顯示 {{count}} 項",
   "loadMoreVersions": "載入更多版本",
   "fits": {
+    "filtered": "適用於 {{name}}（{{filters}}）",
     "label": "適用於 {{name}}",
     "more": "，另有 {{count}} 個",
     "onlyMine": "僅顯示適用於我的實例的版本",

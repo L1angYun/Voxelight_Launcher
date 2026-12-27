@@ -27,7 +27,9 @@
   "installTo": "インストール先",
   "chooseWhenInstalling": "インストール時に選択",
   "matchInstance": "このインスタンスに合わせる",
+  "matchVersion": "選択中のバージョンに合わせる",
   "anyVersion": "すべてのゲームバージョン",
+  "loaderNeedsVersion": "CurseForge の MOD をローダーで絞り込むには、先にゲームバージョンを選択してください。",
   "anyLoader": "すべてのローダー",
   "clearFilters": "フィルターを解除",
   "versionDirectory": "選択中のバージョン",
@@ -75,12 +77,14 @@
     "earlier": "以前の結果を表示しています"
   },
   "filter": {
+    "applied": "絞り込み条件：{{filters}}",
     "gameVersion": "バージョン：{{value}}",
     "loader": "ローダー：{{value}}"
   },
   "loadMore": "さらに {{count}} 件表示",
   "loadMoreVersions": "さらにバージョンを読み込む",
   "fits": {
+    "filtered": "{{name}}（{{filters}}）に対応",
     "label": "{{name}} に対応",
     "more": "、他 {{count}} 件",
     "onlyMine": "自分のインスタンスに合うバージョンのみ表示",

@@ -34,17 +34,16 @@ import { queueItem } from "./installQueue";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectDetailsDrawer } from "./ProjectDetailsDrawer";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
-import { DISCOVER_PAGE_SIZE, DISCOVER_RESULT_LIMIT, DISCOVER_SORTS, useDiscover, type DiscoverLoaderFilter, type DiscoverSort } from "./useDiscover";
+import { DISCOVER_PAGE_SIZE, DISCOVER_RESULT_LIMIT, useDiscover, type DiscoverLoaderFilter, type DiscoverSort } from "./useDiscover";
 import { InstallTargetDialog } from "./InstallTargetDialog";
 import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import type { ResourceContext } from "./types";
-import { modLoader, type FittableInstance } from "./versionFits";
+import { MOD_LOADERS, modLoader, type FittableInstance } from "./versionFits";
 import "./discover.css";
 import "./queue.css";
 
 const resourceTypes = ["modpack", "mod", "resourcepack", "shader"] as const;
 const resourceIcons = { mod: Box, resourcepack: Layers3, shader: Sparkles, modpack: Package };
-const loaderFilterValues = ["vanilla", "fabric", "forge", "neoforge", "quilt"] as const;
 
 function instanceContextKey(instance: Instance) {
   return JSON.stringify([instance.id, instance.versionId, instance.loader, instance.loaderVersion]);
@@ -105,6 +104,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const targetHeadingId = useId();
   const versionLabelId = useId();
   const loaderLabelId = useId();
+  const loaderHintId = useId();
   const [creating, setCreating] = useState(false);
   const [curseforgeConfigured, setCurseforgeConfigured] = useState<boolean | undefined>(undefined);
   const discover = useDiscover({
@@ -122,7 +122,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const {
     source, setSource, resourceType, setResourceType, query, setQuery, search, setSearch,
     sort, setSort, resources, loading, loadingMore, loadMore, loadMoreError, hasMore, total, focusId, clearFocus,
-    stale, resultKey, error, selectedProject, details, detailsLoading, detailsError,
+    stale, resultKey, filters, matchedTarget, error, selectedProject, details, detailsLoading, detailsError,
     versionsHasMore, versionsLoading, versionsError, loadMoreVersions,
     modpack, closeModpack, loadProject, closeProject, installProject, installed,
     targetFlow, closeTarget, installInto, createAndInstall, cancelInstall, context,
@@ -148,13 +148,14 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const targetInstance = boundInstance ?? selectedInstance;
   const targetVersionId = boundInstance?.versionId ?? selectedVersionId;
   const targetName = targetInstance?.name || (targetVersionId ? t("discover:versionDirectoryTarget", { version: context?.gameVersion ?? targetVersionId }) : t("discover:versionDirectory"));
-  const sortOptions = DISCOVER_SORTS[source].map(value => ({ value, label: t("discover:sort." + value) }));
+  const sortOptions = discover.sorts.map(value => ({ value, label: t("discover:sort." + value) }));
   const reachableTotal = total !== undefined ? Math.min(total, DISCOVER_RESULT_LIMIT) : undefined;
   const countText = !loading && !error
     ? reachableTotal !== undefined
       ? t("discover:results.count", { shown: formatNumber(resources.length, i18n.language), total: formatNumber(reachableTotal, i18n.language) })
       : resources.length ? t("discover:results.showing", { shown: formatNumber(resources.length, i18n.language) }) : ""
     : "";
+  const filterSummary = [filters?.gameVersion, filters?.loader && loaderDisplayName(filters.loader, t)].filter(Boolean).join(" + ");
   const supportsLoader = resourceType === "mod";
   const loader = supportsLoader ? discover.loader : "";
   const chips = matchInstance || resourceType === "modpack" ? [] : [
@@ -162,15 +163,18 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     loader ? t("discover:filter.loader", { value: loaderDisplayName(loader, t) }) : "",
   ].filter(Boolean);
   const contextLoader = context ? (context.loader ?? "vanilla") : "";
-  const lockedFilters = Boolean(boundInstance) || matchInstance;
-  const shownGameVersion = lockedFilters ? context?.gameVersion ?? "" : gameVersion;
-  const shownLoader = supportsLoader && lockedFilters ? (contextLoader === "optifine" ? "" : contextLoader) : loader;
+  const shownGameVersion = matchInstance ? context?.gameVersion ?? "" : gameVersion;
+  const shownLoader = supportsLoader && matchInstance ? modLoader(contextLoader) : loader;
   // `get_resource_context` resolves to a context or rejects; a missing answer
   // still leaves the browsing UI usable instead of dereferencing nothing.
   const vanillaTarget = resourceType === "mod" && context != null && !modLoader(context.loader);
+  // A page of skipped hits is not the end of the source's results.
+  const empty = !loading && !error && !resources.length && !hasMore;
+  const emptyFavorites = empty && favoritesOnly && !saved?.length;
+  const filtered = Boolean(filters?.gameVersion || filters?.loader);
   // Matching a vanilla instance can find no mods at all: the empty state says
   // why and how to go on, instead of "nothing found" beside a loader notice.
-  const vanillaEmpty = !favoritesOnly && vanillaTarget && (matchInstance || Boolean(boundInstance)) && !loading && !error && resources.length === 0;
+  const vanillaEmpty = empty && !favoritesOnly && vanillaTarget && matchInstance;
   const headingActions = (
     <div className="vx-discover-heading__actions">
       {vanillaTarget && !vanillaEmpty ? <Notice className="vx-discover-vanilla" tone="info" live="off">{t("discover:vanillaNotice")}</Notice> : null}
@@ -183,6 +187,12 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   );
   const availableTypes = boundInstance ? resourceTypes.filter(value => value !== "modpack") : resourceTypes;
   const trimmedQuery = query.trim();
+
+  function clearSearchAndFilters() {
+    setQuery("");
+    setSearch("");
+    if (resourceType !== "modpack") clearFilters();
+  }
 
   useEffect(() => {
     let current = true;
@@ -223,7 +233,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   }, [context?.gameVersion, manifest?.versions, t]);
   const loaderOptions = [
     { value: "", label: t("discover:anyLoader") },
-    ...loaderFilterValues.map(value => ({ value, label: loaderDisplayName(value, t) })),
+    ...MOD_LOADERS.map(value => ({ value, label: loaderDisplayName(value, t) })),
   ];
   const instanceOptions = data.instances.map((instance) => {
     const resolved = instanceContexts[instanceContextKey(instance)];
@@ -289,8 +299,8 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         ...instanceOptions,
       ]} />
       <label className="vx-discover-match">
-        <input type="checkbox" checked={matchInstance} onChange={(event) => setMatchInstance(event.target.checked)} />
-        <span>{t("discover:matchInstance")}</span>
+        <input type="checkbox" checked={matchInstance} disabled={!targetVersionId} onChange={(event) => setMatchInstance(event.target.checked)} />
+        <span>{t(!selectedInstance && targetVersionId ? "discover:matchVersion" : "discover:matchInstance")}</span>
       </label>
     </div>
   );
@@ -350,12 +360,16 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
               <SectionHeading variant="overline" title={t("discover:filterTitle")} />
               <div className="vx-discover-filter">
                 <span id={versionLabelId}>{t("discover:installTarget.gameVersion")}</span>
-                <Select aria-labelledby={versionLabelId} aria-label={t("discover:installTarget.gameVersion")} value={shownGameVersion} disabled={lockedFilters}
+                <Select aria-labelledby={versionLabelId} aria-label={t("discover:installTarget.gameVersion")} value={shownGameVersion} disabled={matchInstance}
                   onChange={setGameVersion} options={versionOptions} />
               </div>
               <div className="vx-discover-filter">
                 <span id={loaderLabelId}>{t("library:loader")}</span>
-                <Select aria-labelledby={loaderLabelId} aria-label={t("library:loader")} value={shownLoader} disabled={lockedFilters || !supportsLoader}
+                {discover.loaderNeedsVersion ? <span className="sr-only" id={loaderHintId}>{t("discover:loaderNeedsVersion")}</span> : null}
+                <Select aria-labelledby={loaderLabelId} aria-label={t("library:loader")} value={shownLoader}
+                  disabled={matchInstance || !supportsLoader || discover.loaderNeedsVersion}
+                  triggerTitle={discover.loaderNeedsVersion ? t("discover:loaderNeedsVersion") : undefined}
+                  aria-describedby={discover.loaderNeedsVersion ? loaderHintId : undefined}
                   onChange={(value) => setLoader(value as DiscoverLoaderFilter)} options={loaderOptions} />
               </div>
               {boundInstance ? null : <Button variant="ghost" size="sm" disabled={!matchInstance && !gameVersion && !loader} onClick={clearFilters}>{t("discover:clearFilters")}</Button>}
@@ -366,10 +380,10 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
           <SectionHeading className="vx-discover-heading" as="h2" title={t("discover:type." + resourceType)}
             count={countText || undefined} actions={headingActions} />
           <Collapse open={Boolean(error)}>
-            {error ? <ErrorBanner className="vx-discover-error" message={errorText(error, t)}
+            {error ? <ErrorBanner className="vx-discover-error" message={error === "profileUnavailable" ? t("discover:installTarget.reason.metadataMissing") : errorText(error, t)}
               actions={<>
                 <Button size="sm" onClick={() => setSearch(search)} disabled={loading}>{t("common:actions.retry")}</Button>
-                {onOpenSettings ? <Button size="sm" variant="ghost" onClick={onOpenSettings}>{t("discover:openProxySettings")}</Button> : null}
+                {error !== "profileUnavailable" && onOpenSettings ? <Button size="sm" variant="ghost" onClick={onOpenSettings}>{t("discover:openProxySettings")}</Button> : null}
               </>} /> : null}
           </Collapse>
           <Collapse open={Boolean(error) && resources.length > 0}>
@@ -379,21 +393,21 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
           {vanillaEmpty ? <EmptyState graphic="blueprint" title={t("discover:vanillaEmpty.title")}
             description={boundInstance ? t("discover:vanillaEmpty.descriptionBound") : t("discover:vanillaEmpty.description")}
             action={boundInstance ? undefined : <div className="vx-action-row">
-              <Button variant="secondary" size="sm" onClick={() => setMatchInstance(false)}>{t("discover:vanillaEmpty.browseAll")}</Button>
+              <Button variant="secondary" size="sm" onClick={clearSearchAndFilters}>{t("discover:vanillaEmpty.browseAll")}</Button>
             </div>} /> : null}
-          {favoritesOnly && !loading && !error && !resources.length ? <EmptyState graphic="blueprint"
+          {emptyFavorites ? <EmptyState graphic="blueprint"
             title={t("discover:queue.noFavorites")} description={t("discover:queue.favoritesHint")}
             action={<Button size="sm" onClick={() => setFavoritesOnly(false)}>{t("discover:queue.browse")}</Button>} /> : null}
-          {!favoritesOnly && !vanillaEmpty && !loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint"
+          {empty && !emptyFavorites && !vanillaEmpty ? <EmptyState graphic="blueprint"
             title={trimmedQuery ? t("discover:noResultsFor", { query: trimmedQuery }) : t("discover:noResults")}
             description={trimmedQuery ? t("discover:noResultsDescriptionQuery") : t("discover:noResultsDescription")}
             action={<div className="vx-action-row">
-              {trimmedQuery || gameVersion || loader
-                ? <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSearch(""); clearFilters(); }}>{t("discover:clearFilters")}</Button>
-                : matchInstance && !boundInstance
+              {trimmedQuery || (filtered && !matchInstance)
+                ? <Button variant="secondary" size="sm" onClick={clearSearchAndFilters}>{t("discover:clearFilters")}</Button>
+                : filtered && matchInstance && !boundInstance
                   ? <Button variant="secondary" size="sm" onClick={clearFilters}>{t("discover:noResultsUnmatch")}</Button>
                   : null}
-              {onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openDownloadSettings")}</Button> : null}
+              {!favoritesOnly && onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openDownloadSettings")}</Button> : null}
             </div>} /> : null}
           {/* The skeleton shares the list's grid cell and top edge; when the rows
               arrive it dissolves over them while they slide in one by one. */}
@@ -405,7 +419,8 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                 const key = `${source}:${project.project_id}`;
                 const added = Boolean(boundInstance) && isInstalled(project);
                 const entry = queueItem(project, source, resourceType);
-                return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} gameVersion={context?.gameVersion} targetLoader={context ? context.loader : undefined} instances={fittableInstances}
+                return <ProjectCard key={source + "-" + project.project_id} project={project} targetName={targetName} instances={fittableInstances}
+                  filterSummary={filterSummary} gameVersion={matchedTarget?.gameVersion} targetLoader={matchedTarget?.loader}
                   selected={selectedProject?.project_id === project.project_id} bound={Boolean(boundInstance)} added={added} installing={installingKey === key} landed={isLanded(project)}
                   waiting={installingKey !== undefined && installingKey !== key}
                   favorite={saved?.some(item => item.project_id === project.project_id)} onFavorite={() => favorite(project)}
@@ -421,7 +436,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
             </SectionPanel>
           </LoadingSwap>
           {/* A page whose projects were all filtered out still has a next one. */}
-          {resources.length || (hasMore && !loading && !vanillaEmpty) ? (
+          {resources.length || (hasMore && !loading) ? (
             <div className="vx-discover-load-more">
               {hasMore ? <Button variant="secondary" onClick={() => void loadMore()} disabled={loadingMore}>
                 {loadingMore ? t("common:status.loading") : t("discover:loadMore", { count: DISCOVER_PAGE_SIZE })}

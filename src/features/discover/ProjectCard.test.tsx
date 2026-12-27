@@ -185,7 +185,7 @@ it("carries a passive glow layer without binding a pointer listener on the card"
 });
 
 it("shows the target compatibility mark instead of every snapshot version", async () => {
-  await render(false, { ...project, versions: ["1.21.1", "1.20.6", "1.20.1", "1.19.4"] }, "1.21.1");
+  await render(false, { ...project, versions: ["1.21.1", "1.20.6", "1.20.1", "1.19.4"], loaders: ["fabric"] }, "1.21.1", "fabric");
   const card = container.querySelector<HTMLElement>("article")!;
   const badge = card.querySelector<HTMLElement>(".vx-project-card__compatibility")!;
   expect(badge.dataset.compatible).toBe("true");
@@ -264,7 +264,7 @@ it("does not promise a fit for a mod on a target that cannot load mods", async (
   // Resource packs fit a vanilla target by game version alone; a mod loader target keeps the success mark.
   await render(false, { ...project, project_type: "resourcepack" }, "1.21.1", null);
   expect(container.querySelector(".vx-project-card__compatibility")?.textContent).toBe("Fits Fixture world");
-  await render(false, project, "1.21.1", "fabric");
+  await render(false, { ...project, loaders: ["fabric"] }, "1.21.1", "fabric");
   const badge = container.querySelector<HTMLElement>(".vx-project-card__compatibility")!;
   expect(badge.dataset.compatible).toBe("true");
   expect(badge.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("ok");

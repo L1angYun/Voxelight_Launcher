@@ -27,7 +27,9 @@
   "installTo": "Install to",
   "chooseWhenInstalling": "Choose when installing",
   "matchInstance": "Match this instance",
+  "matchVersion": "Match selected version",
   "anyVersion": "Any game version",
+  "loaderNeedsVersion": "Choose a game version to filter CurseForge mods by loader.",
   "anyLoader": "Any loader",
   "clearFilters": "Clear filters",
   "versionDirectory": "Selected version",
@@ -75,12 +77,14 @@
     "earlier": "Showing earlier results"
   },
   "filter": {
+    "applied": "Filtered by {{filters}}",
     "gameVersion": "Version: {{value}}",
     "loader": "Loader: {{value}}"
   },
   "loadMore": "Show {{count}} more",
   "loadMoreVersions": "Load more versions",
   "fits": {
+    "filtered": "Fits {{name}} ({{filters}})",
     "label": "Fits {{name}}",
     "more": ", and {{count}} more",
     "onlyMine": "Only versions for my instances",

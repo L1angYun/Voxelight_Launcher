@@ -1,7 +1,7 @@
 import type { ResourceProject } from "../../lib/launcher";
 import type { ResourceVersion } from "./types";
 
-const KNOWN_MOD_LOADERS = new Set(["fabric", "neoforge", "forge", "quilt"]);
+export const MOD_LOADERS = ["fabric", "forge", "neoforge", "quilt"] as const;
 
 /**
  * An instance with its game version and loader resolved through the backend's
@@ -21,9 +21,9 @@ export interface FittableInstance {
 
 const normalized = (value: string) => value.trim().toLowerCase();
 
-export function modLoader(value: string | null | undefined): string {
+export function modLoader(value: string | null | undefined): typeof MOD_LOADERS[number] | "" {
   const loader = normalized(value ?? "");
-  return KNOWN_MOD_LOADERS.has(loader) ? loader : "";
+  return MOD_LOADERS.find(name => name === loader) ?? "";
 }
 
 /**
@@ -60,11 +60,13 @@ export function projectDeclaredLoaders(
   const raw = project.loaders?.length ? project.loaders : (project.categories ?? []);
   const out: string[] = [];
   for (const item of raw) {
-    const value = normalized(item);
-    if (KNOWN_MOD_LOADERS.has(value) && !out.includes(value)) out.push(value);
+    const value = modLoader(item);
+    if (value && !out.includes(value)) out.push(value);
   }
   return out;
 }
+
+type ProjectSupport = Pick<ResourceProject, "project_type" | "versions" | "loaders" | "categories" | "loaders_by_version">;
 
 export type ProjectTargetFit =
   | { state: "fits" }
@@ -80,22 +82,37 @@ export type ProjectTargetFit =
  * row can say "Needs Forge" instead of claiming the project fits Fabric.
  */
 export function projectTargetFit(
-  project: Pick<ResourceProject, "project_type" | "versions" | "loaders" | "categories">,
+  project: ProjectSupport,
   gameVersion: string | undefined,
   targetLoader: string | null | undefined,
 ): ProjectTargetFit {
   if (!gameVersion) return { state: "unknown" };
-  const games = new Set(project.versions.map(normalized));
   const game = normalized(gameVersion);
-  if (!games.has(game)) return { state: "needsVersion", version: gameVersion };
+  const version = project.versions.find(value => normalized(value) === game);
+  if (!version) return { state: "needsVersion", version: gameVersion };
   if (normalized(project.project_type) !== "mod") return { state: "fits" };
   // An unresolved target loader is unknown, not vanilla: do not invent a loader requirement.
-  if (targetLoader === undefined) return { state: "fits" };
+  if (targetLoader === undefined) return { state: "unknown" };
   const loader = modLoader(targetLoader);
-  const declared = projectDeclaredLoaders(project);
+  const pairs = project.loaders_by_version;
+  const declared = pairs ? pairs[version] ?? [] : projectDeclaredLoaders(project);
   if (!loader) return { state: "needsLoader", loader: declared[0] ?? null };
-  if (declared.length > 0 && !declared.includes(loader)) return { state: "needsLoader", loader: declared[0] };
+  if (!declared.length) return { state: "unknown" };
+  if (!declared.includes(loader)) return { state: "needsLoader", loader: declared[0] };
+  // Multiple versions and loaders in separate lists do not establish any one pair.
+  if (!pairs && project.versions.length > 1 && declared.length > 1) return { state: "unknown" };
   return { state: "fits" };
+}
+
+/** Keep incomplete favorites visible, but exclude combinations the source rules out. */
+export function matchesProjectFilters(project: ProjectSupport, gameVersion?: string, loader?: string): boolean {
+  if (gameVersion) {
+    const fit = projectTargetFit(project, gameVersion, loader);
+    return fit.state === "fits" || fit.state === "unknown";
+  }
+  if (!loader) return true;
+  const declared = projectDeclaredLoaders(project);
+  return !declared.length || declared.includes(loader);
 }
 
 /**
@@ -103,18 +120,10 @@ export function projectTargetFit(
  * its declared game versions and (for mods) declared mod loaders.
  */
 export function instancesFittingProject(
-  project: Pick<ResourceProject, "versions" | "loaders" | "categories" | "project_type">,
+  project: ProjectSupport,
   instances: readonly FittableInstance[],
 ): FittableInstance[] {
   if (normalized(project.project_type) === "modpack") return [];
-  const isMod = normalized(project.project_type) === "mod";
-  const games = new Set(project.versions.map(normalized));
-  const declaredLoaders = projectDeclaredLoaders(project);
-  return instances.filter((instance) => {
-    const game = instance.gameVersion ? normalized(instance.gameVersion) : "";
-    if (!game || !games.has(game)) return false;
-    if (!isMod) return true;
-    const loader = modLoader(instance.loader);
-    return !!loader && (!declaredLoaders.length || declaredLoaders.includes(loader));
-  });
+  return instances.filter(instance =>
+    projectTargetFit(project, instance.gameVersion, instance.loader).state === "fits");
 }

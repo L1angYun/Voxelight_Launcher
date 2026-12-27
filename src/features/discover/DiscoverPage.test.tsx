@@ -230,6 +230,373 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+async function chooseFilter(label: string, value: string) {
+  await act(async () => combobox(label).click());
+  await act(async () => document.querySelector<HTMLElement>(`[role="option"][data-value="${value}"]`)!.click());
+}
+
+describe("Aurora Discover filters", () => {
+  const match = () => container.querySelector<HTMLInputElement>(".vx-discover-match input")!;
+  const badge = () => container.querySelector<HTMLElement>(".vx-project-card__compatibility");
+
+  it("leaves previous rows unlabelled while Aurora changes filters and ignores a late page", async () => {
+    mockLauncher.selectedVersionId = fabricVersion;
+    searchMock.mockResolvedValue(searchPage([{ ...project, loaders: ["fabric"] }], 40, 20));
+    await render(true, "en-US");
+    let finishPage!: (page: SearchPage) => void;
+    searchMock.mockImplementationOnce(() => new Promise(resolve => { finishPage = resolve; }));
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-discover-load-more button")!.click());
+    let finishSearch!: (page: SearchPage) => void;
+    searchMock.mockImplementationOnce(() => new Promise(resolve => { finishSearch = resolve; }));
+    await act(async () => match().click());
+    expect(container.querySelector(".vx-project-grid")?.hasAttribute("inert")).toBe(true);
+    expect(badge()).toBeNull();
+    searchMock.mockResolvedValue(searchPage([{ ...project, project_id: "aurora", loaders: ["quilt"] }], 1));
+    await chooseFilter("Loader", "quilt");
+    await act(async () => {
+      finishPage(searchPage([{ ...project, project_id: "late" }], 40, 40));
+      finishSearch(searchPage([project], 40, 20));
+    });
+    expect([...container.querySelectorAll<HTMLElement>("article[data-project-id]")].map(row => row.dataset.projectId)).toEqual(["aurora"]);
+    expect(badge()?.textContent).toContain("Quilt");
+    expect(container.querySelector(".vx-discover-load-more button")).toBeNull();
+  });
+
+  it.each(["resourcepack", "shader", "modpack"])("omits the saved mod loader for %s in both the request and the rows", async type => {
+    mockLauncher.selectedVersionId = forgeVersion;
+    await render(true, "en-US");
+    await act(async () => match().click());
+    searchMock.mockResolvedValue(searchPage([{ ...project, project_type: type, versions: ["1.20.1"] }]));
+    await act(async () => container.querySelector<HTMLButtonElement>("#discover-type-" + type)!.click());
+    for (const source of ["Modrinth", "CurseForge"] as const) {
+      await chooseSource(source);
+      expect(searchMock).toHaveBeenLastCalledWith("search_" + source.toLowerCase(), expect.objectContaining({
+        resourceType: type, gameVersion: type === "modpack" ? undefined : "1.20.1", loader: undefined,
+      }));
+      if (type === "modpack") expect(badge()).toBeNull();
+      else {
+        expect(badge()?.textContent).toContain("1.20.1");
+        expect(badge()?.textContent).not.toContain("Forge");
+        expect(badge()?.dataset.compatible).not.toBe("true");
+      }
+    }
+  });
+
+  it("names the active filters even when Aurora needs another loader or game version", async () => {
+    mockLauncher.selectedVersionId = fabricVersion;
+    searchMock.mockResolvedValue(searchPage([{ ...project, loaders: ["forge"] }, {
+      ...project, project_id: "older", versions: ["1.20.4"], loaders: ["fabric"],
+    }]));
+    await render(true, "en-US");
+    const warnings = [...container.querySelectorAll<HTMLElement>(".vx-project-card__compatibility")];
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0].textContent).toContain("Needs Forge");
+    expect(warnings[1].textContent).toContain("No file for 1.21.1");
+    for (const warning of warnings) {
+      expect(warning.textContent).toContain("1.21.1");
+      expect(warning.textContent).toContain("Fabric");
+      expect(warning.dataset.compatible).toBe("false");
+    }
+  });
+
+  it("offers only working loader choices when Aurora has no mod loader", async () => {
+    await render(true, "en-US");
+    await act(async () => match().click());
+    expect(combobox("Loader").textContent).toBe("Any loader");
+    expect(container.querySelector(".vx-discover-heading__chips")?.textContent).toBe("Version: 1.21.1");
+    await act(async () => combobox("Loader").click());
+    expect([...document.querySelectorAll<HTMLElement>('[role="option"]')].map(option => option.dataset.value))
+      .toEqual(["", "fabric", "forge", "neoforge", "quilt"]);
+  });
+
+  it("clears the keyword and filters when browsing all mods from an empty vanilla search", async () => {
+    searchMock.mockResolvedValue(searchPage([]));
+    await render(true, "en-US");
+    await submitSearch("Aurora missing");
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ query: "Aurora missing" }));
+    const browse = [...container.querySelectorAll("button")].find(button => button.textContent === "Browse all mods")!;
+    await act(async () => browse.click());
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      query: "", gameVersion: undefined, loader: undefined, offset: 0,
+    }));
+    expect(container.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe("");
+    expect(combobox("Game version").textContent).toBe("Any game version");
+    expect(combobox("Loader").textContent).toBe("Any loader");
+    expect(container.querySelector(".vx-discover-heading__chips")).toBeNull();
+  });
+
+  it("keeps filters editable without a target and keeps manual choices when a target appears", async () => {
+    mockLauncher.selectedInstance = undefined;
+    mockLauncher.selectedVersionId = "";
+    await render(true, "en-US");
+    expect(match().checked).toBe(false);
+    expect(match().disabled).toBe(true);
+    expect(combobox("Game version").disabled).toBe(false);
+    expect(combobox("Loader").disabled).toBe(false);
+    await chooseFilter("Loader", "neoforge");
+    mockLauncher.selectedInstance = mockLauncher.data.instances[0];
+    mockLauncher.selectedVersionId = fabricVersion;
+    await render(true, "en-US");
+    expect(match().disabled).toBe(false);
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      gameVersion: undefined, loader: "neoforge",
+    }));
+    expect(badge()?.textContent).toContain("NeoForge");
+    expect(badge()?.textContent).not.toContain("Fits");
+    await act(async () => match().click());
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      gameVersion: "1.21.1", loader: "fabric",
+    }));
+  });
+
+  it("restores matching on return and names the version folder when no instance is selected", async () => {
+    mockLauncher.selectedInstance = undefined;
+    mockLauncher.selectedVersionId = fabricVersion;
+    await render(true, "en-US");
+    await act(async () => match().click());
+    await chooseFilter("Loader", "quilt");
+    await chooseCurseForge();
+    await render(false);
+    await render(true, "en-US");
+    expect(match().checked).toBe(true);
+    expect(match().closest("label")?.textContent).toBe("Match selected version");
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      gameVersion: "1.21.1", loader: "fabric", offset: 0, sort: "relevance",
+    }));
+    expect(badge()?.textContent).toContain("1.21.1 + Fabric");
+    expect(badge()?.textContent).not.toContain("Fits");
+  });
+
+  it("uses the latest loader when the search text settles and ignores the earlier response", async () => {
+    await render(true, "en-US");
+    await act(async () => match().click());
+    vi.useFakeTimers();
+    try {
+      const input = container.querySelector<HTMLInputElement>('input[type="search"]')!;
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, " Aurora ");
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      });
+      let finish!: (page: SearchPage) => void;
+      searchMock.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+      await chooseFilter("Loader", "quilt");
+      await act(async () => vi.advanceTimersByTimeAsync(299));
+      expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ query: "", loader: "quilt" }));
+      searchMock.mockResolvedValue(searchPage([{ ...project, project_id: "aurora", loaders: ["quilt"] }], 1));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+        query: "Aurora", gameVersion: "1.21.1", loader: "quilt", offset: 0,
+      }));
+      await act(async () => finish(searchPage([project], 35)));
+      expect(container.querySelector('[data-project-id="aurora"]')).not.toBeNull();
+      expect(container.querySelector('[data-project-id="sodium"]')).toBeNull();
+      expect(badge()?.textContent).toContain("1.21.1 + Quilt");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("distinguishes filtered-out favorites from an empty Aurora shelf", async () => {
+    searchMock.mockResolvedValue(searchPage([{ ...project, loaders: ["fabric"] }]));
+    await render(true, "en-US");
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Star Sodium"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    await submitSearch("Aurora");
+    const results = container.querySelector(".vx-discover-results")!;
+    expect(results.textContent).toContain("No results for");
+    expect(results.textContent).not.toContain("No favorites here");
+    const clear = [...results.querySelectorAll("button")].find(button => button.textContent === "Clear filters")!;
+    await act(async () => clear.click());
+    expect(results.querySelector('[data-project-id="sodium"]')).not.toBeNull();
+    await act(async () => combobox("Sort by").click());
+    expect([...document.querySelectorAll('[role="option"]')].map(item => item.textContent)).toEqual(["Downloads", "Name"]);
+  });
+
+  it("does not offer to remove version filters that never applied to modpacks", async () => {
+    searchMock.mockResolvedValue(searchPage([]));
+    await render(true, "en-US");
+    await act(async () => container.querySelector<HTMLButtonElement>("#discover-type-modpack")!.click());
+    const results = container.querySelector(".vx-discover-results")!;
+    expect(results.textContent).toContain("No resources found");
+    expect(results.textContent).not.toContain("Show every version and loader");
+    await act(async () => container.querySelector<HTMLButtonElement>("#discover-type-mod")!.click());
+    await act(async () => match().click());
+    await act(async () => container.querySelector<HTMLButtonElement>("#discover-type-modpack")!.click());
+    expect(results.textContent).not.toContain("Clear filters");
+  });
+
+  it("offers the next page after CurseForge skips a whole page for a vanilla Aurora target", async () => {
+    searchMock.mockResolvedValue(searchPage([], 40, 20));
+    await render(true, "en-US");
+    await chooseCurseForge();
+    expect(container.textContent).not.toContain("This instance has no mod loader");
+    expect(container.textContent).not.toContain("No resources found");
+    searchMock.mockResolvedValue(searchPage([project], 40, 40));
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-discover-load-more button")!.click());
+    expect(searchMock).toHaveBeenLastCalledWith("search_curseforge", expect.objectContaining({
+      offset: 20, gameVersion: "1.21.1", loader: undefined,
+    }));
+    expect(container.querySelector('[data-project-id="sodium"]')).not.toBeNull();
+  });
+
+  it("offers Retry or manual browsing when Aurora cannot read a matched profile", async () => {
+    mockLauncher.selectedVersionId = "Aurora-unavailable";
+    await render(true, "en-US");
+    expect(searchMock).not.toHaveBeenCalled();
+    expect(container.querySelector('[role="alert"]')?.textContent).toContain("Version information is unavailable");
+    expect(container.querySelector(".vx-discover-error")?.textContent).toContain("Retry");
+    expect(match().checked).toBe(true);
+    await act(async () => match().click());
+    expect(combobox("Game version").disabled).toBe(false);
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ gameVersion: undefined, loader: undefined }));
+    expect(container.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("removes the Aurora fit label and paging if the same search fails on a changed profile", async () => {
+    const id = "fixture-world";
+    instanceContexts[id] = { versionId: "1.21.1", context: { gameVersion: "1.20.4", loader: "fabric" } };
+    searchMock.mockResolvedValueOnce(searchPage([{ ...project, versions: ["1.20.4"], loaders: ["fabric"] }], 40, 20));
+    await render(true, "en-US");
+    expect(badge()?.textContent).toContain("1.20.4 + Fabric");
+    instanceContexts[id].context = { gameVersion: "26.4.1", loader: "forge" };
+    searchMock.mockRejectedValueOnce(new Error("Aurora offline"));
+    await submitSearch("");
+    expect(combobox("Game version").textContent).toBe("26.4.1");
+    expect(combobox("Loader").textContent).toBe("Forge");
+    expect(badge()).toBeNull();
+    expect(container.querySelector(".vx-project-grid")?.hasAttribute("inert")).toBe(true);
+    expect(container.querySelector(".vx-discover-load-more button")).toBeNull();
+  });
+
+  it.each(["Modrinth", "CurseForge"] as const)("keeps a %s mod with missing loader data visible and unverified in favorites", async source => {
+    mockLauncher.selectedVersionId = fabricVersion;
+    searchMock.mockResolvedValue(searchPage([project]));
+    await render(true, "en-US");
+    await chooseSource(source);
+    const checkUnknown = () => {
+      expect(container.querySelector('[data-project-id="sodium"]')).not.toBeNull();
+      expect(badge()?.textContent).toContain("1.21.1 + Fabric");
+      expect(badge()?.dataset.compatible).toBeUndefined();
+      expect(badge()?.textContent).not.toContain("Fits");
+    };
+    checkUnknown();
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Star Sodium"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    checkUnknown();
+    expect(container.querySelector(".vx-discover-heading")?.textContent).toContain("1 of 1");
+  });
+
+  it("filters Aurora favorites by file pairs and leaves unpaired combinations unverified", async () => {
+    instanceContexts["fixture-world"] = { versionId: "1.21.1", context: { gameVersion: "1.20.4", loader: "forge" } };
+    const unpaired = { ...project, versions: ["1.20.4", "26.4.1"], loaders: ["fabric", "forge"] };
+    const paired = { ...unpaired, project_id: "paired", title: "Aurora",
+      loaders_by_version: { "1.20.4": ["fabric"], "26.4.1": ["forge"] } };
+    searchMock.mockResolvedValue(searchPage([paired, unpaired]));
+    await render(true, "en-US");
+    await chooseCurseForge();
+    await act(async () => match().click());
+    await chooseFilter("Loader", "fabric");
+    for (const name of ["Aurora", "Sodium"]) {
+      await act(async () => container.querySelector<HTMLButtonElement>(`button[aria-label="Star ${name}"]`)!.click());
+    }
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    expect(container.querySelector('[data-project-id="paired"]')).not.toBeNull();
+    await act(async () => match().click());
+    expect(container.querySelector('[data-project-id="paired"]')).toBeNull();
+    expect(container.querySelector('[data-project-id="sodium"]')).not.toBeNull();
+    expect(badge()?.textContent).toContain("1.20.4 + Forge");
+    expect(badge()?.dataset.compatible).toBeUndefined();
+  });
+
+  it("shows 26.4.1 on the rows when the version folder still uses 1.20.4", async () => {
+    mockLauncher.selectedInstance = undefined;
+    mockLauncher.selectedVersionId = "fabric-1.20.4";
+    instanceContexts[""] = { versionId: "fabric-1.20.4", context: { gameVersion: "1.20.4", loader: "fabric" } };
+    mockLauncher.manifest!.versions = [{ id: "26.4.1", type: "release", releaseTime: "", url: "" }];
+    searchMock.mockResolvedValue(searchPage([{ ...project, versions: ["1.20.4", "26.4.1"], loaders: ["fabric"] }], 5094));
+    await render();
+    await act(async () => match().click());
+    await chooseFilter("加载器", "");
+    await chooseFilter("游戏版本", "26.4.1");
+
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      query: "", resourceType: "mod", gameVersion: "26.4.1", loader: undefined, sort: "relevance", offset: 0, limit: 20,
+    }));
+    expect(container.querySelector(".vx-discover-heading__chips")?.textContent).toContain("26.4.1");
+    expect(container.querySelector(".vx-discover-heading")?.textContent).toContain("5,094");
+    expect(badge()?.textContent).toContain("26.4.1");
+    expect(badge()?.textContent).not.toContain("1.20.4");
+    expect(badge()?.dataset.compatible).not.toBe("true");
+    expect(badge()?.title).not.toContain("1.20.4");
+  });
+
+  it("requires a version for remote CurseForge loader filters across sources and pages", async () => {
+    searchMock.mockResolvedValue(searchPage([project], 40, 20));
+    await render(true, "en-US");
+    await act(async () => match().click());
+    await chooseFilter("Game version", "");
+    await chooseFilter("Loader", "forge");
+    await chooseCurseForge();
+    expect(searchMock).toHaveBeenLastCalledWith("search_curseforge", expect.objectContaining({
+      gameVersion: undefined, loader: undefined, offset: 0,
+    }));
+    expect(combobox("Loader").disabled).toBe(true);
+    expect(combobox("Loader").textContent).toBe("Any loader");
+    expect(badge()).toBeNull();
+    expect(container.querySelector(".vx-discover-heading__chips")).toBeNull();
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-discover-load-more button")!.click());
+    expect(searchMock).toHaveBeenLastCalledWith("search_curseforge", expect.objectContaining({
+      gameVersion: undefined, loader: undefined, offset: 20,
+    }));
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    expect(combobox("Loader").disabled).toBe(false);
+    expect(combobox("Loader").textContent).toBe("Forge");
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    expect(combobox("Loader").disabled).toBe(true);
+    await chooseSource("Modrinth");
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ gameVersion: undefined, loader: "forge" }));
+    expect(badge()?.textContent).toContain("Forge");
+    await chooseCurseForge();
+    await chooseFilter("Game version", "1.21.1");
+    expect(combobox("Loader").disabled).toBe(false);
+    expect(searchMock).toHaveBeenLastCalledWith("search_curseforge", expect.objectContaining({ gameVersion: "1.21.1", loader: "forge" }));
+  });
+
+  it.each(["Modrinth", "CurseForge"] as const)("keeps a manual loader separate from the install target on %s", async source => {
+    instanceContexts["fixture-world"] = { versionId: "1.21.1", context: { gameVersion: "1.21.1", loader: "fabric" } };
+    searchMock.mockResolvedValue(searchPage([{ ...project, loaders: ["fabric", "forge"] }]));
+    await render(true, "en-US");
+    await chooseSource(source);
+    await act(async () => match().click());
+    await chooseFilter("Loader", "forge");
+    expect(searchMock).toHaveBeenLastCalledWith("search_" + source.toLowerCase(), expect.objectContaining({
+      gameVersion: "1.21.1", loader: "forge",
+    }));
+    expect(badge()?.textContent).toContain("1.21.1");
+    expect(badge()?.textContent).toContain("Forge");
+    expect(badge()?.textContent).not.toContain("Fits");
+    expect(badge()?.dataset.compatible).not.toBe("true");
+    expect(badge()?.title).not.toContain(mockLauncher.selectedInstance!.name);
+
+    await chooseFilter("Game version", "");
+    if (source === "CurseForge") {
+      expect(combobox("Loader").disabled).toBe(true);
+      expect(searchMock).toHaveBeenLastCalledWith("search_curseforge", expect.objectContaining({ gameVersion: undefined, loader: undefined }));
+      expect(container.querySelector(".vx-discover-heading__chips")).toBeNull();
+    } else {
+      expect(badge()?.textContent).toContain("Forge");
+      expect(badge()?.textContent).not.toContain("1.21.1");
+      await chooseFilter("Loader", "");
+    }
+    expect(badge()).toBeNull();
+    await act(async () => match().click());
+    expect(badge()?.textContent).toContain("Fits " + mockLauncher.selectedInstance!.name);
+    expect(badge()?.textContent).toContain("1.21.1");
+    expect(badge()?.textContent).toContain("Fabric");
+    expect(badge()?.dataset.compatible).toBe("true");
+  });
+});
+
 describe("DiscoverPage", () => {
 
   it.each(["modrinth", "curseforge"] as const)("pins the selected historical %s file in both IPC calls", async (source) => {
@@ -660,7 +1027,7 @@ describe("DiscoverPage", () => {
 
   it("hides old results immediately when a different source is requested", async () => {
     await render();
-    commandMock.mockImplementation(async (name) => name === "search_curseforge" ? await new Promise(() => {}) : null);
+    searchMock.mockImplementationOnce(() => new Promise(() => {}));
     await chooseCurseForge();
     expect(container.querySelector('[data-project-id="sodium"]')).toBeNull();
     expect(container.querySelector('.vx-project-grid')?.getAttribute("aria-busy")).toBe("true");
@@ -880,7 +1247,7 @@ describe("DiscoverPage", () => {
 
   it("renders only the target compatibility mark instead of the full version snapshot", async () => {
     instanceContexts["fixture-world"] = { versionId: "1.21.1", context: { gameVersion: "1.21.1", loader: "fabric" } };
-    searchMock.mockResolvedValue(searchPage([{ ...project, versions: ["1.21.1", "1.20.1", "1.19.4", "1.18.2"] }]));
+    searchMock.mockResolvedValue(searchPage([{ ...project, versions: ["1.21.1", "1.20.1", "1.19.4", "1.18.2"], loaders: ["fabric"] }]));
     await render(true, "en-US");
     const card = container.querySelector('[data-project-id="sodium"]')!;
     const badge = card.querySelector('.vx-project-card__compatibility')!;
@@ -914,7 +1281,7 @@ describe("DiscoverPage", () => {
         ...(source === "modrinth" ? { gameVersionOnly: true } : {}),
       }));
       expect(container.querySelector(".vx-discover-vanilla")?.textContent).toContain("No mod loader");
-      expect(container.querySelector(".vx-project-card__compatibility")?.textContent).toBe("Needs a mod loader");
+      expect(container.querySelector(".vx-project-card__compatibility")?.textContent).toBe("1.21.1 — Needs a mod loader");
     }
   });
 
@@ -923,7 +1290,7 @@ describe("DiscoverPage", () => {
     searchMock.mockResolvedValue(searchPage([{ ...project, versions: ["1.21.1"] }]));
     await render(true, "en-US");
     const badge = container.querySelector('[data-project-id="sodium"] .vx-project-card__compatibility')!;
-    expect(badge.textContent).toBe("Needs a mod loader");
+    expect(badge.textContent).toBe("1.21.1 — Needs a mod loader");
     expect(badge.getAttribute("data-compatible")).toBe("false");
     expect(badge.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("warning");
     // The warning is one Notice above the results, not a line on every card.
@@ -931,12 +1298,9 @@ describe("DiscoverPage", () => {
   });
 
   it("offers the next page when every project of the first one was filtered out", async () => {
-    commandMock.mockImplementation(async (name, args) => {
-      if (name !== "search_modrinth") return null as never;
-      return (Number(args?.offset ?? 0) > 0
-        ? { hits: [project], totalHits: 40, nextOffset: 40 }
-        : { hits: [], totalHits: 40, nextOffset: 20 }) as never;
-    });
+    searchMock.mockImplementation(async (_, args) => Number(args.offset) > 0
+      ? searchPage([project], 40, 40)
+      : searchPage([], 40, 20));
     await render(true, "en-US");
     await submitSearch("sodium");
     const more = () => Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-discover-load-more button"))[0];

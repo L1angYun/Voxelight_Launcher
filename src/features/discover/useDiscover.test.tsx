@@ -123,6 +123,146 @@ async function startAuroraQueue(guard = false) {
   return release;
 }
 
+it.each([true, false])("blocks unrestricted Aurora searches after a profile revision fails (bound %s)", async bound => {
+  if (bound) options = { boundInstance: { id: "Aurora", versionId: "1.21.1" } as Instance };
+  searchMock.mockResolvedValue(page([project], 40, 20));
+  await render();
+  searchMock.mockClear();
+  vi.mocked(command).mockRejectedValueOnce(new Error("Aurora unavailable"));
+  await act(async () => recheckInstanceGameVersions());
+  expect(searchMock).not.toHaveBeenCalled();
+  expect(current.error).toBeTruthy();
+  expect(current.stale).toBe(true);
+  expect(current.canUseProject(project)).toBe(false);
+  expect(current.hasMore).toBe(false);
+  await act(async () => current.setSearch(""));
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "1.21.1", loader: "fabric" })]);
+  expect(current.error).toBe("");
+  expect(current.canUseProject(project)).toBe(true);
+});
+
+it("rejects stale Aurora actions and pagination after a failed retry resolves new filters", async () => {
+  searchMock.mockResolvedValueOnce(page([project], 40, 20));
+  await render();
+  const before = current;
+  const retry = deferredPage();
+  searchMock.mockImplementationOnce(() => retry.promise);
+  vi.mocked(command).mockResolvedValueOnce({ gameVersion: "26.4.1", loader: "forge" });
+  await act(async () => current.setSearch(""));
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "26.4.1", loader: "forge" })]);
+  expect(current.matchedTarget).toBeUndefined();
+  await act(async () => retry.reject(new Error("Aurora offline")));
+  expect(current.context?.loader).toBe("forge");
+  expect(current.resources).toEqual([project]);
+  expect(current.stale).toBe(true);
+  expect(current.filters).toBeUndefined();
+  expect(current.total).toBeUndefined();
+  expect(current.hasMore).toBe(false);
+  for (const view of [current, before]) {
+    expect(view.canUseProject(project)).toBe(false);
+    await act(async () => view.loadMore());
+  }
+  expect(searchMock).toHaveBeenCalledTimes(2);
+  vi.mocked(command).mockResolvedValueOnce({ gameVersion: "26.4.1", loader: "forge" });
+  searchMock.mockResolvedValueOnce(page([fresh], 40, 20));
+  await act(async () => current.setSearch(""));
+  expect(current.canUseProject(fresh)).toBe(true);
+  await act(async () => current.loadMore());
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: "26.4.1", loader: "forge", offset: 20 })]);
+});
+
+it("keeps Aurora's matched search on its displayed filters if a repeat profile read fails", async () => {
+  await render();
+  vi.mocked(command).mockRejectedValueOnce(new Error("Aurora unavailable"));
+  await act(async () => current.setSort("updated"));
+  expect(current.context).toEqual({ gameVersion: "1.21.1", loader: "fabric" });
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({
+    gameVersion: "1.21.1", loader: "fabric", sort: "updated",
+  })]);
+});
+
+it.each([
+  ["modrinth", ["relevance", "downloads", "follows", "newest", "updated"]],
+  ["curseforge", ["downloads", "updated", "featured", "popularity", "name"]],
+] as const)("pages Aurora searches on %s with the same type, sort and effective filters", async (source, sorts) => {
+  searchMock.mockImplementation(async (_, args) => args.offset === 0 ? page([project], 40, 20) : page([more], 40, 40));
+  await render();
+  await act(async () => {
+    current.setSource(source);
+    current.setSearch("Aurora");
+    current.setMatchInstance(false);
+  });
+  for (const type of ["mod", "resourcepack", "shader", "modpack"] as const) {
+    for (const sort of sorts) {
+      await act(async () => {
+        current.setResourceType(type);
+        current.setSort(sort);
+        current.setGameVersion("26.4.1");
+        current.setLoader("forge");
+      });
+      const expected = {
+        query: "Aurora", resourceType: type, sort, limit: 20,
+        gameVersion: type === "modpack" ? undefined : "26.4.1",
+        loader: type === "mod" ? "forge" : undefined,
+      };
+      expect(lastSearch()).toEqual(["search_" + source, { ...expected, offset: 0 }]);
+      await act(async () => current.loadMore());
+      expect(lastSearch()).toEqual(["search_" + source, { ...expected, offset: 20 }]);
+      expect(current.resources).toEqual([project, more]);
+    }
+  }
+});
+
+it.each(["modrinth", "curseforge"] as const)("filters Aurora session favorites by version and loader on %s", async source => {
+  const fabric = { ...project, versions: ["1.21.1"], categories: ["fabric"] };
+  const forge = { ...second, versions: ["1.21.1"], loaders: ["forge"] };
+  const older = { ...fresh, versions: ["1.20.4"], loaders: ["forge"] };
+  searchMock.mockResolvedValue(page([fabric, forge, older]));
+  await render();
+  await act(async () => { current.setSource(source); current.clearFilters(); });
+  await act(async () => { for (const item of current.resources) current.favorite(item); });
+  searchMock.mockClear();
+  await act(async () => current.setFavoritesOnly(true));
+  expect(current.total).toBe(3);
+  await act(async () => current.setGameVersion("1.21.1"));
+  expect(current.total).toBe(2);
+  await act(async () => current.setLoader("forge"));
+  expect(current.resources).toEqual([forge]);
+  await act(async () => current.setMatchInstance(true));
+  expect(current.resources).toEqual([fabric]);
+  await act(async () => current.clearFilters());
+  expect(current.total).toBe(3);
+  expect(searchMock).not.toHaveBeenCalled();
+});
+
+it("retains an Aurora favorite with no loader declarations under unchanged filters", async () => {
+  const unknown = { ...project, versions: ["1.21.1"] };
+  searchMock.mockResolvedValue(page([unknown]));
+  await render();
+  await act(async () => current.favorite(unknown));
+  await act(async () => current.setFavoritesOnly(true));
+  expect(current.resources).toEqual([unknown]);
+  await act(async () => current.setMatchInstance(false));
+  await act(async () => current.setGameVersion(""));
+  expect(current.resources).toEqual([unknown]);
+});
+
+it("sorts Aurora favorites locally and restores the source sort on return", async () => {
+  const alpha = { ...project, title: "Aurora A", downloads: 10 };
+  const beta = { ...second, title: "Aurora B", downloads: 50 };
+  searchMock.mockResolvedValue(page([alpha, beta]));
+  await render();
+  await act(async () => { current.clearFilters(); current.setSort("newest"); });
+  await act(async () => { current.favorite(beta); current.favorite(alpha); });
+  await act(async () => current.setFavoritesOnly(true));
+  expect(current.sort).toBe("downloads");
+  expect(current.resources).toEqual([beta, alpha]);
+  await act(async () => current.setSort("name"));
+  expect(current.resources).toEqual([alpha, beta]);
+  await act(async () => current.setFavoritesOnly(false));
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ sort: "newest" })]);
+});
+
 it("keeps the Aurora batch after an unrelated profile refresh", async () => {
   const release = await startAuroraQueue();
   await act(async () => recheckInstanceGameVersions());

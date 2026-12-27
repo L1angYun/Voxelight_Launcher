@@ -158,6 +158,26 @@ describe("projectTargetFit", () => {
     project_type: "mod", versions, loaders,
   });
 
+  it("uses Aurora file pairs for the row and compatibility tooltip", () => {
+    const paired = {
+      ...mod(["1.20.4", "26.4.1"], ["fabric", "forge"]),
+      loaders_by_version: { "1.20.4": ["fabric"], "26.4.1": ["forge"] },
+    };
+    expect(projectTargetFit(paired, "1.20.4", "forge")).toEqual({ state: "needsLoader", loader: "fabric" });
+    expect(projectTargetFit(paired, "26.4.1", "forge")).toEqual({ state: "fits" });
+    const fabric = instance("Aurora", fabricProfile, "1.20.4", "fabric");
+    const forge = instance("Aurora Forge", forgeProfile, "1.20.4", "forge");
+    expect(instancesFittingProject(paired, [fabric, forge])).toEqual([fabric]);
+  });
+
+  it("keeps Aurora compatibility unknown for unpaired versions and loaders", () => {
+    const ambiguous = mod(["1.20.4", "26.4.1"], ["fabric", "forge"]);
+    const forge = instance("Aurora", forgeProfile, "1.20.4", "forge");
+    expect(projectTargetFit(ambiguous, "1.20.4", "forge")).toEqual({ state: "unknown" });
+    expect(instancesFittingProject(ambiguous, [forge])).toEqual([]);
+    expect(instancesFittingProject(mod(["1.20.4"], []), [forge])).toEqual([]);
+  });
+
   it("fits when the target's game version and loader are both declared", () => {
     expect(projectTargetFit(mod(["1.21.1"], ["fabric"]), "1.21.1", "fabric")).toEqual({ state: "fits" });
   });
@@ -172,16 +192,22 @@ describe("projectTargetFit", () => {
   it("names the different loader a mod would need", () => {
     expect(projectTargetFit(mod(["1.21.1"], ["forge"]), "1.21.1", "fabric"))
       .toEqual({ state: "needsLoader", loader: "forge" });
-    // No declared loader information keeps the old optimistic behaviour.
-    expect(projectTargetFit(mod(["1.21.1"], []), "1.21.1", "fabric")).toEqual({ state: "fits" });
-    // An unresolved target loader is unknown, not vanilla.
-    expect(projectTargetFit(mod(["1.21.1"], ["forge"]), "1.21.1", undefined)).toEqual({ state: "fits" });
+  });
+
+  it("does not assume a match when Aurora or the project has no loader information", () => {
+    expect(projectTargetFit(mod(["1.21.1"], []), "1.21.1", "fabric")).toEqual({ state: "unknown" });
+    expect(projectTargetFit(mod(["1.21.1"], ["forge"]), "1.21.1", undefined)).toEqual({ state: "unknown" });
   });
 
   it("does not claim a fit for a missing game version and stays unknown without a target", () => {
     expect(projectTargetFit(mod(["1.20.1"], ["fabric"]), "1.21.1", "fabric"))
       .toEqual({ state: "needsVersion", version: "1.21.1" });
     expect(projectTargetFit(mod(["1.21.1"], ["fabric"]), undefined, "fabric")).toEqual({ state: "unknown" });
+  });
+
+  it("still requires a declared game version when Aurora has no release versions", () => {
+    expect(projectTargetFit(mod([], ["fabric"]), "1.21.1", "fabric"))
+      .toEqual({ state: "needsVersion", version: "1.21.1" });
   });
 
   it("ignores the loader for resource packs and shaders", () => {

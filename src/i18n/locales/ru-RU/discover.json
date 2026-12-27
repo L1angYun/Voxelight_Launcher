@@ -27,7 +27,9 @@
   "installTo": "Установить в",
   "chooseWhenInstalling": "Выбрать при установке",
   "matchInstance": "Для этого экземпляра",
+  "matchVersion": "Для выбранной версии",
   "anyVersion": "Любая версия игры",
+  "loaderNeedsVersion": "Чтобы отфильтровать моды CurseForge по загрузчику, сначала выберите версию игры.",
   "anyLoader": "Любой загрузчик",
   "clearFilters": "Сбросить фильтры",
   "versionDirectory": "Выбранная версия",
@@ -75,12 +77,14 @@
     "earlier": "Показаны предыдущие результаты"
   },
   "filter": {
+    "applied": "Фильтр: {{filters}}",
     "gameVersion": "Версия: {{value}}",
     "loader": "Загрузчик: {{value}}"
   },
   "loadMore": "Показать ещё {{count}}",
   "loadMoreVersions": "Загрузить больше версий",
   "fits": {
+    "filtered": "Подходит для {{name}} ({{filters}})",
     "label": "Подходит для {{name}}",
     "more": " и ещё {{count}}",
     "onlyMine": "Только версии для моих экземпляров",
