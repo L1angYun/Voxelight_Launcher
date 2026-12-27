@@ -5821,3 +5821,18 @@ fn aurora_vs15_startup_reclaims_only_owned_partial_archives() {
     assert!(!partial.exists());
     assert!(keep.iter().all(|path| path.is_file()));
 }
+
+#[test]
+fn aurora_vs16_cancel_pack_staging_discards_only_its_own_backup() {
+    let (_holder, live, record, state) = c10_setup("Aurora");
+    let state = Arc::new(state);
+    blocking(&runtime(), move || {
+        let kept = backup_inner(&state, &record).unwrap();
+        let task = state.control.begin("modpack", "test", "Aurora").unwrap();
+        let worker = state.clone();
+        crate::test_points::hook(&live, "backup", move || worker.control.cancel(&task));
+        let result = stage_pack_update(&state, &record, 0);
+        assert!(result.is_err());
+        assert_eq!(backup_files(&state, &record.id), [format!("{}.zip", kept.id)]);
+    });
+}

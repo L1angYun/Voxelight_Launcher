@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Cancelling a modpack update during preparation no longer leaves an extra full backup. Backups needed for recovery stay in place.
+
 - After an interrupted backup, the next startup clears the unfinished archive to free disk space.
 
 - Pausing or cancelling now works while backups and interrupted restores are being verified, including during checks of large files.

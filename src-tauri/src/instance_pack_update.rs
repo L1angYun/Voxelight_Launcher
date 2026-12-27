@@ -11,6 +11,26 @@ use crate::{
 use std::{fs, path::{Path, PathBuf}};
 use uuid::Uuid;
 
+/// Only the fresh automatic backup belongs to this preparation. Cancellation
+/// can arrive during the initial copy, later downloads or final verification.
+struct PreparationBackup {
+    path: Option<PathBuf>,
+    cancellation: crate::downloads::TaskCancellation,
+}
+
+impl Drop for PreparationBackup {
+    fn drop(&mut self) {
+        if let Some(path) = &self.path {
+            if self.cancellation.check().is_err()
+                && crate::storage::checked_absolute(path).is_ok()
+                && path.parent().is_some_and(|folder| matches!(read_intent(folder), Ok(None)))
+            {
+                let _ = crate::storage::retry_transient_io(|| fs::remove_file(path));
+            }
+        }
+    }
+}
+
 /// A pack update's copy of an instance: beside the live directory, owned by
 /// this update until its intent takes it over.
 pub(crate) struct PackStage {
@@ -20,6 +40,7 @@ pub(crate) struct PackStage {
     pub(crate) folder: PathBuf,
     pub(crate) original: RestoreIdentity,
     pub(crate) previous_backup: InstanceBackup,
+    preparation: PreparationBackup,
     /// The live files as copied (instance scope).
     pub(crate) files: Vec<FileRecord>,
 }
@@ -88,6 +109,10 @@ pub(crate) fn stage_pack_update_using(
     }
     crate::resource_deletion::recover_game_deletions(state, &directory)?;
     let previous_backup = backup_inner(state, current)?;
+    let preparation = PreparationBackup {
+        path: (!previous_backup.reused).then(|| PathBuf::from(&previous_backup.path)),
+        cancellation: state.control.task_cancellation(),
+    };
     crate::test_points::at(&directory, "backup");
     let id = Uuid::parse_str(&previous_backup.id).map_err(|_| "更新前备份标识无效")?;
     let backed_up = read_backup(Path::new(&previous_backup.path))?;
@@ -105,7 +130,7 @@ pub(crate) fn stage_pack_update_using(
     }
     let staging = StagingDirectory::create_locked(paths.stage.clone())?;
     copy_into_snapshot(&directory, staging.path(), &files, InventoryScope::Instance, Some(state))?;
-    Ok(PackStage { token, paths, staging, folder, original, previous_backup, files })
+    Ok(PackStage { token, paths, staging, folder, original, previous_backup, preparation, files })
 }
 
 /// Checks that the changed copy holds exactly `expected`, records the intent,
@@ -130,7 +155,7 @@ pub(crate) fn commit_pack_update_using(
     move_dir: impl FnMut(&Path, &Path) -> std::io::Result<()>,
     replace: impl FnOnce(&LauncherState, &Instance, &Instance) -> Result<(), String>,
 ) -> AppResult<PackUpdateDone> {
-    let PackStage { token, paths, mut staging, folder, original, previous_backup, files } = stage;
+    let PackStage { token, paths, mut staging, folder, original, previous_backup, mut preparation, files } = stage;
     let actual = collect_files_controlled(staging.path(), Some(state))?;
     if !same_files(&actual, expected) {
         return Err(crate::errors::modpacks::STAGE_MISMATCH.into());
@@ -157,6 +182,8 @@ pub(crate) fn commit_pack_update_using(
         let _ = fs::remove_file(pack_manifest_path(&folder, token)?);
         return Err(error.into());
     }
+    // Recovery owns the backup as soon as the intent is durable.
+    preparation.path = None;
     swap_instance_directory_using(state, &folder, &intent, &paths, current, after, move_dir, replace)?;
     let _ = fs::remove_file(pack_manifest_path(&folder, token)?);
     let carried = crate::resource_history::carry_over(&paths.previous, &paths.live);
