@@ -59,7 +59,14 @@ pub(crate) fn import_verified_files<T>(
         for (index, (item, (temporary, digest))) in plan.iter().zip(staged).enumerate() {
             let path = if index < published {
                 // Rollback must ignore cancellation and leave replaced files alone.
-                if reject_path_links(&item.destination).is_err() || crate::storage::sha256(&item.destination) != Ok(digest) {
+                if reject_path_links(&item.destination).is_err() {
+                    remaining.push(item.name.clone());
+                    continue;
+                }
+                if crate::storage::sha256(&item.destination) != Ok(digest) {
+                    if !matches!(item.destination.try_exists(), Ok(false)) {
+                        remaining.push(item.name.clone());
+                    }
                     continue;
                 }
                 &item.destination

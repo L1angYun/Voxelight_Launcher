@@ -432,6 +432,15 @@ describe("instance worlds workspace", () => {
     expect(dialog.textContent).toContain("Data packs must be valid .zip archives containing pack.mcmeta.");
   });
 
+  it("names Aurora packs that need checking after an incomplete import", async () => {
+    await openDataPacks();
+    commandMock.mockRejectedValueOnce({ code: "datapack.exists", params: { imported: ["Aurora.zip"] } });
+    pickLauncherPathsMock.mockResolvedValue(["D:\\Aurora\\Aurora.zip", "D:\\Aurora\\Night.zip"]);
+    await act(async () => buttons().find((button) => button.textContent === "Import data packs")!.click());
+    await flush();
+    expect(container.querySelector("dialog[open]")?.textContent).toContain("Check Aurora.zip before trying again.");
+  });
+
   it("imports, toggles and deletes a data pack for the open world", async () => {
     await openDataPacks();
     pickLauncherPathsMock.mockResolvedValue(["C:\\packs\\New.zip"]);

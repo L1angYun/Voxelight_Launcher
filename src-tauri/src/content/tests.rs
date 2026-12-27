@@ -1174,6 +1174,28 @@ fn local_import_failure_leaves_no_part_of_the_batch() {
 }
 
 #[test]
+fn aurora_import_reports_unverifiable_files_left_after_a_conflict() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let fixture = crate::state::SameRootFixture::new();
+    let plan = ["Aurora.zip", "Night.zip"].map(|name| {
+        let source = fixture.root().join(name);
+        fs::write(&source, b"pack").unwrap();
+        LocalImport { source, destination: fixture.game.join(name), name: name.into(), size: 4 }
+    });
+    let result = import_verified_files(&fixture.state, &plan, "datapack", |_| DATAPACK_EXISTS.into(), |item, temp| {
+        if item.name == "Aurora.zip" {
+            fs::write(temp, b"external").unwrap();
+        } else {
+            fs::write(&item.destination, b"collision").unwrap();
+        }
+        Ok(())
+    });
+    assert_eq!(fs::read(&plan[0].destination).unwrap(), b"external");
+    assert_eq!(result.unwrap_err(), (DATAPACK_EXISTS.into(), vec!["Aurora.zip".into()]));
+}
+
+#[test]
 fn local_import_publication_conflict_keeps_only_the_racing_file() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
@@ -1272,7 +1294,7 @@ fn rejected_datapack_entry_leaves_no_part_of_the_batch() {
         source.to_string_lossy().into_owned()
     });
     let result = import_world_datapacks_in_root(&fixture.state, &fixture.game, "World", paths.into());
-    assert_eq!(result.unwrap_err(), DATAPACK_INVALID);
+    assert_eq!(result.unwrap_err().code, DATAPACK_INVALID);
     assert_eq!(crate::parts::file_count(world.join("datapacks")), 0);
 }
 
@@ -1294,7 +1316,7 @@ fn datapack_import_requires_bounded_pack_objects_but_listing_is_tolerant() {
         let result = import_world_datapacks_in_root(
             &fixture.state, &fixture.game, "World", vec![source.to_string_lossy().into_owned()],
         );
-        assert_eq!(result.unwrap_err(), DATAPACK_INVALID);
+        assert_eq!(result.unwrap_err().code, DATAPACK_INVALID);
         assert!(!packs.join(&name).exists());
         fs::copy(&source, packs.join(name)).unwrap();
     }
@@ -1350,7 +1372,7 @@ fn u2_datapacks_list_import_toggle_and_delete_roundtrip() {
                     "Survival",
                     vec![invalid_zip.to_string_lossy().into_owned()],
                 );
-                assert_eq!(bad.unwrap_err(), DATAPACK_INVALID);
+                assert_eq!(bad.unwrap_err().code, DATAPACK_INVALID);
                 assert!(!world.join("datapacks/NotADatapack.zip").exists());
 
                 let imported = import_world_datapacks_in_root(
@@ -1401,7 +1423,7 @@ fn u2_datapacks_list_import_toggle_and_delete_roundtrip() {
                     "Survival",
                     vec![valid_zip.to_string_lossy().into_owned()],
                 );
-                assert_eq!(dup.unwrap_err(), DATAPACK_EXISTS);
+                assert_eq!(dup.unwrap_err().code, DATAPACK_EXISTS);
 
                 let listed = list_world_datapacks_in_root(&fixture.game, "Survival").unwrap();
                 assert_eq!(listed.len(), 3);

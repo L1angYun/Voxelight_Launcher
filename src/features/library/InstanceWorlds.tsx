@@ -228,7 +228,10 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
           <Button variant="secondary" size="sm" icon={<Upload size={ICON.md} />} disabled={Boolean(datapacks.busy)} onClick={() => void datapacks.importDatapacks()}>{t("library:importDatapacks")}</Button>
           <IconButton label={t("library:refresh")} icon={<RefreshCw />} disabled={Boolean(datapacks.busy)} onClick={() => void datapacks.refresh()} />
         </div>
-        {datapacks.error ? <Notice tone="danger">{errorText(datapacks.error, t)}</Notice> : null}
+        {datapacks.error ? <Notice tone="danger">
+          {errorText(datapacks.error, t)}
+          {datapacks.checkFiles ? " " + t("library:batchCompleted.imported", { names: datapacks.checkFiles }) : null}
+        </Notice> : null}
         {datapacks.notice ? <Notice tone="success" live="status">{noticeText(datapacks.notice, t)}</Notice> : null}
         {datapacks.datapacks.length ? (
           <div className="vx-worlds__datapacks">

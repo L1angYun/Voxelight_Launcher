@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useConfirm } from "../../components/ui/ConfirmDialog";
 import { command, desktop } from "../../lib/launcher";
 import { pickLauncherPaths } from "../../lib/nativePaths";
-import { normalizeError } from "../../lib/errors";
+import { type LauncherError, normalizeError } from "../../lib/errors";
 
 export interface WorldDatapack {
   fileName: string;
@@ -18,11 +18,11 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
   const confirm = useConfirm();
   const [datapacks, setDatapacks] = useState<WorldDatapack[]>([]);
   const [busy, setBusy] = useState("");
-  const [error, setError] = useState("");
+  const [error, setError] = useState<LauncherError | null>(null);
   const [notice, setNotice] = useState("");
   const generation = useRef(0);
 
-  const refresh = useCallback(async (previousError = "") => {
+  const refresh = useCallback(async (previousError: LauncherError | null = null) => {
     if (!versionId || !worldFolder || !desktop) return;
     const request = ++generation.current;
     setBusy("list");
@@ -37,7 +37,7 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
     } catch (cause) {
       if (request === generation.current) {
         setDatapacks([]);
-        setError(previousError || normalizeError(cause).code);
+        setError(previousError || normalizeError(cause));
       }
     } finally {
       if (request === generation.current) setBusy("");
@@ -48,7 +48,7 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
     ++generation.current;
     setDatapacks([]);
     setBusy("");
-    setError("");
+    setError(null);
     setNotice("");
     if (versionId && worldFolder && desktop) void refresh();
     return () => {
@@ -62,13 +62,13 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
     try {
       paths = await pickLauncherPaths("datapack");
     } catch (cause) {
-      setError(normalizeError(cause).code);
+      setError(normalizeError(cause));
       return;
     }
     if (!paths?.length) return;
     const request = ++generation.current;
     setBusy("import");
-    setError("");
+    setError(null);
     setNotice("");
     try {
       await command<WorldDatapack[]>("import_world_datapacks", {
@@ -81,7 +81,7 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
       setNotice("datapacksImported");
       await refresh();
     } catch (cause) {
-      if (request === generation.current) await refresh(normalizeError(cause).code);
+      if (request === generation.current) await refresh(normalizeError(cause));
     } finally {
       if (request === generation.current) setBusy("");
     }
@@ -91,7 +91,7 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
     if (!versionId || !worldFolder || !desktop || busy) return;
     const request = ++generation.current;
     setBusy(`toggle:${pack.fileName}`);
-    setError("");
+    setError(null);
     setNotice("");
     try {
       await command<WorldDatapack>("toggle_world_datapack", {
@@ -104,7 +104,7 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
       setNotice("datapackToggled");
       await refresh();
     } catch (cause) {
-      if (request === generation.current) setError(normalizeError(cause).code);
+      if (request === generation.current) setError(normalizeError(cause));
     } finally {
       if (request === generation.current) setBusy("");
     }
@@ -115,7 +115,7 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
       || !await confirm(confirmation, { tone: "danger" })) return;
     const request = ++generation.current;
     setBusy(`delete:${pack.fileName}`);
-    setError("");
+    setError(null);
     setNotice("");
     try {
       await command("delete_world_datapack", {
@@ -128,11 +128,15 @@ export function useWorldDatapacks(versionId: string, instanceId: string | undefi
       setNotice("datapackDeleted");
       await refresh();
     } catch (cause) {
-      if (request === generation.current) await refresh(normalizeError(cause).code);
+      if (request === generation.current) await refresh(normalizeError(cause));
     } finally {
       if (request === generation.current) setBusy("");
     }
   }, [busy, confirm, instanceId, refresh, versionId, worldFolder]);
 
-  return { datapacks, busy, error, notice, refresh, importDatapacks, toggleDatapack, deleteDatapack };
+  const imported = error?.params.imported;
+  return {
+    datapacks, busy, error: error?.code ?? "", notice, refresh, importDatapacks, toggleDatapack, deleteDatapack,
+    checkFiles: Array.isArray(imported) ? imported.join(", ") : "",
+  };
 }

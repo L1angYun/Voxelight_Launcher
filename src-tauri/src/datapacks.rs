@@ -530,7 +530,7 @@ pub(crate) fn import_world_datapacks_in_root(
     root: &Path,
     world_folder: &str,
     paths: Vec<String>,
-) -> Result<Vec<WorldDatapack>, String> {
+) -> AppResult<Vec<WorldDatapack>> {
     if paths.is_empty() || paths.len() > 100 {
         return Err(DATAPACK_INVALID.into());
     }
@@ -591,7 +591,7 @@ pub(crate) fn import_world_datapacks_in_root(
             }
             read_datapack_entry(temporary, &item.name)?.ok_or_else(|| DATAPACK_INVALID.to_string())
         },
-    ).map_err(|(error, _)| error)
+    ).map_err(|(error, imported)| expected(error).with_param("imported", imported))
 }
 
 pub(crate) fn toggle_failure() -> String {
@@ -766,7 +766,6 @@ pub async fn import_world_datapacks(
             })
             .await
             .map_err(|e| expected(e.to_string()))?
-            .map_err(expected)
         })
         .await
 }

@@ -194,7 +194,7 @@
     "batchEnable":  "Включить",
     "batchDisable":  "Отключить",
     "batchDelete":  "Удалить",
-    "batchCompleted":  {"removed": "Voxelight убрал {{names}} из экземпляра.", "imported": "Voxelight импортировал {{names}}."},
+    "batchCompleted":  {"removed": "Voxelight убрал {{names}} из экземпляра.", "imported": "Перед повторной попыткой проверьте {{names}}."},
     "batchUnfinished":  "Готово: {{done}} из {{total}}. Без изменений остались: {{names}}.",
     "deleteFileConfirm":  "Удалить «{{name}}» с диска безвозвратно? Это действие нельзя отменить.",
     "batchDeleteConfirm_one":  "Удалить {{count}} выбранный файл с диска безвозвратно? Это действие нельзя отменить.",
