@@ -102,6 +102,7 @@ pub struct ManagedServerInfo {
     pub status: String,
     pub pid: Option<u32>,
     pub exit_code: Option<i32>,
+    pub console_save_failed: bool,
     pub error: Option<String>,
     pub source: ServerSource,
     pub software: Option<String>,
@@ -273,8 +274,9 @@ pub struct ServerRegistry {
     logs: Mutex<HashMap<String, VecDeque<ServerLog>>>,
     /// The stdout and stderr pumps both write the console file: one rotates
     /// and appends at a time, or a second rotation replaces the full archive.
-    /// Track servers whose last write failed so each outage warns once.
-    console_file: Mutex<std::collections::HashSet<String>>,
+    console_file: Mutex<()>,
+    /// Listing servers should not wait for console disk writes.
+    console_failures: Mutex<std::collections::HashSet<String>>,
     // Listing is synchronous and may finish an interrupted save.
     settings_io: Mutex<()>,
     operation: tokio::sync::Mutex<()>,
@@ -412,8 +414,8 @@ impl ServerRegistry {
             stream: stream.into(),
             message: redact_console_line(text, truncated),
         };
-        let warn = {
-            let mut failed = self.console_file.lock().unwrap_or_else(|error| error.into_inner());
+        let (warn, changed) = {
+            let _writer = self.console_file.lock().unwrap_or_else(|error| error.into_inner());
             let result = (|| -> Result<(), String> {
                 let path = safe_join(dir, "launcher-console.jsonl")?;
                 if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > LOG_LIMIT) {
@@ -429,13 +431,15 @@ impl ServerRegistry {
                 writeln!(file, "{encoded}").map_err(|_| "无法写入服务端日志")?;
                 Ok(())
             })();
+            let mut failed = self.console_failures.lock().unwrap_or_else(|error| error.into_inner());
             if result.is_err() {
-                failed.insert(id.to_owned())
+                let first = failed.insert(id.to_owned());
+                (first, first)
             } else {
-                failed.remove(id);
-                false
+                (false, failed.remove(id))
             }
         };
+        if changed { self.emit_state(id, app); }
         self.publish_log(event, app);
         if warn {
             self.publish_log(ServerLog {
@@ -1129,6 +1133,8 @@ fn server_info(
         .or(previous_port);
     let launch_port = running_port.or(args_port).unwrap_or(settings.port);
     Ok(ManagedServerInfo {
+        console_save_failed: registry.console_failures.lock()
+            .unwrap_or_else(|error| error.into_inner()).contains(&definition.id),
         id: definition.id.clone(),
         name: definition.name,
         version_id: definition.version_id,

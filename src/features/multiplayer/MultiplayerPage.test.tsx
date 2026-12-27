@@ -984,6 +984,23 @@ describe("multiplayer", () => {
     expect(commandMock.mock.calls.filter(([name]) => name === "read_managed_server_logs")).toHaveLength(2);
   });
 
+  it("keeps Aurora console failures visible after exit until saving succeeds", async () => {
+    managed = { ...managedFixture(), status: "running", pid: 12345 };
+    await render();
+    await click("Managed servers");
+    const refresh = () => listeners.get("launcher://server-state")?.({ serverId: managed.id });
+    managed = { ...managed, status: "stopped", pid: null, consoleSaveFailed: true };
+    await act(async () => refresh());
+    const warning = () => container.querySelector(".vx-managed-console .vx-notice--warning");
+    expect(warning()?.textContent).toContain("Some console messages could not be saved.");
+    managed = { ...managed, status: "running", pid: 12346 };
+    await act(async () => refresh());
+    expect(warning()).not.toBeNull();
+    managed = { ...managed, consoleSaveFailed: false };
+    await act(async () => refresh());
+    expect(warning()).toBeNull();
+  });
+
   it("shows Aurora console save warnings in the selected language", async () => {
     managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
     await render();

@@ -98,6 +98,7 @@ export interface ManagedServer {
   status: string;
   pid: number | null;
   exitCode: number | null;
+  consoleSaveFailed?: boolean;
   error: string | null;
   javaMajor: number | null;
   source: "vanilla" | "imported";

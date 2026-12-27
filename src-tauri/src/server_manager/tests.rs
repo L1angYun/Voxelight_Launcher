@@ -2122,3 +2122,24 @@ fn aurora_review_registered_server_with_pending_marker_is_recoverable() {
         fs::remove_dir_all(root).unwrap();
     });
 }
+
+#[test]
+fn aurora_review_console_failure_survives_exit_and_ring_overflow() {
+    let (dir, state, value) = settings_fixture();
+    let registry = ServerRegistry::default();
+    let path = dir.join("launcher-console.jsonl");
+    fs::create_dir(&path).unwrap();
+    let warning = || serde_json::to_value(server_info(&state, &registry, value.clone()).unwrap()).unwrap()["consoleSaveFailed"].clone();
+    registry.log(&value.id, &dir, "launcher", "Aurora exited", &None);
+    assert_eq!(warning(), true);
+    for _ in 0..501 {
+        registry.log(&value.id, &dir, "stdout", "Aurora", &None);
+    }
+    assert_eq!(warning(), true);
+    fs::remove_dir(&path).unwrap();
+    registry.log(&value.id, &dir, "stdout", "saved", &None);
+    assert_eq!(warning(), false);
+    let root = state.data_dir.clone();
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}

@@ -38,7 +38,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - If the launcher window reloads before a queued launch starts, the abandoned reservation clears automatically after a few minutes.
 - Starting a second game no longer removes Java error details while the first game is saving them.
 - Stopping a server now gives its last console messages time to reach the log before a restart or launcher exit.
-- The server console warns you if messages cannot be saved to disk.
+- The console warns you when messages cannot be saved. The warning stays visible after the server stops until saving works again.
 - Failed multiplayer bookmark saves clean up temporary files and redundant backups.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.

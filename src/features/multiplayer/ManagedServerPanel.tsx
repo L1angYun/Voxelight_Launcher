@@ -606,9 +606,12 @@ export function ManagedServerPanel({
                   {t("multiplayer:autoScroll")}
                 </label>
               </header>
+              {current.consoleSaveFailed && (
+                <Notice tone="warning" live="off">{t("multiplayer:consoleSaveFailed")}</Notice>
+              )}
               {alive ? (
                 <div className="vx-well vx-managed-log" role="log" tabIndex={0} data-focus-mode="inset" aria-label={t("multiplayer:consoleLog")}>
-                  {logs.map((log, index) => (
+                  {logs.map((log, index) => current.consoleSaveFailed && log.stream === "launcher" && log.message === "consoleSaveFailed" ? null : (
                     <div className={log.stream === "stderr" ? "stderr" : log.stream === "command" ? "command" : ""} key={`${log.timestamp}-${index}`}>
                       <time dateTime={log.timestamp}>{formatDate(log.timestamp, i18n.language, { dateStyle: undefined, timeStyle: "medium", timeZone: "UTC" })}</time>{" "}
                       {log.stream === "launcher" && log.message === "consoleSaveFailed"
