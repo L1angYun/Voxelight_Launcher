@@ -1665,3 +1665,28 @@ fn a_connection_freed_during_a_pause_waits_for_the_resume() {
         control.finish(&task, None);
     });
 }
+
+#[test]
+fn aurora_expired_launch_cannot_be_claimed() {
+    let control = DownloadControl::default();
+    let id = control.reserve_launch("Aurora", None).unwrap();
+    control.scheduler.lock().unwrap().live.get_mut(&id).unwrap().claim_deadline = Some(Instant::now());
+    assert_eq!(control.claim_launch(&id, "Aurora", None).unwrap_err(), CANCELLED);
+    assert!(control.is_idle());
+}
+
+#[test]
+fn aurora_expiration_keeps_claimed_launches_and_unrelated_tasks() {
+    let control = DownloadControl::default();
+    let abandoned = control.reserve_launch("Aurora", None).unwrap();
+    let claimed = control.reserve_launch("Aurora2", None).unwrap();
+    control.claim_launch(&claimed, "Aurora2", None).unwrap();
+    let other = control.enqueue("install", "1.21", "Aurora").unwrap();
+    control.expire_launch_reservations(Instant::now() + Duration::from_secs(180));
+    assert_eq!(job(&control, &abandoned).status, "cancelled");
+    assert_eq!(job(&control, &claimed).status, "queued");
+    assert_eq!(job(&control, &other).status, "queued");
+    control.cancel(&claimed);
+    control.cancel(&other);
+    assert!(control.is_idle());
+}
