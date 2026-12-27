@@ -112,6 +112,7 @@
   "settingsWhileRunning": "이 설정을 변경하려면 서버를 먼저 중지하세요.",
   "console": "콘솔",
   "consoleEmpty": "서버를 시작하면 콘솔이 표시됩니다.",
+  "consoleSaveFailed": "일부 콘솔 메시지를 저장하지 못했습니다.",
   "consoleLog": "서버 콘솔 로그",
   "autoScroll": "자동 스크롤",
   "consoleCommand": "콘솔 명령어",

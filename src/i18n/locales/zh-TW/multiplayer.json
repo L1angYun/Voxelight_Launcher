@@ -112,6 +112,7 @@
   "settingsWhileRunning": "停止伺服器後才能修改這些設定。",
   "console": "主控台",
   "consoleEmpty": "啟動伺服器後顯示主控台。",
+  "consoleSaveFailed": "部分主控台訊息無法儲存。",
   "consoleLog": "伺服器主控台日誌",
   "autoScroll": "自動捲動",
   "consoleCommand": "伺服器主控台指令",

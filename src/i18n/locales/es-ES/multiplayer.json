@@ -113,6 +113,7 @@
   "settingsWhileRunning": "Detén el servidor antes de cambiar estos ajustes.",
   "console": "Consola",
   "consoleEmpty": "Inicia el servidor para ver su consola.",
+  "consoleSaveFailed": "No se pudieron guardar algunos mensajes de la consola.",
   "consoleLog": "Registro de la consola del servidor",
   "autoScroll": "Desplazamiento automático",
   "consoleCommand": "Comando de consola",

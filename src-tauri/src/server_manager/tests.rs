@@ -1974,6 +1974,27 @@ fn aurora_verification_read_error_cancels_the_settings_intent() {
     fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn aurora_console_warns_once_per_failed_write_period() {
+    let dir = fixture_directory();
+    let registry = ServerRegistry::default();
+    let path = dir.join("launcher-console.jsonl");
+    for expected in 1..=2 {
+        fs::create_dir(&path).unwrap();
+        for _ in 0..3 {
+            registry.log("Aurora", &dir, "stdout", "live", &None);
+        }
+        fs::remove_dir(&path).unwrap();
+        registry.log("Aurora", &dir, "stdout", "saved", &None);
+        fs::remove_file(&path).unwrap();
+        let logs = registry.logs.lock().unwrap();
+        let rows = &logs["Aurora"];
+        assert_eq!(rows.iter().filter(|row| row.stream == "launcher").count(), expected);
+        assert_eq!(rows.iter().filter(|row| row.message == "live").count(), 3 * expected);
+    }
+    cleanup(&dir);
+}
+
 #[cfg(windows)]
 #[test]
 fn aurora_server_stays_busy_until_final_console_publication() {

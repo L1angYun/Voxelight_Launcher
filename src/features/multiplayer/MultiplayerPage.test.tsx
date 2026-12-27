@@ -984,6 +984,20 @@ describe("multiplayer", () => {
     expect(commandMock.mock.calls.filter(([name]) => name === "read_managed_server_logs")).toHaveLength(2);
   });
 
+  it("shows Aurora console save warnings in the selected language", async () => {
+    managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
+    await render();
+    await click("Managed servers");
+    vi.useFakeTimers();
+    try {
+      await act(async () => listeners.get("launcher://server-log")?.({ serverId: managed.id, timestamp: "2026-01-01T00:00:01Z", stream: "launcher", message: "consoleSaveFailed" }));
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(container.textContent).toContain("Some console messages could not be saved.");
+  });
+
   it("preserves managed stop, console commands and live logs", async () => {
     managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
     await render();

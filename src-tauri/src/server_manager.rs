@@ -262,7 +262,8 @@ pub struct ServerRegistry {
     logs: Mutex<HashMap<String, VecDeque<ServerLog>>>,
     /// The stdout and stderr pumps both write the console file: one rotates
     /// and appends at a time, or a second rotation replaces the full archive.
-    console_file: Mutex<()>,
+    /// Track servers whose last write failed so each outage warns once.
+    console_file: Mutex<std::collections::HashSet<String>>,
     // Listing is synchronous and may finish an interrupted save.
     settings_io: Mutex<()>,
     operation: tokio::sync::Mutex<()>,
@@ -400,16 +401,10 @@ impl ServerRegistry {
             stream: stream.into(),
             message: redact_console_line(text, truncated),
         };
-        if let Ok(mut logs) = self.logs.lock() {
-            let ring = logs.entry(id.into()).or_default();
-            ring.push_back(event.clone());
-            while ring.len() > 500 {
-                ring.pop_front();
-            }
-        }
-        if let Ok(path) = safe_join(dir, "launcher-console.jsonl") {
-            let _file = self.console_file.lock().unwrap_or_else(|error| error.into_inner());
+        let warn = {
+            let mut failed = self.console_file.lock().unwrap_or_else(|error| error.into_inner());
             let result = (|| -> Result<(), String> {
+                let path = safe_join(dir, "launcher-console.jsonl")?;
                 if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > LOG_LIMIT) {
                     let previous = safe_join(dir, "launcher-console.previous.jsonl")?;
                     fs::rename(&path, previous).map_err(|_| "无法轮换服务端日志")?;
@@ -423,7 +418,31 @@ impl ServerRegistry {
                 writeln!(file, "{encoded}").map_err(|_| "无法写入服务端日志")?;
                 Ok(())
             })();
-            let _ = result;
+            if result.is_err() {
+                failed.insert(id.to_owned())
+            } else {
+                failed.remove(id);
+                false
+            }
+        };
+        self.publish_log(event, app);
+        if warn {
+            self.publish_log(ServerLog {
+                server_id: id.into(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                stream: "launcher".into(),
+                message: "consoleSaveFailed".into(),
+            }, app);
+        }
+    }
+
+    fn publish_log(&self, event: ServerLog, app: &Option<AppHandle>) {
+        if let Ok(mut logs) = self.logs.lock() {
+            let ring = logs.entry(event.server_id.clone()).or_default();
+            ring.push_back(event.clone());
+            while ring.len() > 500 {
+                ring.pop_front();
+            }
         }
         if let Some(app) = app {
             let _ = app.emit("launcher://server-log", &event);

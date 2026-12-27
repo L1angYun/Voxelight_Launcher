@@ -112,6 +112,7 @@
   "settingsWhileRunning": "これらの設定を変更する前にサーバーを停止してください。",
   "console": "コンソール",
   "consoleEmpty": "サーバーを起動するとコンソールが表示されます。",
+  "consoleSaveFailed": "コンソールの一部のメッセージを保存できませんでした。",
   "consoleLog": "サーバーコンソールログ",
   "autoScroll": "自動スクロール",
   "consoleCommand": "コンソールコマンド",

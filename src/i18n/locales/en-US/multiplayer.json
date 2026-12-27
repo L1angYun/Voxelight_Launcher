@@ -113,6 +113,7 @@
   "settingsWhileRunning": "Stop the server before changing these settings.",
   "console": "Console",
   "consoleEmpty": "Start the server to see its console.",
+  "consoleSaveFailed": "Some console messages could not be saved.",
   "consoleLog": "Server console log",
   "autoScroll": "Auto-scroll",
   "consoleCommand": "Console command",
