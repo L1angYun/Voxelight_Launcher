@@ -139,14 +139,18 @@ async fn prepare_client_alias(
     let staged = folder.join(format!(".launcher-{}.part", uuid::Uuid::new_v4()));
     let mut part = crate::download_io::DownloadPart::create(staged.clone()).map_err(|e| e.to_string())?;
     let mut source = tokio::fs::File::open(&client.path).await.map_err(|e| e.to_string())?;
-    tokio::io::copy(&mut source, part.file()).await.map_err(|e| e.to_string())?;
+    crate::download_io::copy_controlled(&state.control, &mut source, part.file()).await?;
     part.file().flush().await.map_err(|e| e.to_string())?;
     if !file_valid(&Download { path: staged.clone(), ..client.clone() }).await? {
         return Err("SHA-1 或文件大小校验失败".into());
     }
     let key = owned_profile_key(&alias.path);
+    let checkpoint = state.control.blocking_checkpoint();
     let hash = tokio::task::spawn_blocking(move || {
-        let hash = sha256(&staged)?;
+        let hash = crate::storage::sha256_controlled(&staged, &checkpoint)?;
+        crate::test_points::at(&alias.path, "client-ready");
+        // Once the first rename starts, finish publication and ownership together.
+        checkpoint()?;
         if private {
             part.publish(&alias.path).map_err(|e| e.to_string())?;
         } else if !exists {

@@ -6073,3 +6073,28 @@ fn u0266_a_rejected_strict_mirror_is_recorded_once() {
     let loop_end = body[attempts..].find("\n        }\n").map(|end| attempts + end).unwrap();
     assert!(record > loop_end, "after the candidate's tries, not inside them");
 }
+
+#[test]
+fn aurora_cancelled_client_copy_never_publishes_or_claims_the_jar() {
+    let holder = crate::staging::StagingDirectory::create(source_test_directory("Aurora")).unwrap();
+    let state = source_test_state(holder.path());
+    let root = holder.path().join("game");
+    let bytes = b"client";
+    let client = Download {
+        path: holder.path().join("client.jar"), url: String::new(),
+        sha1: format!("{:x}", Sha1::digest(bytes)), size: Some(bytes.len() as u64),
+    };
+    fs::write(&client.path, bytes).unwrap();
+    let state = std::sync::Arc::new(state);
+    let task = state.control.begin("install", "Aurora", "Aurora").unwrap();
+    let cancel = state.clone();
+    crate::test_points::hook(&root.join("versions/Aurora/Aurora.jar"), "client-ready", move || {
+        cancel.control.cancel(&task);
+    });
+    let result = tokio::runtime::Runtime::new().unwrap().block_on(
+        prepare_client_alias(&state, &root, "Aurora", &client),
+    );
+    assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+    assert!(!root.join("versions/Aurora/Aurora.jar").exists());
+    assert!(state.snapshot().unwrap().owned_profiles.is_empty());
+}

@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Cancelling a Minecraft installation during the final client file copy now stops it before the new file goes live.
 - Imported packs stay visible in the Library when another instance still refers to a missing loader folder with the same name.
 - If the launcher closes while replacing Java, it restores the previous runtime on the next start when the replacement is missing.
 - Reinstalling OptiFine keeps the files other instances need, even if the installer produces different files for the same edition.

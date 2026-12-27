@@ -11,6 +11,23 @@ pub(crate) async fn cancellable<F: Future>(
     }
 }
 
+pub(crate) async fn copy_controlled(
+    control: &DownloadControl,
+    source: &mut tokio::fs::File,
+    target: &mut tokio::fs::File,
+) -> Result<(), String> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut buffer = vec![0; 128 * 1024];
+    loop {
+        control.checkpoint().await?;
+        let n = source.read(&mut buffer).await.map_err(|e| e.to_string())?;
+        if n == 0 {
+            return Ok(());
+        }
+        target.write_all(&buffer[..n]).await.map_err(|e| e.to_string())?;
+    }
+}
+
 /// Owns exactly the temporary file this attempt created, including when a
 /// fail-fast batch drops a future without polling its error-handling code.
 pub(crate) struct DownloadPart {
