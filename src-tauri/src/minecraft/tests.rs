@@ -1108,7 +1108,7 @@ fn c2_every_install_entry_checks_the_root_but_launch_does_not() {
     assert!(checked < install.find("install_with_config(").unwrap());
     let launch = body("async fn launch_prepared(");
     assert!(!launch.contains("require_install_root_stopped"), "a second instance may still launch");
-    let (_, record) = launch.split_once("let (game, mut child) = crate::processes::record_game(").unwrap();
+    let (_, record) = launch.split_once("let (game, child) = crate::processes::record_game(").unwrap();
     let (inputs, after) = record.split_once(").await").unwrap();
     assert!(inputs.contains("&game_dir, &root,"), "launch records its library root");
     assert!(after.contains("crate::processes::register(&app, &state, game, owner);"),
