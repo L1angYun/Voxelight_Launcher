@@ -2026,10 +2026,12 @@ fn aurora_server_is_invisible_until_all_initial_files_are_ready() {
     value.settings.port = 25570;
     let dir = server_directory(&state, &value.id).unwrap();
     let target = dir.clone();
+    let (seen, observed) = std::sync::mpsc::channel();
     crate::test_points::hook(&root, "server-definition", move || {
-        assert!(!target.exists(), "a partial server was published");
+        seen.send(target.exists()).unwrap();
     });
     let pending = prepare_server(&state, &value).unwrap();
+    assert!(!observed.try_recv().expect("missing server-definition hook"), "a partial server was published");
     assert_eq!(pending.path(), dir);
     assert!(properties(&dir).unwrap().contains("server-port=25570"));
     assert!(fs::read_to_string(dir.join("eula.txt")).unwrap().contains("eula=false"));
