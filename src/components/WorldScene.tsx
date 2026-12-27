@@ -1368,7 +1368,9 @@ export function WorldScene(props: WorldSceneProps) {
         const readyForT0 = (current.current.homeCommitted !== false) && hostLaidOut() && introCanContinue();
         if (readyForT0) {
           introConsumed = true;
-          beginIntroTimeline(now, "cold");
+          // The first rAF timestamp can predate renderer startup by seconds.
+          // Start the wall-clock deadline when we can actually draw the shot.
+          beginIntroTimeline(drawAt, "cold");
         }
       }
       if (introPending || introT0 !== null || introTail) {

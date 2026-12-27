@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
 - When a model declines an image, Lumen offers to send just the text even if the service returned several answers out of order.
 - Lumen waits to apply late replies while the launcher closes or hands off an update. If you stay in the launcher, the conversation resumes.

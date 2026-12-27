@@ -330,6 +330,21 @@ it("keeps the warm probe on through the hold after a long main-thread stall", as
   expect(scene().dataset.worldStartupWarm).toBe("on");
 });
 
+it("gives Aurora the full intro deadline when the first frame timestamp predates startup", async () => {
+  await render();
+  await react.act(async () => {
+    const timestamp = now;
+    // The browser timestamps the frame before the startup work that
+    // runs ahead of this callback. The wordmark has not been drawn yet.
+    now += 1500;
+    for (const [id, callback] of [...frames]) if (frames.delete(id)) callback(timestamp);
+  });
+  const samples = await advanceFinish(950);
+  expect(samples.at(-1)?.phase).toBe("hold");
+  expect(samples.at(-1)?.stage).toBe("word");
+  expect(samples.at(-1)?.lit).toBe(125);
+});
+
 it("starts a compressed finish at the 2400 ms deadline and ends it without another animation frame", async () => {
   await render();
   await frame(0);
