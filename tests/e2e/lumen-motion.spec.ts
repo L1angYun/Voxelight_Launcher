@@ -73,10 +73,12 @@ async function sample(page: Page, act: string, probe: string, ms: number): Promi
   return page.evaluate(([act, probe, ms]) => new Promise<Sample[]>((resolve) => {
     const read = new Function(`return (${probe})`) as () => Omit<Sample, "t">;
     const frames: Sample[] = [];
-    const from = performance.now();
+    // CSS transitions use the frame timestamp. A delayed callback can
+    // otherwise report several distinct painted frames almost together.
+    const from = Number(document.timeline.currentTime ?? performance.now());
     new Function(act as string)();
-    const tick = () => {
-      const t = performance.now() - from;
+    const tick = (timestamp: number) => {
+      const t = timestamp - from;
       frames.push({ t, ...read() } as Sample);
       if (t < Number(ms)) requestAnimationFrame(tick);
       else resolve(frames);
@@ -97,7 +99,7 @@ async function ask(page: Page, text: string) {
   await field.press("Enter");
 }
 
-test("Lumen's glass keeps its frost while the window fades in and out", async ({ page }) => {
+test("Aurora checks that Lumen's glass keeps its frost while the window fades in and out", async ({ page }) => {
   await start(page);
   // Opacity on an ancestor cuts a backdrop filter off from the page behind it.
   const probe = `(() => {
@@ -108,8 +110,14 @@ test("Lumen's glass keeps its frost while the window fades in and out", async ({
     return { own: Number(getComputedStyle(surface).opacity), around };
   })()`;
   const key = `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "K", code: "KeyK", ctrlKey: true, shiftKey: true, bubbles: true }))`;
+  // Sample the same CSS transitions at quarter speed. A busy compositor
+  // can otherwise present only two frames before the closing sheet is gone.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Animation.enable");
+  const rate = 0.25;
+  await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
   for (const [name, act] of [["open", key], ["close", press("Close dialog")]] as const) {
-    const frames = (await sample(page, act, probe, 500)).filter((frame) => frame.own >= 0);
+    const frames = (await sample(page, act, probe, 500 / rate)).filter((frame) => frame.own >= 0);
     expect(frames.length, name).toBeGreaterThan(2);
     expect(Math.min(...frames.map((frame) => frame.around)), `${name}: opacity around the glass`).toBe(1);
     expect(frames.some((frame) => frame.own > 0.02 && frame.own < 0.98), `${name}: the glass itself fades`).toBe(true);
@@ -228,7 +236,7 @@ function glides(frames: Sample[], key: string, full: number, name: string) {
   expect(after.t - before.t, `${name} takes its time`).toBeGreaterThan(80);
 }
 
-test("Lumen's approval card opens its own space and keeps the latest message in view", async ({ page }) => {
+test("Aurora checks that Lumen's approval card opens its own space and keeps the latest message in view", async ({ page }) => {
   await start(page);
   await page.evaluate(async () => {
     const { invoke } = (window as unknown as {
