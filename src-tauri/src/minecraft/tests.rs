@@ -14,7 +14,7 @@ use crate::{
     quick_play::{append_direct_connect, server_parts},
     sources::{BMCLAPI_HOST, BMCLAPI_ORIGIN, MAX_MANIFEST_BYTES, METADATA_TOO_LARGE, download_url_candidates, mapped_bmclapi_url, parse_json, parse_manifest, validate_manifest, validate_mirror_file_redirect},
     storage::{VERSION_PROFILE_BYTES, process_path_text},
-    verified_downloads::{candidate_label, download_once, ensure_download_with_control, ensure_download_with_source_and_control, ensure_download_with_source_and_control_resolved, part_root_for, strict_loader_download},
+    verified_downloads::{file_valid, candidate_label, download_once, ensure_download_with_control, ensure_download_with_source_and_control, ensure_download_with_source_and_control_resolved, part_root_for, strict_loader_download},
     version_profiles::{is_official_id_in_allowed_manifests, move_profile_to_vacant_path, official_metadata, official_metadata_at_paths_with_prefetched, official_metadata_with_resolver, resolve_local_chain, resolve_local_metadata, resolve_metadata_with_source},
 };
 use sha1::Sha1;
@@ -6096,5 +6096,30 @@ fn aurora_cancelled_client_copy_never_publishes_or_claims_the_jar() {
     );
     assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
     assert!(!root.join("versions/Aurora/Aurora.jar").exists());
+    assert!(state.snapshot().unwrap().owned_profiles.is_empty());
+}
+
+#[test]
+fn aurora_cancel_during_private_client_reuse_stops_after_one_chunk() {
+    let holder = crate::staging::StagingDirectory::create(source_test_directory("Aurora")).unwrap();
+    let state = std::sync::Arc::new(source_test_state(holder.path()));
+    let root = holder.path().join("game");
+    let private = client_jar_path(&root, "Aurora", true).unwrap();
+    fs::create_dir_all(private.parent().unwrap()).unwrap();
+    fs::write(client_jar_path(&root, "Aurora", false).unwrap(), b"custom").unwrap();
+    let bytes = vec![7u8; 384 * 1024];
+    fs::write(&private, &bytes).unwrap();
+    let client = Download {
+        path: holder.path().join("client.jar"), url: String::new(),
+        sha1: format!("{:x}", Sha1::digest(&bytes)), size: Some(bytes.len() as u64),
+    };
+    let task = state.control.begin("install", "Aurora", "Aurora").unwrap();
+    let cancel = state.clone();
+    crate::test_points::hook(&private, "sha1-chunk", move || cancel.control.cancel(&task));
+    crate::test_points::hook(&private, "sha1-chunk", || panic!("read another client chunk after cancel"));
+    let result = tokio::runtime::Runtime::new().unwrap().block_on(
+        prepare_client_alias(&state, &root, "Aurora", &client),
+    );
+    assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
     assert!(state.snapshot().unwrap().owned_profiles.is_empty());
 }
