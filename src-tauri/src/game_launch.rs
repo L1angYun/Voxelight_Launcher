@@ -982,7 +982,7 @@ pub(crate) async fn launch_prepared(
             );
             let launch_time = chrono::Utc::now();
             let started = std::time::Instant::now();
-            let starting = state.admit_file_write()?;
+            let starting = Arc::new(state.admit_file_write()?);
             #[cfg(windows)]
             let pending = crate::processes::spawn_reservation::reserve(
                 &crate::storage::safe_join(&state.data_dir, "running-games")?, &game_id,
@@ -1061,6 +1061,7 @@ pub(crate) async fn launch_prepared(
     let registered = {
         let (app, state, game_id) = (app.clone(), state.clone(), game_id.clone());
         let (id, instance, game_dir) = (id.clone(), instance.cloned(), game_dir.clone());
+        let admission = starting.clone();
         let patch_info = patch.as_ref().map(|value| value.info.clone());
         let java_version = java.version.clone();
         register_off_thread(async move {
@@ -1075,7 +1076,7 @@ pub(crate) async fn launch_prepared(
                 return Err("Java 进程未提供 PID".into());
             };
             let (game, child) = crate::processes::record_game(
-                Some(&app), &state, &game_id, child, pid, &id, instance.as_ref(), &game_dir, &root,
+                Some(&app), &state, &admission, &game_id, child, pid, &id, instance.as_ref(), &game_dir, &root,
                 patch_info, files, launch_time,
             ).await.inspect_err(|_| launch_scratch.finished())?;
             // Let the game take the foreground while the launcher is in front, and

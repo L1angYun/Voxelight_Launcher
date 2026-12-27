@@ -451,7 +451,7 @@ fn repeated_shared_launch_does_not_move_the_first_sessions_boundary() {
     let mut other = RunningGame::new("g", 1, "other", Some("other".into()), &resolved, &fixture.game);
     for seconds in [30, 10] {
         other.started_at = at(seconds).to_rfc3339();
-        save_launch_history(&fixture.state, &other, LaunchFiles::default()).unwrap();
+        save_launch_history(&fixture.state, &fixture.state.admit_file_write().unwrap(), &other, LaunchFiles::default()).unwrap();
     }
     // Reopen the saved session history as a later diagnosis would.
     let profile = fixture.state.data_dir.clone();
@@ -486,7 +486,7 @@ fn first_launch_after_upgrade_preserves_a_known_shared_boundary() {
     }).unwrap();
     assert!(fixture.read().unwrap().path.is_none());
     let other = RunningGame::new("g", 1, "other", Some("other".into()), &fixture.game, &fixture.game);
-    save_launch_history(&fixture.state, &other, LaunchFiles::default()).unwrap();
+    save_launch_history(&fixture.state, &fixture.state.admit_file_write().unwrap(), &other, LaunchFiles::default()).unwrap();
     let log = fixture.read().unwrap();
     fixture.cleanup();
     assert!(log.path.is_none());
@@ -555,7 +555,7 @@ fn h1_report_inventory_handles_both_rounding_directions() {
     game.started_at = chrono::Utc.timestamp_millis_opt(1_700_000_001_400).unwrap().to_rfc3339();
     let start = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
     let files = LaunchFiles::capture(&fixture.game, start.into());
-    save_launch_history(&fixture.state, &game, files).unwrap();
+    save_launch_history(&fixture.state, &fixture.state.admit_file_write().unwrap(), &game, files).unwrap();
     let diagnose = || diagnose_instance_inner(&fixture.state, "1.21.1".into(), None).unwrap().excerpt;
     let before = diagnose();
     write("current.txt", 1_700_000_001);
@@ -581,7 +581,7 @@ fn follow_same_stamp_rewrite_with_long_common_suffix_is_current() {
     write(&latest, "old log");
     write(&report, "old report");
     let files = LaunchFiles::capture(&fixture.game, start.into());
-    save_launch_history(&fixture.state, &game, files).unwrap();
+    save_launch_history(&fixture.state, &fixture.state.admit_file_write().unwrap(), &game, files).unwrap();
     write(&latest, "new log");
     write(&report, "new report");
     let log = fixture.read().unwrap();
@@ -598,7 +598,7 @@ fn aurora_appended_log_starts_with_the_current_launch() {
     let game = RunningGame::new("g", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
     let start = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
     let files = LaunchFiles::capture(&fixture.game, start.into());
-    save_launch_history(&fixture.state, &game, files).unwrap();
+    save_launch_history(&fixture.state, &fixture.state.admit_file_write().unwrap(), &game, files).unwrap();
     let log = fixture.game.join("logs/latest.log");
     let current = "GLFW error 65542: OpenGL unavailable";
     std::fs::write(&log, format!("{old}{current}")).unwrap();
@@ -620,7 +620,7 @@ fn h1_rapid_fallback_ignores_unchanged_latest_log() {
     let game = RunningGame::new("g", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
     let start = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().unwrap();
     let files = LaunchFiles::capture(&fixture.game, start.into());
-    save_launch_history(&fixture.state, &game, files).unwrap();
+    save_launch_history(&fixture.state, &fixture.state.admit_file_write().unwrap(), &game, files).unwrap();
     let stale = fixture.read().unwrap();
     fixture.state.update(|data| {
         let files = data.session_files.get_mut("pack").unwrap().before.as_mut().unwrap();
@@ -643,7 +643,7 @@ fn original_fallback_does_not_present_the_previous_patched_log_as_its_own() {
         .set_modified((chrono::Utc::now() - chrono::Duration::seconds(30)).into()).unwrap();
     assert_eq!(fixture.read().unwrap().lines[0].message, PATCH_LINE);
     let original = RunningGame::new("g", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
-    save_launch_history(&fixture.state, &original, LaunchFiles::default()).unwrap();
+    save_launch_history(&fixture.state, &fixture.state.admit_file_write().unwrap(), &original, LaunchFiles::default()).unwrap();
     let stale = fixture.read().unwrap();
     std::fs::write(&path, "original launch").unwrap();
     let current = fixture.read().unwrap();
@@ -1159,7 +1159,7 @@ fn recording_a_patched_game_logs_once_and_supplies_the_saved_diagnostics() {
         let patch = PatchedLwjgl { version: "3.3.3".into(), sha256: PATCH_HASH.into() };
         let id = uuid::Uuid::new_v4().to_string();
         let (game, mut child) = record_game(
-            None, &fixture.state, &id, child, pid, "1.21.1", Some(&instance), &fixture.game, &fixture.game,
+            None, &fixture.state, &fixture.state.admit_file_write().unwrap(), &id, child, pid, "1.21.1", Some(&instance), &fixture.game, &fixture.game,
             Some(patch.clone()), LaunchFiles::default(), chrono::Utc::now(),
         ).await.unwrap();
         child.kill().await.unwrap();
@@ -1210,7 +1210,7 @@ fn recovered_game_guards_directories_and_credits_one_session() {
         let pid = child.id().unwrap();
         let id = uuid::Uuid::new_v4().to_string();
         let (game, mut child) = record_game(
-            None, &state, &id, child, pid, "pack", Some(&instance), &directory, &root,
+            None, &state, &state.admit_file_write().unwrap(), &id, child, pid, "pack", Some(&instance), &directory, &root,
             Some(PatchedLwjgl { version: "3.3.3".into(), sha256: PATCH_HASH.into() }),
             LaunchFiles::default(), chrono::Utc::now(),
         ).await.unwrap();
@@ -1522,7 +1522,7 @@ fn follow_game_record_failure_stops_child_without_publishing_tagged_logs() {
             let pid = child.id().unwrap();
             let created = crate::process_output::scratch_owner::child_creation_time(&child).unwrap();
             let id = uuid::Uuid::new_v4().to_string();
-            let error = record_game(None, &state, &id, child, pid, "pack", None, data, data, Some(patch),
+            let error = record_game(None, &state, &state.admit_file_write().unwrap(), &id, child, pid, "pack", None, data, data, Some(patch),
                 LaunchFiles::default(), chrono::Utc::now()).await.err().unwrap();
             assert_eq!(crate::errors::expected(error).code, "launch.gameRecordFailed");
             assert!(crate::game_process::GameProcess::recover(pid, created).unwrap().is_none());
@@ -2516,4 +2516,20 @@ fn aurora_delayed_playtime_skips_a_recreated_instance() {
     let saved = state.snapshot().unwrap();
     assert_eq!(saved.instances[0].total_play_time, 0);
     assert!(saved.instances[0].play_days.is_empty());
+}
+
+#[test]
+fn aurora_admitted_launch_can_save_while_closing() {
+    let fixture = patched_session(None);
+    let state = &fixture.state;
+    let starting = state.admit_file_write().unwrap();
+    let game = RunningGame::new("Aurora", 1, "1.21.1", Some("pack".into()), &fixture.game, &fixture.game);
+    state.set_closing(true);
+    assert!(state.admit_file_write().is_err());
+    assert!(state.update(|_| Ok(())).is_err());
+    save_launch_history(state, &starting, &game, LaunchFiles::default()).unwrap();
+    drop(starting);
+    assert!(state.wait_for_save());
+    assert_eq!(state.snapshot().unwrap().instances[0].last_played.as_ref(), Some(&game.started_at));
+    fixture.cleanup();
 }

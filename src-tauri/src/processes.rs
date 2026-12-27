@@ -132,10 +132,12 @@ fn write_game_record(target: &Path, record: &GameRecord) -> io::Result<()> {
     Ok(())
 }
 
-fn save_launch_history(state: &LauncherState, game: &RunningGame, files: LaunchFiles) -> Result<(), String> {
+fn save_launch_history(
+    state: &LauncherState, admission: &crate::state::FileWrite, game: &RunningGame, files: LaunchFiles,
+) -> Result<(), String> {
     let directory = crate::storage::display_profile_path(Path::new(&game.game_directory));
     let started = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().map_err(|e| e.to_string())?;
-    state.update(|data| {
+    state.update_admitted(admission, |data| {
         let id = game.instance_id.as_deref();
         // The launch path may resolve a junction in the configured directory.
         let configured = data.instances.iter().find(|row| Some(row.id.as_str()) == id)
@@ -176,6 +178,7 @@ fn save_launch_history(state: &LauncherState, game: &RunningGame, files: LaunchF
 pub(crate) async fn record_game(
     app: Option<&AppHandle>,
     state: &LauncherState,
+    admission: &crate::state::FileWrite,
     game_id: &str,
     child: tokio::process::Child,
     pid: u32,
@@ -206,7 +209,7 @@ pub(crate) async fn record_game(
     if let Some(build) = &game.patched_lwjgl {
         crate::launcher_log::log_optional(app, state, Some(game_id), "info", build.disclosure());
     }
-    if let Err(error) = save_launch_history(state, &game, files) {
+    if let Err(error) = save_launch_history(state, admission, &game, files) {
         crate::launcher_log::log_optional(app, state, Some(game_id), "warn", format!("游戏已启动，但最近游玩时间保存失败：{error}"));
     }
     Ok((game, child))

@@ -30,6 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Listing or stopping games stays responsive while Voxelight saves another game's playtime.
 - Pausing or cancelling a server import now interrupts large file copies and checks. You can also edit other servers during the import.
 - Recreating an instance under the same name no longer gives it playtime from an earlier launch that was waiting to be saved.
+- Closing Voxelight just after Minecraft starts now lets the launcher finish saving recent activity and log details.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
 - When a model declines an image, Lumen offers to send just the text even if the service returned several answers out of order.
