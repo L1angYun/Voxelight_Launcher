@@ -717,6 +717,17 @@
     "approvalAllow": "Allow",
     "approvalRunAllowed": "Run selected",
     "approvalDenyAll": "Deny all",
+    "images": {
+      "name": "Image {{number}}",
+      "view": "View image {{number}}",
+      "remove": "Remove image {{number}}",
+      "textOnly": "Send text only",
+      "format": "Paste a PNG, JPEG, WebP or GIF.",
+      "size": "Use an image up to 20 MB and 64 megapixels.",
+      "count": "You can add up to 4 images.",
+      "read": "Couldn’t read this image. Try another one.",
+      "preparing": "Preparing images…"
+    },
     "inputLabel": "Message for Lumen",
     "inputPlaceholder": "Ask Lumen about instances, crash logs, mods, downloads, or servers…",
     "inputUnconfiguredPlaceholder": "Set up Lumen in Settings → Lumen & MCP first…",

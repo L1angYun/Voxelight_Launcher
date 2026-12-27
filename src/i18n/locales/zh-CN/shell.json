@@ -714,6 +714,17 @@
     "approvalAllow": "允许",
     "approvalRunAllowed": "执行已允许项",
     "approvalDenyAll": "全部拒绝",
+    "images": {
+      "name": "图片 {{number}}",
+      "view": "查看图片 {{number}}",
+      "remove": "移除图片 {{number}}",
+      "textOnly": "仅发送文字",
+      "format": "请粘贴 PNG、JPEG、WebP 或 GIF 图片。",
+      "size": "图片不能超过 20 MB 或 6400 万像素。",
+      "count": "每条消息最多添加 4 张图片。",
+      "read": "无法读取这张图片，请换一张。",
+      "preparing": "正在处理图片…"
+    },
     "inputLabel": "发给 Lumen 的消息",
     "inputPlaceholder": "向 Lumen 询问实例、崩溃日志、模组、下载或服务端…",
     "inputUnconfiguredPlaceholder": "请先在“设置 → Lumen 与 MCP”中设置服务商和模型…",

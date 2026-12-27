@@ -57,9 +57,12 @@ import { useSentMessage } from "./useSentMessage";
 import { CUSTOM_PRESET, presetFor } from "../settings/assistantPresets";
 import { useFinalInk, type InkHandoff } from "./streamInk";
 import { createLiveAnswer, LiveAnswer } from "./LiveAnswer";
+import { ImageStrip, type Preview } from "./ImageStrip";
+import { useImageDraft, type DraftImage } from "./useImageDraft";
 import "./assistant.css";
 
 interface TranscriptEntry extends ChatMessage {
+  images?: DraftImage[];
   id: string;
   traces?: ToolTraceItem[];
   steps?: ReasoningView[];
@@ -107,7 +110,7 @@ interface RepairOffer {
 
 /** An explicit Auto retry changes this conversation only. */
 type Retryable =
-  | { kind: "prompt"; prompt: string; useAuto?: boolean; suggested?: boolean }
+  | { kind: "prompt"; prompt: string; images?: DraftImage[]; entryId: string; useAuto?: boolean; suggested?: boolean }
   | { kind: "wake"; prompt: string; crashName?: string; crashInstance?: string; useAuto?: boolean }
   | { kind: "retry"; request: AssistantAnswerRetry };
 type TurnAction = Retryable | { kind: "resume"; request: AssistantTurnResume };
@@ -297,6 +300,16 @@ export function AssistantDialog(props: AssistantDialogProps) {
   const { t } = useTranslation();
   const { open, onOpenChange } = props;
   const deck = useConversations(open, props.wakeRequest);
+  const [preview, setPreview] = useState<Preview>();
+  const [viewing, setViewing] = useState(false);
+  const view = useCallback((image: Preview) => { setPreview(image); setViewing(true); }, []);
+  useEffect(() => { if (!open) setViewing(false); }, [open]);
+  useEffect(() => {
+    if (!preview || viewing) return;
+    // Leave the native dialog in place through its overlay exit.
+    const timer = window.setTimeout(() => setPreview(undefined), MOTION.duration.exit * 1000);
+    return () => window.clearTimeout(timer);
+  }, [preview, viewing]);
   useNotificationClick(id => {
     const match = /^(?:reply|approval)-([1-9]\d*)$/.exec(id);
     if (!match) return;
@@ -314,7 +327,7 @@ export function AssistantDialog(props: AssistantDialogProps) {
   const [profileSlot, setProfileSlot] = useState<HTMLDivElement | null>(null);
   const { maximized, sheetMaximized, dialogRef, toggleMaximized } = useAssistantGlide(open, activeTranscript);
   const flyFrom = useNewConversationFlight(dialogRef, deck.selected, open, maximized);
-  return (
+  return (<>
     <Dialog
       open={open}
       onOpenChange={onOpenChange}
@@ -361,16 +374,21 @@ export function AssistantDialog(props: AssistantDialogProps) {
           return <AssistantConversation key={item.id} {...props}
             open={open && active} wakeRequest={active ? deck.wake : null}
             active={active} visual={visual} direction={deckSwitch.direction} threadId={item.id}
-            report={deck.report} maximized={maximized}
+            onView={view} report={deck.report} maximized={maximized}
             activeTranscript={activeTranscript} profileSlot={profileSlot}
             blockProfileChange={deck.blockProfileChange} />;
         })}
       </div>
     </Dialog>
-  );
+    {preview && <Dialog open={open && viewing} title={preview.label} className="vx-lumen-preview"
+      glide={false} onOpenChange={setViewing}>
+      <img src={preview.url} alt={preview.label} />
+    </Dialog>}
+  </>);
 }
 
 interface ConversationProps extends AssistantDialogProps {
+  onView: (image: Preview) => void;
   active: boolean;
   visual: ConversationVisual;
   direction: 1 | -1;
@@ -388,7 +406,7 @@ const emptyProfiles: ModelProfile[] = [];
 
 function AssistantConversation({
   open, onOpenChange, onConfigure, onMutated, notificationsEnabled, wakeRequest, onConsumeWake, profiles = emptyProfiles,
-  active, visual, direction, threadId, report, maximized, activeTranscript, profileSlot, blockProfileChange,
+  active, visual, direction, threadId, onView, report, maximized, activeTranscript, profileSlot, blockProfileChange,
 }: ConversationProps) {
   const { tier } = useMotionTier();
   const { t, i18n } = useTranslation();
@@ -400,6 +418,7 @@ function AssistantConversation({
   const status = managed ? contextStatus : localStatus;
   const [entries, setEntries] = useState<TranscriptItem[]>([]);
   const [input, setInput] = useState("");
+  const { images, preparing, issue, paste, remove, reset: resetImages } = useImageDraft();
   const [repair, setRepair] = useState<RepairOffer | null>(null);
   const [busy, setBusy] = useState(false);
   const [answerPhase, setAnswerPhase] = useState<"waiting" | "writing" | null>(null);
@@ -842,7 +861,10 @@ function AssistantConversation({
             ? { ...entry, sessionId } : entry);
           setEntries(entriesRef.current);
         }
-        response = await assistantChat({ sessionId, prompt: action.prompt, afterWake, useAuto: action.useAuto }, preview);
+        response = await assistantChat({
+          sessionId, prompt: action.prompt.trim(), images: action.images?.map(image => image.url),
+          afterWake, useAuto: action.useAuto,
+        }, preview);
       }
       // The reply's traces are the record; progress of this turn ends here.
       watch?.reconcile(response);
@@ -865,7 +887,19 @@ function AssistantConversation({
       const beforeTools = [
         "assistant.sessionLimit", "assistant.providerError", "assistant.apiKeyRequired", "assistant.replyTruncated", "assistant.emptyReply", "assistant.textToolCall",
       ].includes(failure.code);
-      if (failure.code === "assistant.unsupportedEffort" && (action.kind === "prompt" || action.kind === "wake") && !action.useAuto) {
+      if (action.kind === "prompt" && action.images?.length && (
+        beforeTools || failure.code === "assistant.imageRefused" || failure.code === "assistant.imageTooLarge"
+        || failure.code === "assistant.invalidSession" || failure.code === "assistant.invalidReplay"
+      )) {
+        // Undo only this optimistic bubble. A committed tool exchange instead
+        // returns a reply with a single-use answer handle via applyResponse.
+        entriesRef.current = entriesRef.current.filter(item => item.id !== action.entryId && item.id !== `wake-${action.entryId}`);
+        setEntries(entriesRef.current);
+        if (failure.code === "assistant.invalidSession" || failure.code === "assistant.invalidReplay"
+          || failure.code === "assistant.sessionLimit") startSession(false, "fresh");
+        resetImages(action.images);
+        if (!action.suggested) setInput(draft => draft ? `${action.prompt}\n\n${draft}` : action.prompt);
+      } else if (failure.code === "assistant.unsupportedEffort" && (action.kind === "prompt" || action.kind === "wake") && !action.useAuto) {
         // Update the switcher without closing the chat that can still use Auto.
         setReadinessTick((tick) => tick + 1);
         // Chat retains its history. A failed wake must reopen as a read-only wake.
@@ -898,17 +932,18 @@ function AssistantConversation({
         }
       }
     }
-  }, [applyResponse, status, switching, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges, watchChildren]);
+  }, [applyResponse, status, switching, startSession, managed, refreshStatus, loadLocalStatus, refreshChanges, watchChildren, resetImages]);
 
-  const sendPrompt = useCallback(async (rawPrompt: string, wake?: LumenWakeRequest) => {
+  const sendPrompt = useCallback(async (rawPrompt: string, wake?: LumenWakeRequest, textOnly = false) => {
     const content = rawPrompt.trim();
-    if (!content || switching || inFlightRef.current) return;
+    const attachments = !wake && !textOnly && images.length ? images : undefined;
+    if ((!content && !attachments) || (!wake && preparing) || switching || inFlightRef.current) return;
     if (lastRequestRef.current?.kind === "retry") startSession(false, "fresh");
     else expireIdleConversation();
     const currentEntries = entriesRef.current;
     const nextUser: TranscriptEntry = {
       id: `user-${Date.now()}-${currentEntries.length}`,
-      role: "user",
+      role: "user", images: attachments,
       // The diagnostic request identifies the instance to the tool, not to the transcript.
       content: wake?.crashInstanceId ? t("shell:assistant.wake.diagnose") : content,
     };
@@ -923,17 +958,23 @@ function AssistantConversation({
     entriesRef.current = nextEntries;
     setEntries(nextEntries);
     // A wake prompt is the launcher's: what the user had typed stays.
-    if (!wake) setInput("");
+    if (!wake) {
+      setInput("");
+      resetImages();
+    }
     toLatest();
     if (wake) {
       // This evidence belongs to one automatic request, never to a retry or another wake.
-      const crash = repairTarget && wake.crashInstanceId === repairTarget.instanceId && !input
+      const crash = repairTarget && wake.crashInstanceId === repairTarget.instanceId && !input && !images.length && !preparing
         ? { target: repairTarget, requestId: wake.id } : undefined;
       await runTurn({ kind: "wake", prompt: content, crashName: wake.crashInstanceId ? wake.instanceName : undefined, crashInstance: wake.crashInstanceId }, crash);
     } else {
-      await runTurn({ kind: "prompt", prompt: content, suggested: Boolean(currentRepair?.draft) });
+      await runTurn({
+        kind: "prompt", prompt: rawPrompt, images: attachments, entryId: nextUser.id,
+        suggested: Boolean(currentRepair?.draft),
+      });
     }
-  }, [runTurn, startSession, switching, expireIdleConversation, captureStar, captureSent, toLatest, repairTarget, currentRepair, input, t]);
+  }, [runTurn, startSession, switching, expireIdleConversation, captureStar, captureSent, toLatest, repairTarget, currentRepair, input, images, preparing, resetImages, t]);
 
   useEffect(() => {
     if (!open || switching || !wakeRequest || handledWakeId.current === wakeRequest.id) return;
@@ -1006,13 +1047,13 @@ function AssistantConversation({
     field.focus();
   }
 
-  function sendMessage() {
+  function sendMessage(textOnly = false) {
     if (!open || !active || busy || pendingApprovals.length > 0 || !status?.ready) return;
     if (currentRepair?.draft && (currentRepair.expires <= Date.now() || afterWakeRef.current?.id !== currentRepair.wakeId)) {
       setRepair(null);
       return;
     }
-    void sendPrompt(message);
+    void sendPrompt(message, undefined, textOnly);
   }
 
   function handleSubmit(event: FormEvent) {
@@ -1195,7 +1236,7 @@ function AssistantConversation({
 
   const titleEntry = entries.find(item => item.role === "user");
   const title = titleEntry?.role === "user" ? Array.from(titleEntry.content.trim().split("\n", 1)[0]).slice(0, 36).join("") : "";
-  const occupied = Boolean(entries.length || input || busy || locked);
+  const occupied = Boolean(entries.length || input || images.length || preparing || busy || locked);
   // Applying a tool result can outlive the last streamed fragment.
   const phase = answerPhase ?? (busy ? "waiting" : null);
   useLayoutEffect(() => {
@@ -1272,6 +1313,7 @@ function AssistantConversation({
             ? t("shell:assistant.roleUser")
             : t("shell:assistant.roleAssistant")}
         </span>
+        {entry.images?.length ? <ImageStrip images={entry.images} onView={onView} /> : null}
         {entry.streamed?.length ? <MessageText entry={entry} /> : null}
         {entry.role === "assistant" && entry.steps?.length ? (
           // A closed conversation takes its reasoning text with it.
@@ -1314,7 +1356,7 @@ function AssistantConversation({
         </div>
       </article>
     ))
-  ), [entries, profiles, t, i18n, status?.provider, currentRepair, busy]);
+  ), [entries, profiles, t, i18n, status?.provider, currentRepair, busy, onView]);
 
   return <>
     {active && profileSlot && switcher && status ? createPortal(
@@ -1437,7 +1479,10 @@ function AssistantConversation({
               <Notice
                 tone="danger"
                 className="vx-assistant-error"
-                actions={(lastRequestRef.current || refreshNeededRef.current || statusFailedRef.current) && (
+                actions={images.length > 0 && requestError && !lastRequestRef.current ? (
+                  <Button size="sm" variant="secondary" disabled={busy || switching || preparing || locked || !ready || !message.trim()}
+                    onClick={() => sendMessage(true)}>{t("shell:assistant.images.textOnly")}</Button>
+                ) : (lastRequestRef.current || refreshNeededRef.current || statusFailedRef.current) && (
                   <Button size="sm" variant="secondary" disabled={busy || switching || (!ready && Boolean(lastRequestRef.current))} onClick={() => void retryLastRequest()}>
                     {error.code === "assistant.unsupportedEffort" && lastRequestRef.current && lastRequestRef.current.kind !== "retry" && lastRequestRef.current.useAuto
                       ? t("shell:assistant.useAutoHere") : t("common:actions.retry")}
@@ -1612,8 +1657,22 @@ function AssistantConversation({
           <div className="vx-assistant-composer__field" data-disabled={busy || locked || undefined}>
           <span className="vx-assistant-composer__signal" aria-hidden="true"><i /><i /><i /><i /></span>
           <div ref={composerRef} className="vx-threads__composer">
+          <Collapse className="vx-lumen-tray" open={Boolean(images.length || preparing || issue)}>
+            <ImageStrip images={images} onView={onView} onRemove={id => {
+              remove(id);
+              textareaRef.current?.focus();
+            }} />
+            <span role="status">
+              {issue && t(`shell:assistant.images.${issue}`)}
+              {preparing && !issue && t("shell:assistant.images.preparing")}
+            </span>
+          </Collapse>
           <textarea
             ref={textareaRef}
+            onPaste={event => {
+              if (!active || busy || locked) return;
+              paste(event, text => { setRepair(null); setInput(text); });
+            }}
             data-dialog-autofocus={active ? "" : undefined}
             aria-label={t("shell:assistant.inputLabel")}
             aria-describedby={locked ? lockedHintId : undefined}
@@ -1648,7 +1707,7 @@ function AssistantConversation({
               variant={sendVariant}
               icon={<Send size={ICON.sm} />}
               loading={busy}
-              disabled={!message.trim() || switching || locked || !status?.ready}
+              disabled={(!message.trim() && !images.length) || preparing || switching || locked || !status?.ready}
             >
               {t("shell:assistant.send")}
             </Button>

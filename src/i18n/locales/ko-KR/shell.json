@@ -714,6 +714,17 @@
     "approvalAllow": "허용",
     "approvalRunAllowed": "허용한 작업 실행",
     "approvalDenyAll": "모두 거부",
+    "images": {
+      "name": "이미지 {{number}}",
+      "view": "이미지 {{number}} 보기",
+      "remove": "이미지 {{number}} 삭제",
+      "textOnly": "텍스트만 보내기",
+      "format": "PNG, JPEG, WebP 또는 GIF 이미지를 붙여넣으세요.",
+      "size": "20 MB 및 6400만 화소 이하의 이미지를 사용하세요.",
+      "count": "이미지는 최대 4개까지 추가할 수 있습니다.",
+      "read": "이미지를 읽을 수 없습니다. 다른 이미지를 사용해 보세요.",
+      "preparing": "이미지 준비 중…"
+    },
     "inputLabel": "Lumen에게 보낼 메시지",
     "inputPlaceholder": "인스턴스, 크래시 로그, 모드, 다운로드 또는 서버에 대해 Lumen에게 물어보세요…",
     "inputUnconfiguredPlaceholder": "먼저 설정 → Lumen 및 MCP에서 모델과 연결 주소를 설정하세요…",

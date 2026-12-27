@@ -714,6 +714,17 @@
     "approvalAllow": "許可",
     "approvalRunAllowed": "許可した操作を実行",
     "approvalDenyAll": "すべて拒否",
+    "images": {
+      "name": "画像 {{number}}",
+      "view": "画像 {{number}} を表示",
+      "remove": "画像 {{number}} を削除",
+      "textOnly": "テキストのみ送信",
+      "format": "PNG、JPEG、WebP、GIF の画像を貼り付けてください。",
+      "size": "20 MB、6400 万画素以下の画像を使用してください。",
+      "count": "画像は 4 枚まで追加できます。",
+      "read": "画像を読み込めません。別の画像をお試しください。",
+      "preparing": "画像を処理中…"
+    },
     "inputLabel": "Lumen へのメッセージ",
     "inputPlaceholder": "インスタンス、クラッシュログ、MOD、ダウンロード、サーバーについて Lumen に質問…",
     "inputUnconfiguredPlaceholder": "先に「設定 → Lumen & MCP」でモデルと接続先を設定してください…",

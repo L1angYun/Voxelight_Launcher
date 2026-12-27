@@ -111,6 +111,7 @@ export function useSentMessage({ shell, transcript, field, entries, open }: {
       x: start.from.x - Number.parseFloat(style.paddingLeft), y: start.from.y - Number.parseFloat(style.paddingTop),
     };
     const copy = picture(bubble);
+    copy.inert = true;
     copy.classList.add("vx-assistant-sent");
     copy.setAttribute("aria-hidden", "true");
     copy.style.width = `${size.width}px`;

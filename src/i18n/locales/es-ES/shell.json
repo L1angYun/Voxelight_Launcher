@@ -718,6 +718,17 @@
     "approvalAllow": "Permitir",
     "approvalRunAllowed": "Ejecutar permitidas",
     "approvalDenyAll": "Denegar todas",
+    "images": {
+      "name": "Imagen {{number}}",
+      "view": "Ver imagen {{number}}",
+      "remove": "Quitar imagen {{number}}",
+      "textOnly": "Enviar solo texto",
+      "format": "Pega una imagen PNG, JPEG, WebP o GIF.",
+      "size": "Usa una imagen de hasta 20 MB y 64 megapíxeles.",
+      "count": "Puedes añadir hasta 4 imágenes.",
+      "read": "No se pudo leer la imagen. Prueba con otra.",
+      "preparing": "Preparando imágenes…"
+    },
     "inputLabel": "Mensaje para Lumen",
     "inputPlaceholder": "Pregunta a Lumen sobre instancias, registros de fallos, mods, descargas o servidores…",
     "inputUnconfiguredPlaceholder": "Primero configura Lumen en Ajustes → Lumen y MCP…",

@@ -714,6 +714,17 @@
     "approvalAllow": "允許",
     "approvalRunAllowed": "執行已允許項目",
     "approvalDenyAll": "全部拒絕",
+    "images": {
+      "name": "圖片 {{number}}",
+      "view": "檢視圖片 {{number}}",
+      "remove": "移除圖片 {{number}}",
+      "textOnly": "僅傳送文字",
+      "format": "請貼上 PNG、JPEG、WebP 或 GIF 圖片。",
+      "size": "圖片不能超過 20 MB 或 6400 萬像素。",
+      "count": "每則訊息最多可加入 4 張圖片。",
+      "read": "無法讀取這張圖片，請換一張。",
+      "preparing": "正在處理圖片…"
+    },
     "inputLabel": "傳送給 Lumen 的訊息",
     "inputPlaceholder": "向 Lumen 詢問實例、崩潰日誌、模組、下載或伺服器…",
     "inputUnconfiguredPlaceholder": "請先在「設定 → Lumen 與 MCP」中設定服務商和模型…",
