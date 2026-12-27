@@ -13,133 +13,55 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Added
 
-- Paste up to four images into Lumen with Ctrl+V. Preview or remove them before sending, or send just the text if your model cannot read images. Chats with images are saved on this device until you clear or close the conversation or reset the launcher. Very long chats keep all images and the most recent text.
+- **Paste screenshots into Lumen.** Press Ctrl+V to add up to four images per message. Preview or remove them before sending, or choose **Send text only** if the model declines them. Voxelight saves chats with images on this device until you clear or close the conversation or reset Voxelight. Very long chats keep the images and the latest text.
 
 ### Changed
 
-- **Roll back several updates at once.** Mods, resource packs and shaders updated together now share one history entry. Open it to see the items or roll back an individual update. Updates that share files can be rolled back together. If a file has changed since the update, the launcher names it and stops.
+- **Roll back several updates at once.** **Update history** groups mods, resource packs and shaders updated together, including selected mods installed as dependencies. Roll back the group or expand it to undo one update. Items that share files may need to be rolled back together.
+- **Mod updates catch conflicts even when only one mod lists them.** **Update all** can upgrade a mod and a compatible library in either order. Rolling back a Modrinth update also checks which library versions the older mod requires or rules out.
+- **Cancelling updates during preparation leaves the selected files untouched.** Once installation starts, **Downloads** shows which updates succeeded and which failed, even if you pressed **Cancel**. If Windows blocks cleanup, choose **Retry cleanup** in **Update history** without reinstalling anything.
+- **You can pause or cancel more work in Downloads.** Copies of version folders now appear there. The controls also work while Voxelight checks backups and interrupted restores, copies cached modpack files, verifies a pack import or scans and copies a server. Cancelling also stops Minecraft's final file check or copy and the scan for a modpack export preview.
+- **Discover labels each result with the version and loader you searched for.** Changing filters could make old results look compatible with another instance. Filter **Session favorites** the same way and sort them separately by name or downloads. Mods with unknown loaders stay visible without a compatibility label.
+- **Lumen shares less personal information.** Network checks omit IP addresses, ports and connection links from the summary sent to your provider. Automatic crash checks omit instance names, notes, categories, play history and Java paths from instance and runtime lists. Shared reports and game and server logs sent to Lumen mask player names and IDs in standard identification messages and launch arguments.
 
 ### Fixed
 
-- You can choose Mods, resource packs or shaders while the Content tab is still scanning files.
-- In smaller windows, Russian navigation buttons stay clickable and the instance Content search field keeps room for typing. Long names no longer crowd Quick Play, and the last-played time can wrap.
-- Discover keeps the Filters heading visible in short English windows. Spanish sort and download labels and the Japanese Library sort label have more room.
-- Selected Lumen chats, sign-in steps, help and purchase links, Quick Play and Discover author names are easier to read.
-- The dotted background now fades out behind page headings so the text is easier to read.
-- Managed servers and the download queue no longer say the list is empty when it could not be loaded. You can refresh a failed server list.
-- Recreating a removed Shared instance with the same name now keeps the new saves and mods separate even if the launcher closes before registration finishes.
-- If two game folders give different instances the same ID, refreshing the library stops before mixing their files or settings. Deleting an ambiguous entry is blocked.
-- If deletion of an older managed instance was interrupted after its files were removed, refreshing the library now clears the leftover entry once the drive is available.
-- Cancelling a modpack update during preparation no longer leaves an extra full backup. Backups needed for recovery stay in place.
-- After an interrupted backup, the next startup clears the unfinished archive to free disk space.
-- Pausing or cancelling now works while backups and interrupted restores are being verified, including during checks of large files.
-- Version-folder copies now appear in Downloads. You can pause or cancel a copy before it finishes.
-- Refreshing a library spread across several game folders spends less time checking the same paths, especially on slower drives.
-- Copies of older managed instances stay in the original game folder even when another folder is active.
-- Copying shared worlds now stops if a world with the same name has different files. Both saves are kept, so you can choose which to play.
-- Restoring a backup now checks the loader libraries the instance would use and warns you if the parent version no longer provides the right build.
-- Opening a missing version folder no longer creates an empty folder that blocks restore recovery.
-- Refreshing the library during a loader switch now keeps the correct loader settings whether the switch succeeds or rolls back.
-- New named instances appear only when their profile and separate saves and mods folders are ready. An interrupted setup no longer leaves a half-created folder blocking the name.
-- During restore or modpack update recovery, the launcher blocks deletion or replacement of a required parent version, even if the instance uses different capitalization for its name.
-- If a resource update was interrupted, recover it before copying the instance or changing its game directory. This keeps the original mods available for recovery.
-- Copying an instance stops if its game folder is unavailable, so a same-named instance in another folder keeps its files private.
-- If a world folder starts with `.world-import-`, Retry now lets you edit the name so the imported world stays visible.
-- You can cancel a world data pack import from Downloads. If any files need checking, you’ll see their names when you reopen that world’s data packs.
-- World backups with large, repetitive files can now be imported again.
-- If a local import fails, the launcher keeps files replaced by another app and lists anything you should check before trying again. Files that need checking no longer count as successful imports.
-- When you undo a Modrinth update, the launcher checks which library versions the older mod requires or rules out. You can undo related updates together.
-- Cancelling a batch before installation leaves all selected files unchanged. Once installation starts, Downloads shows the result even if you press Cancel.
-- After restoring an instance backup, you can finish undoing the first mod installed into an empty folder.
-- Retrying a failed install now stops before touching a replacement instance or a different game folder. If the original destination was never saved, choose it again to start a new install.
-- Toggling a world data pack now keeps any ZIP or manifest that appears while the launcher waits for a file to unlock.
-- Undo stops if the resource folder changes during its checks. If a file lock prevents the launcher from putting your files back, you can finish recovery after it unlocks.
-- Clear history now removes interrupted tasks you already retried, along with local imports and Java installations that cannot be retried.
-- Installing a modpack or loader no longer shows completion while its dependencies are still being installed.
-- The Downloads window stays responsive while the launcher saves a pause or cancellation to disk.
-- A late modpack icon no longer changes files during recovery. The Library shows the pack immediately and adds its icon when the download finishes.
-- Pause and Cancel now work while the launcher copies cached modpack files and during the final check before an import finishes.
-- Cancelling a shared pack preview now stops the file scan, even while it checks a large world.
-- Cancelling a Minecraft installation now stops the final client file check or copy, even when the file is already installed.
-- Imported packs stay visible in the Library when another instance still refers to a missing loader folder with the same name.
-- If the launcher closes while replacing Java, it restores the previous runtime on the next start when the replacement is missing.
-- Reinstalling OptiFine keeps the files other instances need, even if the installer produces different files for the same edition.
-- Copies from other launchers avoid names still used by missing instances or loader folders. Downloads waits for the copy to finish before showing completion.
-- An interrupted pack import no longer picks up shared worlds and mods from a missing instance with the same name.
-- Installing a loader no longer replaces an imported pack’s version settings when their folder names match, even after you move the pack to another game folder.
-- If Voxelight closes unexpectedly while starting a game or server, it checks for surviving processes before letting you start again.
-- If Voxelight closed during server startup, a verified running server shows its process ID and can be stopped again.
-- You can cancel a launch while Voxelight prepares its recovery files. Quick Play checks your world again afterward.
-- When closing, Voxelight waits for a busy server console and retries a rejected stop command so the server can save its world.
-- Bookmark saves check for changes from another program again just before replacing the multiplayer list.
-- New servers appear only after their settings are ready. You can still retry an interrupted download.
-- If the launcher cannot verify a server settings change before saving, the rejected settings no longer appear on refresh.
-- You can close Voxelight and leave Minecraft running even after repeated Windows process status errors.
-- Listing or stopping games stays responsive while Voxelight saves another game's playtime.
-- Pausing or cancelling a server import now interrupts large file copies and folder scans, even for empty folders. Close the import dialog to edit and save another stopped server without losing your selection.
-- Recreating an instance under the same name no longer gives it playtime from an earlier launch that was waiting to be saved.
-- Closing Voxelight just after Minecraft starts now lets the launcher finish saving recent activity and log details.
-- Switching game folders no longer shows another instance's log or crash report, even before your first launch.
-- Converting an instance to a version folder keeps its logs and crash reports available.
-- If the launcher window reloads before a queued launch starts, the abandoned reservation clears automatically after a few minutes.
-- Starting a second game no longer removes Java error details while the first game is saving them.
-- Stopping a server now gives its last console messages time to reach the log before a restart or launcher exit.
-- The console warns you when messages cannot be saved. The warning stays visible after the server stops until saving works again.
-- Failed multiplayer bookmark saves clean up temporary files and redundant backups.
-- On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
-- If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
-- When a model declines an image, Lumen offers to send just the text even if the service returned several answers out of order.
-- Lumen waits to apply late replies while the launcher closes or hands off an update. If you stay in the launcher, the conversation resumes.
-- Closing the launcher or installing an update waits for Lumen to finish saving images, even if a reply arrives while you decide whether to stop a Discover queue. If the save fails while you wait, the launcher stays open.
-- If Discover can’t read a version for matching, you can retry or turn off matching. Earlier results stay inactive while a search is retried or after it fails.
-- Discover checks CurseForge mods against available client files. Server packs and unavailable files no longer make a mod look compatible.
-- On CurseForge, choose a game version before filtering mods by loader. Discover remembers your loader when you switch back to Modrinth.
-- Discover now shows the game version and loader you filtered by on each result. Changing filters no longer makes a project look compatible with a different instance.
-- Discover keeps the filters available when there’s no version to match. “Browse all mods” clears the search text, game version and loader, and the loader menu only offers mod loaders you can search for.
-- Discover filters session favorites by game version and loader. Mods with missing loader information stay visible without a compatibility claim. You can sort favorites by downloads or name without changing the sort order for searches.
-- Discover still offers the next page when CurseForge skips all the results on one page. Empty modpack searches no longer suggest removing filters that don’t apply.
-- Update history lists every selected mod, including those installed as dependencies. Mods that changed together share one undo action.
-- Update all allows compatible library upgrades in either order and checks for conflicts even when only one mod lists them. Rollback respects those conflicts too.
-- If Windows blocks cleanup after an update, retry cleanup in Update history without reinstalling or undoing anything.
-- Installing a launcher update waits for saves and pauses editing until the handoff succeeds or fails.
-- Closing waits for server bookmarks, world backups and imports. If a save takes too long, the launcher stays open.
-- When several games are running, closing the launcher waits for each game’s final log lines. You can try closing again after a temporary logging problem clears.
-- Busy games write logs in batches. When a game crashes, the launcher waits for its final lines before showing the crash report.
-- Copied crash logs say when output is incomplete and how many lines the launcher skipped. An open analysis refreshes when the game exits.
-- Closing as a game ends preserves your last seconds of play time even if Windows temporarily locks the game record. A slow save no longer holds up another game’s logs.
-- Recently played now updates when an instance passes the 14-day mark, even when no game is running.
-- Spanish download history now distinguishes world backups from instance backups at a glance.
-- Instance settings now distinguish removing an entry from deleting its files. The Russian menu makes that distinction too.
-- If Windows file dropping is unavailable, the launcher no longer invites you to drop files.
-- Restoring a hidden instance moves keyboard focus to a nearby Restore button or to Close.
-- Closing one of two Lumen conversations returns keyboard focus to the remaining one.
-- Menus with no available actions no longer stay open when you tab away.
-- The default skin preview clears old downloaded game archives from its own cache after 30 days or when the cache exceeds 256 MiB.
-- A successful session refresh no longer shows a sign-in warning if the library fails to reload.
-- The Accounts character preview pauses when a game is running and you switch away from the launcher.
-- Turning on Lite releases the character preview’s graphics resources even after you leave Home.
-- Slow game logs can finish loading. Live checks pause while the launcher is hidden and resume when you return.
-- Retry now repeats the failed world backup or import and lets you pick a file again. Other world actions wait until the current one finishes.
-- Leaving Discover or closing the launcher asks before stopping the remaining installations, even if the queue is minimized.
-- The Discover target stays fixed during installation. A game closing or a temporary profile lookup failure no longer interrupts the queue.
-- Submitting an account form again while sign-in is in progress no longer restarts the request.
-- Switching instances resets export choices, including permission to include assets you own.
-- A server bookmark stays read-only while its name and address are being saved.
-- A server command stays locked until its refresh finishes, even if you force-stop another server. A late response can no longer clear a newer command.
-- Adding or importing a managed server asks before leaving unsaved settings behind. Late server lists no longer switch away from your draft.
-- Shared reports and game and server logs sent to Lumen hide player names and IDs in standard identification messages and launch arguments.
-- Lumen can explain your network check without sending your IP addresses, ports or connection links to the provider.
-- Automatic Lumen crash checks leave out your instance name, notes, category, play history and Java installation paths when listing instances and runtimes.
-- If download history changes while you confirm clearing it, the launcher keeps the entries and refreshes the list for you to review again.
-- Ctrl+Enter in Lumen sends only the draft in the conversation you are using.
-- Starting the same game again cancels its pending crash report. Opening the full log page then shows the new run without analyzing it again.
-- A warning about a full disk or a file the game could not open while closing no longer hides the cause of a crash.
-- Crash reports can name a missing mod when the loader lists it in a separate warning.
-- Updates now wait briefly if another program is reading the launcher. If an update stops after the launcher closes, it reopens and tells you why.
-- Closing the launcher no longer waits indefinitely for Windows to clear notifications.
-- Closing the window now lets settings finish saving and asks what to do with unsaved changes. Crash reports that open during shutdown ignore clicks until the other controls are available again.
-- The launcher stays open if it cannot save your play time or confirm that your servers have stopped.
-- On Windows, you can now drag files from deeply nested folders into the launcher even when the path is 260 characters or longer.
+- **Copying shared worlds stops if two saves have the same name but different files.** Voxelight used to skip a world that had changed since the first copy. It keeps both saves so you can choose which to play.
+- **Reusing a removed instance's name no longer brings back its shared saves and mods.** New named instances appear once their settings and separate folders are ready. An interrupted setup no longer blocks the name.
+- **Copies stay in the original game folder.** If it's unavailable, Voxelight stops instead of copying a same-named instance elsewhere. If different instances in two game folders share an ID, Voxelight blocks deletion and stops the Library refresh before mixing their files or settings.
+- **Instance settings distinguish removing an entry from deleting its files.** If deletion of an older managed instance was interrupted after the files were gone, refreshing the Library clears the leftover entry once the drive is available.
+- **Modpack imports and copies from other launchers avoid names reserved for missing instances and loaders.** Reusing one could hide the import or bring in another instance's shared worlds and mods. Installing a loader also leaves an imported pack's version settings intact, even after you move the pack.
+- **Restoring a backup checks which loader the game would use.** If the parent version lacks the right build, Voxelight warns you and leaves the instance untouched. Parents needed to recover a restore or modpack update are protected against deletion and replacement, even if their names differ only in capitalization.
+- **Interrupted backups no longer leave large temporary files behind.** Voxelight clears unfinished instance archives on startup and removes the extra backup when you cancel a modpack update during preparation. Backups needed for recovery stay in place. Opening a missing version folder no longer creates an empty one that blocks recovery.
+- **New world backups pass the same checks as imports.** Before, Voxelight could reject its own ZIP if a large file compressed unusually well.
+- **Retry repeats the world backup or import that failed.** You can choose the file again and edit a folder name starting with `.world-import-`, which would hide the world. Other world actions wait their turn.
+- **Failed local imports preserve files replaced by another app.** Voxelight lists files to check and leaves them out of the success count. You can cancel a data pack import in **Downloads** and see warnings when you reopen that world's data packs. Toggling a pack also preserves a ZIP or manifest that appears while a file is locked.
+- **Retrying a mod, resource pack or shader install checks the destination first.** If the instance was replaced or the game folder changed, Voxelight stops. If the task has no saved destination, choose one again and start a new install.
+- **Rollback stops if the folder changes during verification.** Voxelight lists the files that prevent a group rollback. If a file is locked, you can finish recovery once it unlocks. Restoring an instance backup no longer prevents undoing the first mod installed in an empty folder.
+- **Voxelight protects your original mods after an interrupted update.** The backup folder may hold the only copy. Voxelight asks you to finish recovery in **Update history** before copying the instance or changing its game directory.
+- **Refreshing the Library during a loader switch keeps the right settings.** This works whether the switch succeeds or rolls back. Reinstalling the same OptiFine edition also keeps files other instances need, even when the installer produces different files.
+- **Switching instances clears your modpack export choices.** The next pack no longer inherits your decision to include saves or your permission to share extra files.
+- **Closing Voxelight waits for saves to finish.** It asks about unsaved changes and waits for settings, server bookmarks, world backups, imports, Lumen images and play time. If a save times out or Voxelight can't confirm a server has stopped, it stays open. Launcher updates also wait for saves and pause editing.
+- **Voxelight waits for a busy server console and retries a rejected stop command.** This gives the server time to save its world. Before restarting or closing, Voxelight waits for the last console messages. If saving fails, the warning remains after the server stops.
+- **After an unexpected exit, Voxelight checks for games and servers still running before starting another copy.** A verified server shows its process ID and can be stopped again. You can also close Voxelight and leave Minecraft running even if Windows keeps failing to report the game's status.
+- **Saving a server address checks for changes from other programs just before replacing the list.** The name and address stay read-only during the save. Failed saves clean up temporary files and unnecessary backups.
+- **Voxelight asks before discarding server settings when you add or import a server.** A late refresh no longer replaces a draft or clears a newer command. Rejected settings no longer reappear. New servers appear once their settings are ready, and interrupted downloads can be retried.
+- **A failed server list or download queue no longer looks empty.** Voxelight shows the error and lets you refresh the list in **Managed servers**.
+- **You can cancel a launch while Voxelight writes its recovery files.** Quick Play checks your world again afterward. If the window reloads before a queued launch starts, the abandoned launch clears after a few minutes.
+- **Closing Voxelight as a game ends preserves the last seconds of play time.** It retries if Windows briefly locks the record. A delayed save no longer credits a new instance with the same name.
+- **Crash reports wait for the game's last log lines.** An open analysis refreshes when the game ends. Copied crash logs flag incomplete output and say how many lines Voxelight skipped. Closing Voxelight waits for each game's log. A slow play time save no longer delays another game's output.
+- **Crash analysis can name a missing mod even when the loader lists it in a separate warning.** A later warning about a full disk or a file the game couldn't open while closing no longer hides the error that ended the game.
+- **Logs and crash reports stay with the right game.** Switching game directories could show another instance's report. Converting to a version folder now keeps logs and reports. Relaunching cancels the previous run's pending report. Starting another game no longer clears Java errors still being saved.
+- **Discover keeps installing into the instance you chose.** Closing a game or briefly losing access to its settings no longer interrupts the queue. Even with the queue minimized, Voxelight asks before stopping it when you leave Discover or close the launcher.
+- **Discover checks CurseForge mods against available client files.** Server packs and unavailable files could make a mod look compatible. Choose a game version before filtering by loader. Discover remembers the loader when you return to Modrinth.
+- **Discover filters stay available without a version to match.** If Voxelight can't read the version, retry or turn matching off. Old results stay inactive during retries and after failed searches. **Browse all mods** clears the search text, version and loader.
+- **Downloads waits for the whole modpack, loader or copy from another launcher to finish.** Installing a dependency could make the task look complete. The Library shows installed packs without waiting for the icon, and a late icon can't change files during recovery.
+- **Clearing download history stops if the list changes while you confirm.** You can review the refreshed list first. **Clear history** also removes interrupted tasks you've already retried and local imports and Java installations that can't be retried.
+- **If a launcher update fails after the window closes, Voxelight tries to reopen and explain why.** It also waits briefly for other programs to finish reading the launcher. If a Java replacement leaves the new runtime missing, the next start restores the previous one.
+- **On Windows you can drop files from deeply nested folders into Voxelight.** Paths of 260 characters or more now work. If Windows can't accept drops, Voxelight hides the invitation.
+- **Small windows leave more room for navigation, Quick Play and search.** You can switch between mods, resource packs and shaders while **Content** scans your files. Page headings, selected Lumen chats, sign-in steps and Discover author names are easier to read.
+- **Keyboard shortcuts stay with the Lumen conversation you're using.** Ctrl+Enter sends only its draft. Closing one of two conversations returns focus to the other.
+- **A failed Library refresh no longer triggers a sign-in warning.** Submitting the sign-in form twice no longer restarts the request.
 
 ## [0.8.0-beta.7] - 2026-12-25
 
