@@ -164,7 +164,7 @@ function QueueBody({ layer, id, tasks, model, onOpenDownloads, onBrowse, onOpenI
   return <LauncherPopover layer={layer} id={id} className="vx-queue-popup" label={t("downloads:title")} initialFocus={openRef}>
     <header className="vx-queue-popup__header">
       <SectionHeading as="h2" title={t("downloads:title")}
-        count={formatNumber(currentActive.length, i18n.language)} />
+        count={!hasRows && (model.loading || model.error) ? undefined : formatNumber(currentActive.length, i18n.language)} />
       <Button ref={openRef} size="sm" variant="ghost" onClick={() => go(onOpenDownloads)}>{t("shell:queuePopover.openDownloads")}</Button>
     </header>
     <div className="vx-launcher-popover__body vx-queue-popup__body">

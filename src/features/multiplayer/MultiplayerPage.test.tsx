@@ -341,6 +341,24 @@ describe("multiplayer", () => {
     return [{ ...servers[0], name: `Bookmark ${id}`, address: `${id}.example.invalid`, snapshot: "snapshot-" + id }];
   }
 
+  it("shows the Aurora saved server count only after a successful read", async () => {
+    const pending = deferred<ServerEntry[]>();
+    const normal = commandMock.getMockImplementation()!;
+    let retry = false;
+    commandMock.mockImplementation((name, args) => name !== "list_servers" ? normal(name, args)
+      : retry ? Promise.resolve([]) : pending.promise);
+    const count = () => container.querySelector(".vx-saved-heading .vx-section-heading__count");
+    await render();
+    expect(count()).toBeNull();
+    await act(async () => pending.reject({ code: "storage.stateChanged", params: {} }));
+    expect(count()).toBeNull();
+    retry = true;
+    const button = Array.from(container.querySelectorAll<HTMLButtonElement>(".vx-server-detail button"))
+      .find(item => item.textContent === "Retry")!;
+    await act(async () => button.click());
+    expect(count()?.textContent).toBe("0");
+  });
+
   it("offers another try when the saved servers could not be read", async () => {
     const normal = commandMock.getMockImplementation()!;
     let fail = true;

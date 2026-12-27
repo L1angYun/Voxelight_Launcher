@@ -3586,15 +3586,20 @@ fn u0256_a_curseforge_retry_installs_the_file_the_first_run_chose() {
 
 #[test]
 fn aurora_retry_refuses_a_recreated_registration() {
-    aurora_changed_target(false);
+    aurora_changed_target("promote");
+}
+
+#[test]
+fn aurora_retry_refuses_a_replacement_from_create() {
+    aurora_changed_target("create");
 }
 
 #[test]
 fn aurora_retry_leaves_redirected_deletions_alone() {
-    aurora_changed_target(true);
+    aurora_changed_target("redirect");
 }
 
-fn aurora_changed_target(redirect: bool) {
+fn aurora_changed_target(change: &str) {
     let (root, state) = resource_fixture();
     let cdn = RangeServer::new(vec![Scripted::status(404), Scripted::ok(b"newer", "\"n\"")]);
     let version = modrinth_version("newer", 2, &cdn, b"newer");
@@ -3608,7 +3613,7 @@ fn aurora_changed_target(redirect: bool) {
     assert_eq!(run(&state, &task, create).err().unwrap().code, "resource.installAfterCreate");
     let (retry, crate::downloads::RetryRequest::Resource { request }) =
         state.control.queue_retry(&task).unwrap() else { panic!("expected resource retry") };
-    if redirect {
+    if change == "redirect" {
         state.update(|data| {
             let instance = &mut data.instances[0];
             instance.isolated = false;
@@ -3619,9 +3624,16 @@ fn aurora_changed_target(redirect: bool) {
     } else {
         let original = state.snapshot().unwrap().instances.remove(0);
         fs::rename(&original.game_directory, root.join("Aurora-away")).unwrap();
-        let replacement = crate::instance_creation::create_instance_from_version_inner(
-            &state, Some(original.version_id.clone()), "fabric-test".into(),
-        ).unwrap();
+        crate::instance_scan::sync_version_instances(&state).unwrap();
+        let name = Some(original.version_id.clone());
+        let replacement = if change == "create" {
+            tokio::runtime::Runtime::new().unwrap().block_on(crate::instance_creation::create_game_instance_with(
+                &state, name, "1.21.1".into(), "fabric".into(),
+                async { Ok(("1.21.1".into(), "fabric-test".into(), "0.16.9".into())) },
+            )).unwrap()
+        } else {
+            crate::instance_creation::create_instance_from_version_inner(&state, name, "fabric-test".into()).unwrap()
+        };
         assert_eq!(replacement.id, original.id);
         assert_eq!(replacement.game_directory, original.game_directory);
     }

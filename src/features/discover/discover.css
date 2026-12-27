@@ -445,7 +445,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-:root[data-theme="light"] .vx-project-card__identity > span { color: var(--text-secondary); }
+:root[data-theme="light"] .vx-project-card__identity > span,
+:root[data-theme="light"] .vx-project-card__downloads { color: var(--text-secondary); }
 .vx-project-card__description {
   display: -webkit-box;
   overflow: hidden;

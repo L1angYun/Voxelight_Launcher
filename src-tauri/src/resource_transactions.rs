@@ -1893,7 +1893,7 @@ pub(super) fn history(directory: &Path) -> Result<Vec<ResourceHistory>, String> 
     Ok(rows)
 }
 
-fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, String> {
+pub(super) fn read_history(directory: &Path, strict: bool) -> Result<Vec<ResourceHistory>, String> {
     let root = history_root(directory)?;
     let entries = match fs::read_dir(root) {
         Ok(entries) => entries,

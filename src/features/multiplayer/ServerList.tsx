@@ -305,7 +305,7 @@ export function ServerList({ model, onImport }: {
               </section>
 
               <div className="vx-server-rail__saved">
-                <SectionHeading className="vx-saved-heading" title={t("multiplayer:savedServers")} count={servers.length} />
+                <SectionHeading className="vx-saved-heading" title={t("multiplayer:savedServers")} count={serverReady ? servers.length : undefined} />
                 {servers.length ? (
                   <RailList label={t("multiplayer:savedServers")} className="vx-server-rail vx-arrive">
                     {servers.map((server) => {
