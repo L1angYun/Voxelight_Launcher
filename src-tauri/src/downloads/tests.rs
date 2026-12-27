@@ -1665,3 +1665,13 @@ fn a_connection_freed_during_a_pause_waits_for_the_resume() {
         control.finish(&task, None);
     });
 }
+
+#[test]
+fn aurora_download_commands_leave_journal_waits_to_blocking_workers() {
+    let source = crate::storage::executable_source(include_str!("../download_commands.rs"));
+    for command in ["list_download_tasks", "set_download_paused", "cancel_download_task"] {
+        let (_, rest) = source.split_once(&format!("pub async fn {command}(")).expect(command);
+        let (body, _) = rest.split_once("\n}").unwrap();
+        assert!(body.contains("spawn_blocking"), "{command}");
+    }
+}
