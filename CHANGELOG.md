@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- You can clear interrupted local imports and Java installations from Downloads when they cannot be retried.
+- Clear history now removes interrupted tasks you already retried, along with local imports and Java installations that cannot be retried.
 - Installing a modpack or loader no longer shows completion while its dependencies are still being installed.
 - The Downloads window stays responsive while the launcher saves a pause or cancellation to disk.
 - A late modpack icon no longer changes files during recovery. The Library shows the pack immediately and adds its icon when the download finishes.

@@ -38,7 +38,7 @@ export function taskFailure(task: DownloadTask, t: TFunction, language: string):
   const readable = task.error && cause.detail && (language.startsWith("zh") || !/\p{Script=Han}/u.test(cause.detail));
   const fallback = task.status === "interrupted"
     ? t(task.retryable ? "downloads:interruptedDescription"
-      : task.canClearInterruption ? "downloads:interruptedRestart" : "downloads:interruptedNoRetry")
+      : task.interruptionAction === "restart" ? "downloads:interruptedRestart" : "downloads:interruptedNoRetry")
     : t("downloads:errors.taskFailed");
   return downloadErrorText(cause, t, readable ? cause.detail! : fallback);
 }

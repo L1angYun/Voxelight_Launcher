@@ -26,8 +26,8 @@ export interface DownloadTask {
   updatedAt: string;
   /** Computed by the backend: the task ended and it knows how to run it again. */
   retryable?: boolean;
-  /** The scheduler has no retry or pending recovery for this interruption. */
-  canClearInterruption?: boolean;
+  /** Only set when the scheduler no longer needs the interrupted row. */
+  interruptionAction?: "restart" | "dismiss";
   /** The task this one retried. */
   retriedFrom?: string | null;
 }
@@ -118,7 +118,7 @@ export function visibleDownloadTasks(tasks: readonly DownloadTask[]): DownloadTa
 
 export function isClearableDownload(task: DownloadTask): boolean {
   return task.status === "completed" || task.status === "failed" || task.status === "cancelled"
-    || (task.status === "interrupted" && task.canClearInterruption === true);
+    || (task.status === "interrupted" && task.interruptionAction != null);
 }
 
 /**

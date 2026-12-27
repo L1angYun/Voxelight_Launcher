@@ -118,6 +118,13 @@ impl PackInstallation {
     }
 }
 
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+enum InterruptionAction {
+    Restart,
+    Dismiss,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadJob {
@@ -170,10 +177,9 @@ pub struct DownloadJob {
     /// value is never trusted.
     #[serde(default)]
     pub retryable: bool,
-    /// Snapshot only. An unsupported interruption can be dismissed once
-    /// deferred pack recovery no longer needs its receipt.
-    #[serde(default, skip_deserializing, skip_serializing_if = "std::ops::Not::not")]
-    pub can_clear_interruption: bool,
+    /// Snapshot only. Pending recovery and resumable tasks must stay.
+    #[serde(skip_deserializing, skip_serializing_if = "Option::is_none")]
+    interruption_action: Option<InterruptionAction>,
     /// The error by code and parameters, for every language. Computed for a
     /// snapshot where the code is known, and never read back.
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
@@ -181,6 +187,17 @@ pub struct DownloadJob {
 }
 
 impl DownloadJob {
+    fn interruption_action(&self, refusal: Option<&str>) -> Option<InterruptionAction> {
+        if self.status != "interrupted" || self.pack_deferred {
+            return None;
+        }
+        match refusal {
+            Some(RETRY_UNSUPPORTED) => Some(InterruptionAction::Restart),
+            Some(ALREADY_RETRIED) => Some(InterruptionAction::Dismiss),
+            _ => None,
+        }
+    }
+
     fn reconcile_pack(&mut self, data: &crate::models::Persisted) {
         let Some(pack) = &self.pack_installation else { return };
         if self.status != "interrupted" || self.kind != "modpack" {
@@ -517,12 +534,11 @@ fn snapshot_of(state: &Scheduler) -> DownloadSnapshot {
     for task in &mut tasks {
         let plan = retry_plan(task, &state.jobs);
         task.retryable = !task.pack_deferred && plan.is_ok();
-        task.can_clear_interruption = task.status == "interrupted" && !task.pack_deferred
-            && matches!(plan, Err(RETRY_UNSUPPORTED));
+        task.interruption_action = task.interruption_action(plan.err());
         if task.status == "interrupted" {
             task.message = if task.retryable {
                 "Task interrupted. Retry to reuse verified files."
-            } else if task.can_clear_interruption {
+            } else if task.interruption_action == Some(InterruptionAction::Restart) {
                 "Task interrupted. To try again, return to where you started this task."
             } else {
                 "Task interrupted"
@@ -587,7 +603,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
         inherited_parts: Vec::new(),
         superseded: None,
         retryable: false,
-        can_clear_interruption: false,
+        interruption_action: None,
         cause: None,
     });
     state.live.insert(
@@ -1119,13 +1135,13 @@ impl DownloadControl {
                 resumable.extend(chain.iter().cloned());
                 job.inherited_parts = chain;
             }
-            let unsupported: std::collections::HashSet<_> = state.jobs.iter()
-                .filter(|job| include_completed && job.status == "interrupted" && !job.pack_deferred
-                    && matches!(retry_plan(job, &state.jobs), Err(RETRY_UNSUPPORTED)))
+            let dismissible: std::collections::HashSet<_> = state.jobs.iter()
+                .filter(|job| include_completed && job.status == "interrupted"
+                    && job.interruption_action(retry_plan(job, &state.jobs).err()).is_some())
                 .map(|job| job.id.clone())
                 .collect();
             state.jobs.retain(|job| !(matches!(job.status.as_str(), "failed" | "cancelled")
-                || include_completed && job.status == "completed" || unsupported.contains(&job.id)));
+                || include_completed && job.status == "completed" || dismissible.contains(&job.id)));
             Some(before - state.jobs.len())
         })?;
         match (tasks, refusal) {
