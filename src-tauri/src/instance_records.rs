@@ -92,6 +92,7 @@ pub(crate) fn version_dependants(root: &Path, target: &str) -> Result<Vec<String
 pub(crate) fn version_dependants_including(
     root: &Path, target: &str, pending: Vec<(String, Vec<u8>)>,
 ) -> Result<Vec<String>, String> {
+    let same = |left: &str, right: &str| crate::models::same_version_folder(root, left, right);
     let versions = safe_join(root, "versions")?;
     let mut profiles: Vec<(String, Vec<String>)> = Vec::new();
     let mut add_profile = |name: String, bytes: &[u8]| -> Result<(), String> {
@@ -103,7 +104,7 @@ pub(crate) fn version_dependants_including(
         let mut parents = Vec::new();
         for key in if complete { &["inheritsFrom"][..] } else { &["inheritsFrom", "jar"][..] } {
             if let Some(parent) = metadata.get(key).and_then(Value::as_str).filter(|parent| !parent.is_empty()) {
-                if !parents.iter().any(|value: &String| value.eq_ignore_ascii_case(parent)) {
+                if !parents.iter().any(|value: &String| same(value, parent)) {
                     parents.push(parent.to_owned());
                 }
             }
@@ -130,7 +131,7 @@ pub(crate) fn version_dependants_including(
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.eq_ignore_ascii_case(target) {
+        if same(&name, target) {
             continue;
         }
         // Only read here, so a linked version folder counts as well.
@@ -147,12 +148,12 @@ pub(crate) fn version_dependants_including(
     loop {
         let mut grew = false;
         for (name, parents) in &profiles {
-            if broken.iter().any(|value| value.eq_ignore_ascii_case(name)) {
+            if broken.iter().any(|value| same(value, name)) {
                 continue;
             }
             if parents
                 .iter()
-                .any(|parent| affected.iter().any(|value| value.eq_ignore_ascii_case(parent)))
+                .any(|parent| affected.iter().any(|value| same(value, parent)))
             {
                 broken.push(name.clone());
                 affected.push(name.clone());

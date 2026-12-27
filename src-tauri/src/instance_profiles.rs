@@ -716,19 +716,14 @@ pub(crate) fn dependant_records(
     root: &Path,
     folder_name: &str,
 ) -> Result<Vec<(String, Option<Instance>, String)>, String> {
-    let root_identity = crate::instance_guards::normalized_folder_identity(&root.to_string_lossy());
+    let owner = root.to_string_lossy();
     let mut dependants = Vec::new();
     let pending = crate::instance_guards::pending_version_profiles(state, data, root)?;
     for folder in crate::instance_records::version_dependants_including(root, folder_name, pending)? {
         let record = data
             .instances
             .iter()
-            .find(|instance| {
-                instance.is_version_folder()
-                    && instance.version_id.eq_ignore_ascii_case(&folder)
-                    && crate::instance_guards::normalized_folder_identity(&instance.game_folder)
-                        == root_identity
-            })
+            .find(|instance| crate::models::matches_version_folder(instance, &owner, &folder))
             .cloned();
         dependants.push((
             record.as_ref().map_or_else(|| folder.clone(), |value| value.name.clone()),
@@ -738,9 +733,9 @@ pub(crate) fn dependant_records(
     }
     for instance in &data.instances {
         if instance.is_version_folder()
-            || !instance.version_id.eq_ignore_ascii_case(folder_name)
+            || !crate::models::same_version_folder(root, &instance.version_id, folder_name)
             || (!instance.game_folder.trim().is_empty()
-                && crate::instance_guards::normalized_folder_identity(&instance.game_folder) != root_identity)
+                && !crate::models::same_game_folder_path(&instance.game_folder, &owner))
             || dependants
                 .iter()
                 .any(|(_, record, _)| record.as_ref().is_some_and(|value| value.id == instance.id))

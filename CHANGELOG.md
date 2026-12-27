@@ -35,7 +35,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Opening a missing version folder no longer creates an empty folder that blocks restore recovery.
 - Refreshing the library during a loader switch no longer puts the old loader back in the instance settings.
 - New named instances appear only when their profile and separate saves and mods folders are ready. An interrupted setup no longer leaves a half-created folder blocking the name.
-- A parent version stays protected from deletion and loader changes while a dependent instance is waiting for restore or modpack update recovery.
+- A parent version stays protected during restore or modpack update recovery, even when the instance uses different capitalization for its name.
 - If a resource update was interrupted, recover it before copying the instance or changing its game directory. This keeps the original mods available for recovery.
 - Copying an instance stops if its game folder is unavailable, so a same-named instance in another folder keeps its files private.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.

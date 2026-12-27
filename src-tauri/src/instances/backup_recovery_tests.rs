@@ -5941,3 +5941,28 @@ fn aurora_review2_recreated_name_survives_restart_as_isolated() {
     sync_version_instances(&state).unwrap();
     assert!(!current(&state, &pack.id).isolated);
 }
+
+#[test]
+fn aurora_review3_parked_child_protects_unicode_parent_alias() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let root = Path::new(&pack.game_folder);
+    let parent = write_version(root, &json!({"id":"Äther", "inheritsFrom":"1.21.1"}));
+    let alias = if parent.with_file_name("äther").is_dir() { "äther" } else { "Äther" };
+    write_version(root, &json!({"id":"Pack", "inheritsFrom":alias}));
+    let record = build_version_instance("Äther", "Äther", &parent, &pack.game_folder, "vanilla", "").unwrap();
+    register_version_instance(&state, record.clone()).unwrap();
+    let live = Path::new(&pack.game_directory);
+    for file in ["mods/a.jar", "config/old.txt"] {
+        fs::create_dir_all(live.join(file).parent().unwrap()).unwrap();
+        fs::write(live.join(file), b"old").unwrap();
+    }
+    blocking(&runtime(), move || {
+        let (stage, _) = c10_prepare_intent(&state, &pack);
+        fs::rename(&pack.game_directory, &stage.paths.previous).unwrap();
+        drop(stage);
+        let result = crate::instance_removal::delete_instance_inner(&state, &record.id, true, true);
+        assert!(result.unwrap_err().contains("Pack"));
+        assert!(parent.is_dir());
+        recover_restore_inner(&state, &pack.id).unwrap();
+    });
+}
