@@ -55,6 +55,8 @@ it.each([
   ["features/assistant/assistant", '.vx-threads__tab[aria-selected="true"]', "var(--text-primary)"],
   ["features/accounts/accounts", '.vx-account-login-step[data-state="current"] .vx-account-login-step__index', "var(--text-primary)"],
   ["app/tour", ".vx-tour__card a", "var(--accent-ink-on-glass)"],
+  ["app/tour", ':root[data-theme="dark"] .vx-tour__card a', "var(--text-secondary)"],
+  ["features/discover/discover", ':root[data-theme="light"] .vx-project-card__downloads', "var(--text-secondary)"],
   ["design/controls", ".vx-settings-page .vx-learn-more", "var(--accent-ink-on-glass)"],
   ["features/home/quick-play", ':root[data-theme="light"] .vx-quick-play__trigger[aria-expanded="true"]', "var(--text-primary)"],
   ["features/discover/discover", ':root[data-theme="light"] .vx-project-card__identity > span', "var(--text-secondary)"],
