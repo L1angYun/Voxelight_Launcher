@@ -29,6 +29,10 @@ async function openAurora(page: Page, effects: "full" | "lite" = "full", scenari
     let failOnce = true;
     let release: (() => void) | undefined;
     internals.invoke = async (name, args = {}) => {
+      if (name === "bootstrap" && (window as unknown as { auroraTargetMissing?: boolean }).auroraTargetMissing) {
+        const data = await original(name, args) as { instances: { id: string }[] };
+        return { ...data, instances: data.instances.filter(instance => instance.id !== "fixture-world") };
+      }
       if (name === "get_service_status") return { curseforgeConfigured: true };
       if (name === "search_modrinth") {
         const hits = projects.map(project => ({ ...project, project_type: args.resourceType }));
@@ -328,12 +332,23 @@ test("Aurora invalidates the reservation if the target changed in the background
   await confirm(page, 2);
   await page.waitForFunction(() => "auroraRelease" in window);
   await page.keyboard.press("Escape");
-  await page.locator(".vx-discover-target [role=combobox]").click();
-  await page.getByRole("option", { name: /合成测试世界 002/ }).click();
+  const target = page.locator(".vx-discover-target [role=combobox]");
+  await expect(target).toBeDisabled();
+  // The picker stays locked while installing. A background bootstrap can
+  // still remove the target, even when the review has been minimized.
+  const refresh = (missing: boolean) => page.evaluate(missing => {
+    Object.assign(window, { auroraTargetMissing: missing });
+    (window as unknown as { __VX_EMIT__(event: string, payload: unknown): void })
+      .__VX_EMIT__("launcher://accounts-changed", null);
+  }, missing);
+  await refresh(true);
+  await expect(target).toContainText("合成测试世界 002");
   await expect(page.locator(".vx-queue-dock")).toHaveCount(0);
   await page.evaluate(() => (window as unknown as { auroraRelease: () => void }).auroraRelease());
   await expect.poll(() => calls(page, "cancel_download_task")).toHaveLength(1);
-  await page.locator(".vx-discover-target [role=combobox]").click();
+  await expect(target).toBeEnabled();
+  await refresh(false);
+  await target.click();
   await page.getByRole("option", { name: /合成测试世界/ }).first().click();
   await expect(page.locator(".vx-queue-dock")).toContainText("已选 2 项");
   expect(await calls(page, "reserve_resource_task")).toHaveLength(1);
