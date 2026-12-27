@@ -107,6 +107,8 @@ pub(crate) trait Hooks {
     /// The bytes in place after each write, wherever they landed: progress
     /// that does not wait for the in-order hash.
     fn received(&self, _done: u64) {}
+    #[cfg(test)]
+    fn first_stopped(&self, _at: u64) {}
 }
 
 /// `hooks`, reporting the bytes in place to `report`.
@@ -648,6 +650,8 @@ impl Fetcher<'_, '_, '_> {
         if result.is_err() {
             self.shared.release(piece, at);
         }
+        #[cfg(test)]
+        hooks.first_stopped(at);
         result
     }
 

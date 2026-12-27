@@ -21,7 +21,7 @@ impl RequestGate {
         Self::default()
     }
 
-    fn arrived(&self) {
+    pub(super) fn arrived(&self) {
         let (count, ready) = &*self.state;
         let mut count = count.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         *count += 1;
@@ -67,6 +67,8 @@ pub(crate) struct Scripted {
     accept_ranges: bool,
     /// Wait this long before sending the headers.
     delay: Option<Duration>,
+    /// Hold the entire reply until the first stream has stopped.
+    header_gate: Option<RequestGate>,
     /// Write the headers, then wait for a later request before the body.
     hold_next_request: bool,
     /// Write the headers, then wait for this many requests on `gate` before the body.
@@ -119,6 +121,10 @@ impl Scripted {
     /// Wait `delay` before sending anything.
     pub(crate) fn delayed(mut self, delay: Duration) -> Self {
         self.delay = Some(delay);
+        self
+    }
+    pub(super) fn hold_headers_until(mut self, gate: &RequestGate) -> Self {
+        self.header_gate = Some(gate.clone());
         self
     }
     /// Write the body in chunks of `bytes_per_chunk` with `pause` between them.
@@ -351,6 +357,9 @@ impl RangeServer {
                         if reply.silent {
                             wait_until_released(&released, Duration::from_secs(10));
                             return;
+                        }
+                        if let Some(gate) = &reply.header_gate {
+                            gate.wait_for(1, &released);
                         }
                         if let Some(delay) = reply.delay {
                             if wait_until_released(&released, delay) {

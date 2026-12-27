@@ -909,17 +909,24 @@ const MIB: usize = 1024 * 1024;
 /// fails once that many bytes went through.
 struct Limited {
     connections: crate::connections::Connections,
+    first_stopped: Option<range_server::RequestGate>,
     cancel_after: Option<u64>,
     passed: std::sync::atomic::AtomicU64,
 }
 
 impl Limited {
     fn new(limit: usize) -> Self {
-        Self { connections: crate::connections::Connections::new(limit), cancel_after: None, passed: Default::default() }
+        Self { connections: crate::connections::Connections::new(limit), first_stopped: None, cancel_after: None, passed: Default::default() }
     }
 }
 
 impl Hooks for Limited {
+    fn first_stopped(&self, at: u64) {
+        if let Some(gate) = &self.first_stopped {
+            assert_eq!(at, 8 * MIB as u64, "only the first piece has been read");
+            gate.arrived();
+        }
+    }
     async fn cancellable<F: std::future::Future>(&self, future: F) -> Result<F::Output, String> {
         Ok(future.await)
     }
@@ -1185,13 +1192,14 @@ fn a_server_that_refuses_a_segment_gets_the_rest_in_one_stream() {
 }
 
 #[test]
-fn a_refusal_after_the_first_response_stopped_is_finished_in_one_more_stream() {
+fn aurora_a_refusal_after_the_first_response_stopped_is_finished_in_one_more_stream() {
     use range_server::{RangeServer, Scripted};
     let whole = big(32 * MIB);
     let root = Root::new();
     // The first answer takes its piece at once; the segments are refused
     // only after it has stopped; the rest then follows the Range.
-    let late = Scripted::ok(&whole, "\"v\"").delayed(Duration::from_millis(400));
+    let stopped = range_server::RequestGate::new();
+    let late = Scripted::ok(&whole, "\"v\"").hold_headers_until(&stopped);
     let server = RangeServer::repeating(vec![
         Scripted::ranged(&whole, "\"v\"").accepting_ranges().hold_body_until_next_request(),
         late.clone(),
@@ -1199,7 +1207,7 @@ fn a_refusal_after_the_first_response_stopped_is_finished_in_one_more_stream() {
         late,
         Scripted::ranged(&whole, "\"v\"").accepting_ranges(),
     ]);
-    let hooks = Limited::new(4);
+    let hooks = Limited { first_stopped: Some(stopped), ..Limited::new(4) };
     let mut slot = root.store().open(&big_key(&whole), whole.len() as u64).unwrap();
     let (result, seen) = segmented_once(&server, &mut slot, whole.len() as u64, &hooks);
     result.unwrap();
