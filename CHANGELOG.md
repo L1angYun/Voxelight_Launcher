@@ -42,7 +42,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Refreshing the library during a loader switch now keeps the correct loader settings whether the switch succeeds or rolls back.
 - New named instances appear only when their profile and separate saves and mods folders are ready. An interrupted setup no longer leaves a half-created folder blocking the name.
 - During restore or modpack update recovery, the launcher blocks deletion or replacement of a required parent version, even if the instance uses different capitalization for its name.
-- If a resource update was interrupted, recover it before copying the instance or changing its game directory. This keeps the original mods available for recovery.
+- If a resource update was interrupted, recover it before copying the instance or changing its game directory. Update history can now restore the instance’s own files even if you switched to Shared in an older version.
 - Copying an instance stops if its game folder is unavailable, so a same-named instance in another folder keeps its files private.
 - If a world folder starts with `.world-import-`, Retry now lets you edit the name so the imported world stays visible.
 - You can cancel a world data pack import from Downloads. If any files need checking, you’ll see their names when you reopen that world’s data packs.

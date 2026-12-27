@@ -414,8 +414,44 @@ pub async fn list_resource_update_history(
 ) -> Result<Vec<crate::resource_transactions::ResourceHistory>, String> {
     let kind = ResourceKind::parse(&resource_type)?;
     let _operation = state.operation.lock().await;
-    let directory = history_target(&state, &version_id, instance_id.as_deref(), kind)?;
-    crate::resource_transactions::history(&directory)
+    history_for_target(&state, &version_id, instance_id.as_deref(), kind)
+}
+
+// Older versions allowed a switch to Shared with a single update still
+// parked. Keep its ID distinct from history in the active game directory.
+const ISOLATED_RECOVERY: &str = "isolated/";
+
+fn inactive_version_directory(
+    data: &crate::models::Persisted, version_id: &str, instance_id: Option<&str>, kind: ResourceKind,
+) -> Result<Option<PathBuf>, String> {
+    let Some(instance) = crate::instance_paths::target_instance(data, version_id, instance_id)? else {
+        return Ok(None);
+    };
+    if !instance.is_version_folder() || instance.isolated || instance.version_id != version_id {
+        return Ok(None);
+    }
+    let owner = if instance.game_folder.is_empty() { &data.config.game_directory } else { &instance.game_folder };
+    let root = crate::storage::configured_game_root(Path::new(owner))?;
+    let version = crate::storage::safe_join(&root, &format!("versions/{}", instance.version_id))?;
+    crate::storage::safe_join(&version, kind.folder()).map(Some)
+}
+
+pub(crate) fn history_for_target(
+    state: &LauncherState, version_id: &str, instance_id: Option<&str>, kind: ResourceKind,
+) -> Result<Vec<crate::resource_transactions::ResourceHistory>, String> {
+    let data = state.snapshot()?;
+    let directory = resource_directory(&data, version_id, instance_id, kind)?;
+    let mut rows = crate::resource_transactions::history(&directory)?;
+    if let Some(inactive) = inactive_version_directory(&data, version_id, instance_id, kind)? {
+        for mut row in crate::resource_transactions::read_history(&inactive, false)? {
+            if row.can_recover {
+                row.update_id.insert_str(0, ISOLATED_RECOVERY);
+                rows.push(row);
+            }
+        }
+        rows.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+    }
+    Ok(rows)
 }
 
 #[tauri::command]
@@ -493,6 +529,17 @@ pub(crate) fn recover_resource_update_inner(
     }
     if let Some(id) = update_id.strip_prefix(batch::PREFIX) {
         return batch::recover(directory.parent().ok_or("Invalid game folder")?, id).map(batch_result);
+    }
+    if let Some(id) = update_id.strip_prefix(ISOLATED_RECOVERY) {
+        let inactive = inactive_version_directory(&data, version_id, instance_id, kind)?
+            .ok_or(crate::errors::RESOURCE_RECOVERY_CONFLICT)?;
+        let game = crate::storage::canonical_game_directory(inactive.parent().ok_or("Invalid game folder")?)?;
+        if running.iter().any(|item| crate::storage::same_canonical_directory(&game, Path::new(&item.game_directory))) {
+            return Err(AppError::new(crate::errors::RESOURCE_RECOVERY_RUNNING));
+        }
+        let mut result = crate::resource_transactions::recover_one(&inactive, id)?;
+        result.update_id = update_id.to_owned();
+        return Ok(result);
     }
     crate::resource_transactions::recover_one(&directory, update_id)
 }

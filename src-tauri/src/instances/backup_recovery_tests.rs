@@ -5578,6 +5578,54 @@ fn aurora_vs04_parked_mods_block_isolation_and_copy() {
 }
 
 #[test]
+fn aurora_shared_history_recovers_only_the_registered_versions_parked_mods() {
+    use crate::resource_request::ResourceKind;
+    use crate::resource_updates::{history_for_target, recover_resource_update_inner};
+    use crate::instance_isolation::set_instance_isolation_inner;
+    let (_holder, state, pack) = named_pack_fixture();
+    set_instance_isolation_inner(&state, &pack.id, false, false).unwrap();
+    let shared = Path::new(&pack.game_folder).join("mods");
+    fs::create_dir_all(&shared).unwrap();
+    fs::write(shared.join("Aurora.jar"), b"shared").unwrap();
+    // An older launcher allowed switching to Shared while these files were parked.
+    let mods = Path::new(&pack.game_directory).join("mods");
+    let id = Uuid::new_v4().to_string();
+    let path = crate::resource_history::journal_path(&crate::resource_history::history_root(&mods).unwrap(), &id).unwrap();
+    let transaction = path.parent().unwrap();
+    let before = transaction.join("before");
+    fs::create_dir_all(&before).unwrap();
+    fs::create_dir(transaction.join("next")).unwrap();
+    fs::write(before.join("Aurora.jar"), b"original").unwrap();
+    crate::resource_history::save_journal(&path, &crate::resource_history::Journal {
+        id, name: "Aurora".into(), status: "parking".into(),
+        created_at: chrono::Utc::now().to_rfc3339(), directory: mods.display().to_string(),
+        projects: vec!["Aurora".into()], before_exists: true, returning_inventory: None,
+        before: collect_files(&before).unwrap(), after: vec![],
+    }).unwrap();
+    let isolate = || set_instance_isolation_inner(&state, &pack.id, true, false);
+    assert_eq!(isolate().unwrap_err(), crate::errors::RESOURCE_RECOVERY_REQUIRED);
+    let history = || history_for_target(&state, "Pack", Some(&pack.id), ResourceKind::Mod).unwrap();
+    let rows = history();
+    assert_eq!(rows.len(), 1);
+    assert!(rows[0].can_recover);
+    let recover = |running: &[crate::running_games::RunningGame]| recover_resource_update_inner(
+        &state, "Pack", Some(&pack.id), ResourceKind::Mod, &rows[0].update_id, running,
+    );
+    let game = crate::running_games::RunningGame {
+        game_id: "Aurora".into(), pid: 7, version_id: "Aurora".into(), instance_id: None,
+        game_directory: pack.game_directory.clone(), started_at: "now".into(),
+        patched_lwjgl: None, library_root: String::new(),
+    };
+    assert_eq!(recover(&[game]).err().unwrap().code, "resource.recoveryRunning");
+    assert!(!mods.exists());
+    assert_eq!(recover(&[]).unwrap().status, "recovered");
+    assert!(history().is_empty());
+    assert_eq!(fs::read(shared.join("Aurora.jar")).unwrap(), b"shared");
+    assert_eq!(fs::read(mods.join("Aurora.jar")).unwrap(), b"original");
+    assert!(isolate().unwrap().isolated);
+}
+
+#[test]
 fn aurora_vs02_parked_child_protects_its_parent() {
     let (_holder, state, pack) = named_pack_fixture();
     let live = Path::new(&pack.game_directory);
