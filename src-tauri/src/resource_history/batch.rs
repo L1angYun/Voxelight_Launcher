@@ -12,6 +12,11 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, BufReader, Read, Write}, path::{Path, PathBuf}};
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static DURING_PUBLICATION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) const PREFIX: &str = "batch/";
 const INVALID: &str = "Invalid resource update history";
 const KINDS: [ResourceKind; 3] = [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader];
@@ -360,6 +365,8 @@ impl Batch {
         self.save(transaction)?;
         let commit = || -> AppResult<()> {
             block_launch(game, transaction, &self.id)?;
+            #[cfg(test)]
+            if let Some(action) = DURING_PUBLICATION.take() { action(); }
             for step in moves {
                 step.execute(self, &mut rename)?;
                 if undo && !step.park { self.restored += 1; }

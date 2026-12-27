@@ -285,7 +285,7 @@ pub(crate) async fn update_resources_for_state(
     let game = crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())?;
     let total = updates.len();
     let task = state.control.begin("resource-update", &format!("batch:{total}"), "更新资源及必需前置")?;
-    let result = stage_updates(state, &version_id, instance_id.as_deref(), &game, updates).await;
+    let result = stage_updates(state, &task, &version_id, instance_id.as_deref(), &game, updates).await;
     let failure = match &result {
         Ok(done) => done.failure.as_ref(),
         Err(error) => Some(error),
@@ -317,7 +317,7 @@ async fn prepare_folder(
 /// copy. Each attempt can fail independently. No live file moves until the
 /// successful changes have one durable record and their originals still match.
 async fn stage_updates(
-    state: &Arc<LauncherState>, version: &str, instance: Option<&str>, game: &Path, updates: Vec<UpdateRequest>,
+    state: &Arc<LauncherState>, task: &str, version: &str, instance: Option<&str>, game: &Path, updates: Vec<UpdateRequest>,
 ) -> AppResult<UpdateResult> {
     use crate::resource_history::{self, batch};
     let root = batch::batch_root(game)?;
@@ -386,14 +386,19 @@ async fn stage_updates(
     if !batch.items.is_empty() {
         state.control.checkpoint().await?;
         batch.prepare(&transaction)?;
-        state.control.checkpoint().await?;
-        batch.publish(game, &transaction, crate::resource_transactions::require_no_pending, || {
-            // Verification can take time. Only hand the stage to recovery
-            // once the full plan is ready to commit without interruption.
-            state.control.task_cancellation().check()?;
-            stage.preserve();
-            Ok(())
-        })?;
+        loop {
+            state.control.checkpoint().await?;
+            let mut paused = false;
+            let publication = batch.publish(game, &transaction, crate::resource_transactions::require_no_pending, || {
+                state.control.claim_start(task, &mut paused)?;
+                stage.preserve();
+                Ok(())
+            });
+            if !paused {
+                publication?;
+                break;
+            }
+        }
         result.cleanup_pending = batch.cleanup_pending(game);
         resource_history::tidy_batches(game);
     }

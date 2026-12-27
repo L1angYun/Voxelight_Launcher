@@ -1689,6 +1689,29 @@ impl DownloadControl {
         }).await
     }
 
+    /// Atomically leave the cancellable phase before spawning or publishing.
+    /// A pause requires a fresh preflight after the task resumes.
+    pub(crate) fn claim_start(&self, task_id: &str, paused: &mut bool) -> Result<(), String> {
+        let state = self.scheduler.lock().map_err(|_| CANCELLED)?;
+        if state.active.as_deref() != Some(task_id) {
+            return Err(CANCELLED.into());
+        }
+        let task = state.live.get(task_id).ok_or(CANCELLED)?;
+        // Lumen can also cancel independently of the scheduler lock.
+        if task.signal.send_if_modified(|current| {
+            *paused = *current == RunSignal::Paused;
+            if *current != RunSignal::Ready {
+                return false;
+            }
+            *current = RunSignal::Starting;
+            true
+        }) {
+            Ok(())
+        } else {
+            Err(CANCELLED.into())
+        }
+    }
+
     /// Keep the task cancellable during final verification and account admission.
     /// Claim once, immediately before spawn. A pause repeats the checks on resume.
     pub(crate) async fn start_game_checked<T>(
@@ -1702,24 +1725,7 @@ impl DownloadControl {
             let mut paused = false;
             let result = verify(&mut || {
                 self.check_spawn(task_id)?;
-                let state = self.scheduler.lock().map_err(|_| CANCELLED)?;
-                if state.active.as_deref() != Some(task_id) {
-                    return Err(CANCELLED.into());
-                }
-                let task = state.live.get(task_id).ok_or(CANCELLED)?;
-                // Lumen can also cancel independently of the scheduler lock.
-                if task.signal.send_if_modified(|current| {
-                    paused = *current == RunSignal::Paused;
-                    if *current != RunSignal::Ready {
-                        return false;
-                    }
-                    *current = RunSignal::Starting;
-                    true
-                }) {
-                    Ok(())
-                } else {
-                    Err(CANCELLED.into())
-                }
+                self.claim_start(task_id, &mut paused)
             });
             if !paused {
                 return result;

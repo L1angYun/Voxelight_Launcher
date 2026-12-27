@@ -2482,6 +2482,12 @@ fn aurora_one_update_selection_keeps_only_successes_and_undoes_them_together() {
     ]);
     let endpoints = Endpoints::set(&state, &api, &cdn);
     let runtime = c8_runtime();
+    let during = state.clone();
+    crate::resource_history::batch::DURING_PUBLICATION.set(Some(Box::new(move || {
+        let task = during.control.list().into_iter().find(|job| job.kind == "resource-update").unwrap();
+        during.control.set_paused(&task.id, true);
+        during.control.cancel(&task.id);
+    })));
     let requests = [("Aurora.jar", "bright"), ("Sky.jar", "unknown"), ("Night.jar.disabled", "dark")];
     let updates = requests.iter().map(|(file, id)| serde_json::from_value(serde_json::json!({
         "fileName": file, "resourceType": "mod", "newVersionId": id, "source": "modrinth",
@@ -2492,6 +2498,7 @@ fn aurora_one_update_selection_keeps_only_successes_and_undoes_them_together() {
     assert_eq!(failures, [1]);
     let task = state.control.list().into_iter().find(|job| job.kind == "resource-update").unwrap();
     assert_eq!(task.target, "batch:3:1");
+    assert_eq!(task.status, "failed");
     assert_eq!(fs::read(directory.join("bright.jar")).unwrap(), b"bright");
     assert_eq!(fs::read(directory.join("dark.jar.disabled")).unwrap(), b"dark");
     assert_eq!(fs::read(directory.join("Sky.jar")).unwrap(), b"unchanged");

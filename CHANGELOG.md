@@ -26,7 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - World backups with large, repetitive files can now be imported again.
 - If a local import fails, the launcher keeps files replaced by another app and lists anything you should check before trying again. This includes world data packs.
 - Undo now keeps a mod with the exact library version it needs when you roll back a batch of Modrinth updates.
-- Cancelling a batch before installation starts now leaves all the selected files unchanged, including updates that finished downloading.
+- Cancelling a batch before installation leaves all selected files unchanged. Once installation starts, Downloads shows the result even if you press Cancel.
 - After restoring an instance backup, you can finish undoing the first mod installed into an empty folder.
 - If a resource update was interrupted, finish recovery before copying the instance.
 - Retrying a failed install now stops before touching a replacement instance or a different game folder. If the original destination was never saved, choose it again to start a new install.
