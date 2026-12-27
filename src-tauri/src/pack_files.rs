@@ -1,7 +1,7 @@
 //! Fetching the files of a modpack, resuming them, and keeping their cache small.
 
 use crate::{
-    managed_pack::{LockedPackFile, MAX_ARCHIVE_BYTES, hashes, valid_hash},
+    managed_pack::{LockedPackFile, MAX_ARCHIVE_BYTES, hashes_controlled, valid_hash},
     state::LauncherState,
     storage::{checked_absolute, safe_join},
 };
@@ -117,16 +117,19 @@ pub(crate) fn sweep_pack_downloads(directory: &Path, min_age: std::time::Duratio
 
 /// The receipt is taken from the copy in the stage, so neither a stale cache
 /// entry nor a change between hashing and copying can produce a false receipt.
-pub(crate) fn staged_receipt(
+pub(crate) async fn staged_receipt(
+    control: &crate::downloads::DownloadControl,
     target: &Path,
     downloaded: bool,
     matches: impl Fn(&(String, String, u64)) -> bool,
 ) -> Result<VerifiedPackFile, String> {
-    let checked = (|| {
-        let (sha1, sha512, size) = hashes(target)?;
-        let sha256 = crate::storage::sha256(target)?;
-        Ok::<_, String>(((sha1, sha512, size), sha256))
-    })();
+    let path = target.to_owned();
+    let checkpoint = control.blocking_checkpoint();
+    let checked = tokio::task::spawn_blocking(move || {
+        let mut sha256 = sha2::Sha256::new();
+        let values = hashes_controlled(&path, &checkpoint, Some(&mut sha256))?;
+        Ok::<_, String>((values, format!("{:x}", sha256.finalize())))
+    }).await.map_err(|e| e.to_string()).and_then(|result| result);
     match checked {
         Ok((values, sha256)) if matches(&values) => {
             let mut receipt = VerifiedPackFile::receipt(downloaded, values);
@@ -196,10 +199,17 @@ pub(crate) async fn fetch_verified(
         .ok_or("文件缺少校验值")?
         .to_ascii_lowercase();
     let cache = safe_join(&cache_root, &format!("{cache_key}.bin"))?;
-    let cached = if cache.is_file() { Some(hashes(&cache)?) } else { None };
+    let cached = if cache.is_file() {
+        let path = cache.clone();
+        let checkpoint = state.control.blocking_checkpoint();
+        Some(tokio::task::spawn_blocking(move || hashes_controlled(&path, &checkpoint, None))
+            .await.map_err(|e| e.to_string())??)
+    } else {
+        None
+    };
     if cached.filter(&matches).is_some() {
         touch_cache_file(&cache);
-        return stage_copy(&cache, target, false, &matches).await;
+        return stage_copy(&state.control, &cache, target, false, &matches).await;
     }
     crate::disk_space::require_import_space(size, crate::disk_space::available_space(&cache_root))?;
     let network = client(&state, true)?;
@@ -225,7 +235,7 @@ pub(crate) async fn fetch_verified(
     }
     let download = PackFileDownload { network: &network, parts: &parts, key: key.as_ref(), cache_root: &cache_root, cache: &cache, size };
     download.into_cache(&allowed, &state.control, &trusted_response, &matches, rejected).await?;
-    stage_copy(&cache, target, true, &matches).await
+    stage_copy(&state.control, &cache, target, true, &matches).await
 }
 
 /// Every try of one modpack file at one URL, including tries that continued its part.
@@ -430,6 +440,7 @@ pub(crate) async fn fetch_whole(
 /// Copies a verified cache file into the stage without replacing anything
 /// there (H08): through a part beside the target, then a no-replace move.
 pub(crate) async fn stage_copy(
+    control: &crate::downloads::DownloadControl,
     cache: &Path,
     target: &Path,
     downloaded: bool,
@@ -442,8 +453,9 @@ pub(crate) async fn stage_copy(
     let mut input = tokio::fs::File::open(cache).await.map_err(|e| e.to_string())?;
     let size = input.metadata().await.map_err(|e| e.to_string())?.len();
     crate::disk_space::require_import_space(size, crate::disk_space::available_space(parent))?;
-    tokio::io::copy(&mut input, part.file()).await.map_err(|e| e.to_string())?;
+    crate::download_io::copy_controlled(control, &mut input, part.file()).await?;
     part.file().sync_all().await.map_err(|e| e.to_string())?;
+    control.checkpoint().await?;
     part.publish_new(target).map_err(|error| {
         if error.kind() == std::io::ErrorKind::AlreadyExists {
             "整合包目标文件已存在，拒绝覆盖".to_owned()
@@ -451,7 +463,7 @@ pub(crate) async fn stage_copy(
             error.to_string()
         }
     })?;
-    staged_receipt(target, downloaded, matches)
+    staged_receipt(control, target, downloaded, matches).await
 }
 
 /// Older launchers did not lock one-shot files. Give them the same grace

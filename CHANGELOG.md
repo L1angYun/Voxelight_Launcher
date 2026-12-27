@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Pause and Cancel now work while the launcher checks and copies cached modpack files.
 - Cancelling a shared pack preview now stops the file scan, even while it checks a large world.
 - Cancelling a Minecraft installation during the final client file copy now stops it before the new file goes live.
 - Imported packs stay visible in the Library when another instance still refers to a missing loader folder with the same name.

@@ -1917,12 +1917,12 @@ fn c1_online_install_sweeps_guards_and_verifies_the_staged_copy() {
     let (fetch, _) = fetch.split_once("\n}").unwrap();
     // Both the cache hit and the download stage through stage_copy, which
     // ends by verifying the staged copy.
-    assert_eq!(fetch.matches("stage_copy(&cache, target, ").count(), 2);
-    assert!(fetch.contains("stage_copy(&cache, target, false, &matches)") && fetch.contains("stage_copy(&cache, target, true, &matches)"));
+    assert_eq!(fetch.matches("stage_copy(&state.control, &cache, target, ").count(), 2);
+    assert!(fetch.contains("stage_copy(&state.control, &cache, target, false, &matches)") && fetch.contains("stage_copy(&state.control, &cache, target, true, &matches)"));
     assert!(!fetch.contains("staged_receipt("), "the receipt comes from stage_copy");
     let (_, stage) = source.split_once("async fn stage_copy(").unwrap();
     let (stage, _) = stage.split_once("\n}").unwrap();
-    assert!(stage.trim_end().ends_with("staged_receipt(target, downloaded, matches)"));
+    assert!(stage.trim_end().ends_with("staged_receipt(control, target, downloaded, matches).await"));
     assert_eq!(stage.matches("staged_receipt(").count(), 1);
     assert!(!stage.contains("VerifiedPackFile::receipt("), "stage_copy takes its receipt only from the staged copy");
     assert!(stage.contains("part.publish_new(target)"), "the stage never replaces a file");
@@ -1959,11 +1959,12 @@ fn c1_staged_receipt_rejects_and_removes_a_copy_that_does_not_match() {
     fs::create_dir_all(&root).unwrap();
     let target = root.join("file.jar");
     fs::write(&target, b"tampered").unwrap();
-    let error = staged_receipt(&target, false, |values| values.2 == 8 && values.0 == "0".repeat(40));
+    let control = crate::downloads::DownloadControl::default();
+    let error = block_on(staged_receipt(&control, &target, false, |values| values.2 == 8 && values.0 == "0".repeat(40)));
     let removed = !target.exists();
     fs::write(&target, b"expected").unwrap();
     let sha1 = format!("{:x}", Sha1::digest(b"expected"));
-    let receipt = staged_receipt(&target, true, |values| values.0 == sha1).unwrap();
+    let receipt = block_on(staged_receipt(&control, &target, true, |values| values.0 == sha1)).unwrap();
     cleanup(&root);
     assert!(error.is_err() && removed);
     assert!(receipt.downloaded);
@@ -2263,11 +2264,12 @@ fn u0266_staging_a_cached_file_never_replaces_one_that_appeared() {
     let sizes = (format!("{:x}", Sha1::digest(bytes)), format!("{:x}", Sha512::digest(bytes)), bytes.len() as u64);
     let matches = |values: &(String, String, u64)| *values == sizes;
     let target = root.join("stage").join("mods").join("a.jar");
-    let receipt = block_on(stage_copy(&cache, &target, true, &matches)).unwrap();
+    let control = crate::downloads::DownloadControl::default();
+    let receipt = block_on(stage_copy(&control, &cache, &target, true, &matches)).unwrap();
     assert_eq!((receipt.size, receipt.downloaded), (bytes.len() as u64, true));
     assert_eq!(fs::read(&target).unwrap(), bytes);
     fs::write(&target, b"user file").unwrap();
-    let error = block_on(stage_copy(&cache, &target, false, &matches)).err().unwrap();
+    let error = block_on(stage_copy(&control, &cache, &target, false, &matches)).err().unwrap();
     assert!(error.contains("已存在"), "{error}");
     assert_eq!(fs::read(&target).unwrap(), b"user file");
     let leftovers: Vec<_> = fs::read_dir(target.parent().unwrap()).unwrap().flatten().map(|entry| entry.file_name()).collect();
@@ -4001,4 +4003,23 @@ fn aurora_preview_cancelled_during_inventory_without_mods_stops() {
     hook(&root.join("saves/Example/level.dat"), "entry", move || cancel.control.cancel(&task));
     let result = block_on(build_shared_export_plan(&state, &instance, root, Default::default()));
     assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+}
+
+#[test]
+fn aurora_cancelled_cache_hit_does_not_stage_a_file() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let directory = state.data_dir.join("pack-cache");
+    fs::create_dir_all(&directory).unwrap();
+    let bytes = b"Aurora";
+    let sha512 = format!("{:x}", Sha512::digest(bytes));
+    let cache = directory.join(format!("{sha512}.bin"));
+    fs::write(&cache, bytes).unwrap();
+    let expected = BTreeMap::from([("sha512".to_owned(), sha512)]);
+    let target = holder.path().join("game/versions/Aurora/mods/a.jar");
+    let task = state.control.begin("modpack", "Aurora", "Aurora").unwrap();
+    state.control.cancel(&task);
+    let result = block_on(fetch_verified(&state, &[], &target, bytes.len() as u64, &expected));
+    assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
+    assert!(!target.exists() && cache.is_file());
 }
