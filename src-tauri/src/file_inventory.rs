@@ -6,7 +6,7 @@ use crate::{
     storage::{checked_absolute, retry_transient_io, safe_join, sha256},
 };
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, fs, io::{self, ErrorKind, Read}, path::Path};
+use std::{collections::BTreeMap, fs, io::{self, ErrorKind, Read, Write}, path::Path};
 
 pub(crate) const MAX_TREE_BYTES: u64 = 32 * 1024 * 1024 * 1024;
 pub(crate) const MAX_TREE_FILES: usize = 100_000;
@@ -25,6 +25,43 @@ pub(crate) struct FileRecord {
 
 pub(crate) fn sync_checkpoint(state: &LauncherState) -> Result<(), String> {
     tokio::runtime::Handle::current().block_on(state.control.checkpoint())
+}
+
+// A single world file or server JAR can take minutes on a slow drive.
+fn read_chunks(
+    source: &Path,
+    state: &LauncherState,
+    mut consume: impl FnMut(&[u8]) -> Result<(), String>,
+) -> Result<(), String> {
+    let mut file = fs::File::open(source).map_err(|e| format!("无法读取实例文件：{e}"))?;
+    let mut buffer = [0; 128 * 1024];
+    loop {
+        sync_checkpoint(state)?;
+        let count = file.read(&mut buffer).map_err(|e| format!("读取实例文件失败：{e}"))?;
+        if count == 0 { return Ok(()); }
+        consume(&buffer[..count])?;
+        crate::test_points::at(source, "file-chunk");
+    }
+}
+
+pub(crate) fn hash_controlled(source: &Path, control: Option<&LauncherState>) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    let Some(state) = control else { return sha256(source) };
+    let mut hash = Sha256::new();
+    read_chunks(source, state, |chunk| {
+        hash.update(chunk);
+        Ok(())
+    })?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
+pub(crate) fn copy_controlled(source: &Path, target: &Path, control: Option<&LauncherState>) -> Result<(), String> {
+    let failed = |e| format!("复制实例文件失败：{e}");
+    let Some(state) = control else {
+        return fs::copy(source, target).map(|_| ()).map_err(failed);
+    };
+    let mut output = fs::File::create_new(target).map_err(failed)?;
+    read_chunks(source, state, |chunk| output.write_all(chunk).map_err(failed))
 }
 
 /// A staged publish must contain exactly the files the plan or import
@@ -244,7 +281,7 @@ pub(crate) fn collect_files_in_scope(
                 files.push(FileRecord {
                     relative,
                     size: metadata.len(),
-                    sha256: sha256(&path)?,
+                    sha256: hash_controlled(&path, control)?,
                 });
             } else {
                 return Err(TREE_SPECIAL_FILE.into());
@@ -318,9 +355,11 @@ pub(crate) fn copy_into_snapshot(
         if let Some(parent) = to.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        fs::copy(&from, &to).map_err(|e| format!("复制实例文件失败：{e}"))?;
+        // Instance clones and updates keep their native file-copy semantics.
+        let copy_control = if scope == InventoryScope::All { control } else { None };
+        copy_controlled(&from, &to, copy_control)?;
         if fs::metadata(&to).map_err(|e| e.to_string())?.len() != record.size
-            || sha256(&to)? != record.sha256
+            || hash_controlled(&to, control)? != record.sha256
         {
             return Err(COPY_MISMATCH.into());
         }
