@@ -6,7 +6,7 @@ import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import { normalizeError, type LauncherError } from "../../lib/errors";
 import type { DiscoverType, ResourceContext, ResourceCreateRequest, ResourceInstallResult, ResourceInstanceResult, ResourceProjectDetails, ResourceSource, ResourceTargetFlow, ResourceTargetPlan, ResourceTaskTarget, ResourceVersionPage, TargetRow } from "./types";
-import { modLoader, projectTargetFit, type FittableInstance } from "./versionFits";
+import { modLoader, projectDeclaredLoaders, projectTargetFit, type FittableInstance } from "./versionFits";
 
 const targetErrors = new Set(["resource.loaderRequired", "resource.noCompatibleVersion", "resource.versionMissing"]);
 
@@ -30,6 +30,8 @@ export const DISCOVER_SORTS: Record<ResourceSource, readonly DiscoverSort[]> = {
   modrinth: ["relevance", "downloads", "follows", "newest", "updated"],
   curseforge: ["downloads", "updated", "featured", "popularity", "name"],
 };
+// Session favorites have titles and download counts but no source ranking or dates.
+const FAVORITE_SORTS: readonly DiscoverSort[] = ["downloads", "name"];
 export const DEFAULT_SORT: Record<ResourceSource, DiscoverSort> = {
   modrinth: "relevance",
   curseforge: "downloads",
@@ -148,7 +150,9 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   const [search, updateSearch] = useState("");
   const [retryNonce, setRetryNonce] = useState(0);
   const [rawSort, updateSort] = useState<DiscoverSort>(DEFAULT_SORT.modrinth);
-  const sort = DISCOVER_SORTS[source].includes(rawSort) ? rawSort : DEFAULT_SORT[source];
+  const [favoriteSort, setFavoriteSort] = useState<DiscoverSort>("downloads");
+  const sorts = favoritesOnly ? FAVORITE_SORTS : DISCOVER_SORTS[source];
+  const sort = favoritesOnly ? favoriteSort : rawSort;
   const [matchRequested, updateMatchInstance] = useState(Boolean(targetVersionId));
   const matchInstance = bound || (matchRequested && Boolean(targetVersionId));
   const [gameVersion, updateGameVersion] = useState("");
@@ -235,11 +239,12 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     }
   }, [source]);
   const setSort = useCallback((next: DiscoverSort) => {
-    if (next !== sort && DISCOVER_SORTS[source].includes(next)) {
+    if (next !== sort && sorts.includes(next)) {
       restartSearch();
-      updateSort(next);
+      if (favoritesOnly) setFavoriteSort(next);
+      else updateSort(next);
     }
-  }, [sort, source]);
+  }, [favoritesOnly, sort, sorts]);
   const setResourceType = useCallback((next: DiscoverType) => {
     if (next !== resourceType) { restartSearch(); updateResourceType(next); }
   }, [resourceType]);
@@ -323,7 +328,14 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
       const matchedTarget = matchInstance && targetInstanceId ? value : undefined;
       if (favoritesOnly) {
         const needle = search.toLowerCase();
-        const items = (saved ?? []).filter(item => [item.title, item.author, item.slug].some(value => value?.toLowerCase().includes(needle)));
+        const items = (saved ?? []).filter(item => {
+          if (filters.gameVersion && !item.versions.includes(filters.gameVersion)) return false;
+          if (filters.loader && !projectDeclaredLoaders(item).includes(filters.loader)) return false;
+          return [item.title, item.author, item.slug].some(value => value?.toLowerCase().includes(needle));
+        });
+        items.sort(sort === "name"
+          ? (a, b) => a.title.localeCompare(b.title)
+          : (a, b) => b.downloads - a.downloads);
         setResult({ key: contextKey, source, items, total: items.length, hasMore: false, filters, matchedTarget });
         return;
       }
@@ -752,7 +764,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
   function completed() { reportNotice("instanceInstalled"); }
 
   return { queue, canUseProject, saved, favorite, favoritesOnly, setFavoritesOnly, source, setSource, resourceType, setResourceType, query, setQuery, search, setSearch,
-    sort, setSort, matchInstance, setMatchInstance, gameVersion, setGameVersion: setGameVersionFilter,
+    sorts, sort, setSort, matchInstance, setMatchInstance, gameVersion, setGameVersion: setGameVersionFilter,
     loader, setLoader: setLoaderFilter, clearFilters,
     resources, loading, loadingMore, loadMore, loadMoreError, hasMore, total, focusId, clearFocus,
     stale, resultKey: result.key, error, notice, feedback, clearFeedback, context,

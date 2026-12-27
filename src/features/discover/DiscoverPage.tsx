@@ -34,7 +34,7 @@ import { queueItem } from "./installQueue";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectDetailsDrawer } from "./ProjectDetailsDrawer";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
-import { DISCOVER_PAGE_SIZE, DISCOVER_RESULT_LIMIT, DISCOVER_SORTS, useDiscover, type DiscoverLoaderFilter, type DiscoverSort } from "./useDiscover";
+import { DISCOVER_PAGE_SIZE, DISCOVER_RESULT_LIMIT, useDiscover, type DiscoverLoaderFilter, type DiscoverSort } from "./useDiscover";
 import { InstallTargetDialog } from "./InstallTargetDialog";
 import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import type { ResourceContext } from "./types";
@@ -147,7 +147,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const targetInstance = boundInstance ?? selectedInstance;
   const targetVersionId = boundInstance?.versionId ?? selectedVersionId;
   const targetName = targetInstance?.name || (targetVersionId ? t("discover:versionDirectoryTarget", { version: context?.gameVersion ?? targetVersionId }) : t("discover:versionDirectory"));
-  const sortOptions = DISCOVER_SORTS[source].map(value => ({ value, label: t("discover:sort." + value) }));
+  const sortOptions = discover.sorts.map(value => ({ value, label: t("discover:sort." + value) }));
   const reachableTotal = total !== undefined ? Math.min(total, DISCOVER_RESULT_LIMIT) : undefined;
   const countText = !loading && !error
     ? reachableTotal !== undefined
@@ -167,6 +167,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   // `get_resource_context` resolves to a context or rejects; a missing answer
   // still leaves the browsing UI usable instead of dereferencing nothing.
   const vanillaTarget = resourceType === "mod" && context != null && !modLoader(context.loader);
+  const emptyFavorites = favoritesOnly && !saved?.length;
   // Matching a vanilla instance can find no mods at all: the empty state says
   // why and how to go on, instead of "nothing found" beside a loader notice.
   const vanillaEmpty = !favoritesOnly && vanillaTarget && matchInstance && !loading && !error && resources.length === 0;
@@ -380,10 +381,10 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
             action={boundInstance ? undefined : <div className="vx-action-row">
               <Button variant="secondary" size="sm" onClick={clearFilters}>{t("discover:vanillaEmpty.browseAll")}</Button>
             </div>} /> : null}
-          {favoritesOnly && !loading && !error && !resources.length ? <EmptyState graphic="blueprint"
+          {emptyFavorites && !loading && !error && !resources.length ? <EmptyState graphic="blueprint"
             title={t("discover:queue.noFavorites")} description={t("discover:queue.favoritesHint")}
             action={<Button size="sm" onClick={() => setFavoritesOnly(false)}>{t("discover:queue.browse")}</Button>} /> : null}
-          {!favoritesOnly && !vanillaEmpty && !loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint"
+          {!emptyFavorites && !vanillaEmpty && !loading && !error && resources.length === 0 ? <EmptyState graphic="blueprint"
             title={trimmedQuery ? t("discover:noResultsFor", { query: trimmedQuery }) : t("discover:noResults")}
             description={trimmedQuery ? t("discover:noResultsDescriptionQuery") : t("discover:noResultsDescription")}
             action={<div className="vx-action-row">
@@ -392,7 +393,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                 : matchInstance && !boundInstance
                   ? <Button variant="secondary" size="sm" onClick={clearFilters}>{t("discover:noResultsUnmatch")}</Button>
                   : null}
-              {onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openDownloadSettings")}</Button> : null}
+              {!favoritesOnly && onOpenSettings ? <Button variant="ghost" size="sm" onClick={onOpenSettings}>{t("discover:openDownloadSettings")}</Button> : null}
             </div>} /> : null}
           {/* The skeleton shares the list's grid cell and top edge; when the rows
               arrive it dissolves over them while they slide in one by one. */}

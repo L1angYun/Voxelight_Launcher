@@ -165,6 +165,44 @@ it.each([
   }
 });
 
+it.each(["modrinth", "curseforge"] as const)("filters Aurora session favorites by version and loader on %s", async source => {
+  const fabric = { ...project, versions: ["1.21.1"], categories: ["fabric"] };
+  const forge = { ...second, versions: ["1.21.1"], loaders: ["forge"] };
+  const older = { ...fresh, versions: ["1.20.4"], loaders: ["forge"] };
+  searchMock.mockResolvedValue(page([fabric, forge, older]));
+  await render();
+  await act(async () => { current.setSource(source); current.clearFilters(); });
+  await act(async () => { for (const item of current.resources) current.favorite(item); });
+  searchMock.mockClear();
+  await act(async () => current.setFavoritesOnly(true));
+  expect(current.total).toBe(3);
+  await act(async () => current.setGameVersion("1.21.1"));
+  expect(current.total).toBe(2);
+  await act(async () => current.setLoader("forge"));
+  expect(current.resources).toEqual([forge]);
+  await act(async () => current.setMatchInstance(true));
+  expect(current.resources).toEqual([fabric]);
+  await act(async () => current.clearFilters());
+  expect(current.total).toBe(3);
+  expect(searchMock).not.toHaveBeenCalled();
+});
+
+it("sorts Aurora favorites locally and restores the source sort on return", async () => {
+  const alpha = { ...project, title: "Aurora A", downloads: 10 };
+  const beta = { ...second, title: "Aurora B", downloads: 50 };
+  searchMock.mockResolvedValue(page([alpha, beta]));
+  await render();
+  await act(async () => { current.clearFilters(); current.setSort("newest"); });
+  await act(async () => { current.favorite(beta); current.favorite(alpha); });
+  await act(async () => current.setFavoritesOnly(true));
+  expect(current.sort).toBe("downloads");
+  expect(current.resources).toEqual([beta, alpha]);
+  await act(async () => current.setSort("name"));
+  expect(current.resources).toEqual([alpha, beta]);
+  await act(async () => current.setFavoritesOnly(false));
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ sort: "newest" })]);
+});
+
 it("keeps the Aurora batch after an unrelated profile refresh", async () => {
   const release = await startAuroraQueue();
   await act(async () => recheckInstanceGameVersions());

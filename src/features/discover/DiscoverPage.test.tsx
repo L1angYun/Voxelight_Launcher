@@ -393,6 +393,22 @@ describe("Aurora Discover filters", () => {
     }
   });
 
+  it("distinguishes filtered-out favorites from an empty Aurora shelf", async () => {
+    searchMock.mockResolvedValue(searchPage([{ ...project, loaders: ["fabric"] }]));
+    await render(true, "en-US");
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Star Sodium"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    await submitSearch("Aurora");
+    const results = container.querySelector(".vx-discover-results")!;
+    expect(results.textContent).toContain("No results for");
+    expect(results.textContent).not.toContain("No favorites here");
+    const clear = [...results.querySelectorAll("button")].find(button => button.textContent === "Clear filters")!;
+    await act(async () => clear.click());
+    expect(results.querySelector('[data-project-id="sodium"]')).not.toBeNull();
+    await act(async () => combobox("Sort by").click());
+    expect([...document.querySelectorAll('[role="option"]')].map(item => item.textContent)).toEqual(["Downloads", "Name"]);
+  });
+
   it("shows 26.4.1 on the rows when the version folder still uses 1.20.4", async () => {
     mockLauncher.selectedInstance = undefined;
     mockLauncher.selectedVersionId = "fabric-1.20.4";
