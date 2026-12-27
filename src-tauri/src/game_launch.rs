@@ -718,6 +718,27 @@ pub(crate) async fn prepare_launch_install_and_java<'a>(
     Ok((metadata, java, loader, completion))
 }
 
+// Keep slow storage work before final validation, while the task is cancellable.
+pub(crate) fn checked_reservation<T>(
+    state: &LauncherState,
+    game_id: &str,
+    start: impl FnOnce() -> Result<T, String>,
+) -> Result<T, String> {
+    #[cfg(windows)]
+    {
+        let root = safe_join(&state.data_dir, "running-games")?;
+        let pending = crate::processes::spawn_reservation::reserve(&root, game_id)
+            .map_err(|error| format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX))?;
+        crate::test_points::at(&root, "game-reserved");
+        start().inspect_err(|_| crate::processes::spawn_reservation::clear(&pending))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (state, game_id);
+        start()
+    }
+}
+
 pub(crate) async fn launch_prepared(
     state: Arc<LauncherState>,
     app: AppHandle,
@@ -958,8 +979,8 @@ pub(crate) async fn launch_prepared(
             &arguments[jvm_argument_count..],
         );
         let mut skipped = lwjgl.race_warning(&arguments[..jvm_argument_count], &choice);
-        let files = crate::launch_files::LaunchFiles::capture(&game_dir, std::time::SystemTime::now());
-        let start = || {
+        let start = || checked_reservation(&state, &game_id, || {
+            let files = crate::launch_files::LaunchFiles::capture(&game_dir, std::time::SystemTime::now());
             if let Ok(patch) = &choice {
                 if !patch.still_valid(&state) {
                     // The original providers passed verification before the patch changed.
@@ -974,6 +995,7 @@ pub(crate) async fn launch_prepared(
             if let Some(target) = &target {
                 target.recheck()?;
             }
+            let starting = Arc::new(state.admit_file_write()?);
             claim()?;
             crate::lwjgl::append_game(
                 &mut command,
@@ -982,18 +1004,9 @@ pub(crate) async fn launch_prepared(
             );
             let launch_time = chrono::Utc::now();
             let started = std::time::Instant::now();
-            let starting = Arc::new(state.admit_file_write()?);
-            #[cfg(windows)]
-            let pending = crate::processes::spawn_reservation::reserve(
-                &crate::storage::safe_join(&state.data_dir, "running-games")?, &game_id,
-            ).map_err(|error| format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX))?;
-            let child = command.spawn().map_err(|e| {
-                #[cfg(windows)]
-                crate::processes::spawn_reservation::clear(&pending);
-                format!("启动 Java 失败：{e}")
-            })?;
+            let child = command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))?;
             Ok((child, choice, skipped, files, started, launch_time, starting))
-        };
+        });
         match &credentials {
             Some(credentials) => app
                 .try_state::<Arc<crate::auth::AuthService>>()

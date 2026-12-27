@@ -440,3 +440,39 @@ fn aurora_uses_the_private_client_if_the_public_archive_is_broken() {
     fs::write(private, b"invalid").unwrap();
     assert!(f.worlds().is_empty());
 }
+
+#[cfg(windows)]
+#[test]
+fn aurora_review_changes_during_reservation_prevent_spawn() {
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        for cancel in [false, true] {
+            let f = Fixture::new();
+            let level = f.world(FOLDER, 1, VERSION);
+            let target = f.target(Some(FOLDER), Some(&f.worlds()[0].snapshot), None).unwrap().unwrap();
+            let state = std::sync::Arc::new(f.state);
+            let task = state.control.reserve_launch(PACK, Some("aurora".into())).unwrap();
+            state.control.claim_launch(&task, PACK, Some("aurora")).unwrap();
+            assert!(state.control.activate(&task));
+            let root = state.data_dir.join("running-games");
+            let (shared, task_id) = (state.clone(), task.clone());
+            crate::test_points::hook(&root, "game-reserved", move || {
+                if cancel {
+                    shared.control.cancel(&task_id);
+                } else {
+                    fs::remove_file(level).unwrap();
+                }
+            });
+            let id = uuid::Uuid::new_v4().to_string();
+            let result = state.control.start_game_checked(&task, |claim| {
+                crate::game_launch::checked_reservation(&state, &id, || {
+                    target.recheck()?;
+                    claim()
+                })
+            }).await;
+            let reason = if cancel { crate::downloads::CANCELLED } else { UNAVAILABLE };
+            assert_eq!(result.unwrap_err(), reason);
+            assert!(!root.join(format!("{id}.pending")).exists());
+            state.control.finish(&task, Some(reason));
+        }
+    });
+}
