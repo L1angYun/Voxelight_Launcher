@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Pausing or cancelling now works while backups and interrupted restores are being verified, including during checks of large files.
+
 - Version-folder copies now appear in Downloads. You can pause or cancel a copy before it finishes.
 
 - Refreshing a library spread across several game folders spends less time checking the same paths, especially on slower drives.

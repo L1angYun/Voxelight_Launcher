@@ -3,7 +3,7 @@
 use crate::{
     archives::{MAX_ZIP_ENTRIES, preflight_zip_file},
     errors::{AppError, AppResult},
-    file_inventory::{FileRecord, MAX_TREE_DEPTH, MAX_TREE_FILES, InventoryScope, RESOURCE_HISTORY, collect_files, collect_files_controlled, collect_files_in_scope, collect_instance_files_controlled, is_resource_history, is_runtime_scratch, runtime_directory_name, sync_checkpoint},
+    file_inventory::{FileRecord, MAX_TREE_DEPTH, MAX_TREE_FILES, InventoryScope, RESOURCE_HISTORY, collect_files_controlled, collect_files_in_scope, collect_instance_files_controlled, is_resource_history, is_runtime_scratch, runtime_directory_name, sync_checkpoint},
     instance_backups::{BackupManifest, InstanceBackup, backup_entry, backup_inner, read_backup, same_instance},
     instance_guards::{RESTORE_INTENT, RecoveryPaths, RestoreIdentity, RestoreIntent, RestoreKind, RestorePaths, backup_folder, directory_present, instance, intent_paths, pending_restore_tokens, read_intent, require_no_pending_conversion, validate_intent},
     loader_switch::{release_loader_parent, set_loader_parent_hidden},
@@ -593,8 +593,12 @@ pub(crate) fn recover_restore_inner(state: &LauncherState, instance_id: &str) ->
     let paths = intent_paths(&intent, current, &directory).map_err(|err| {
         RecoveryPaths::current(&directory).error("backup.restoreRecoveryRequired", err)
     })?;
-    recover_with_state(state, &folder, &intent, &paths, registered).map_err(|err| {
-        paths.locations(&intent).error("backup.restoreRecoveryRequired", err)
+    recover_with_control(state, &folder, &intent, &paths, registered, Some(state)).map_err(|err| {
+        if err == crate::downloads::CANCELLED {
+            crate::errors::expected(err)
+        } else {
+            paths.locations(&intent).error("backup.restoreRecoveryRequired", err)
+        }
     })
 }
 
@@ -604,6 +608,18 @@ pub(crate) fn recover_with_state(
     intent: &RestoreIntent,
     paths: &RestorePaths,
     registered: Option<&Instance>,
+) -> Result<RecoverRestoreResult, String> {
+    // A failed swap must roll back even if cancellation is pending.
+    recover_with_control(state, folder, intent, paths, registered, None)
+}
+
+fn recover_with_control(
+    state: &LauncherState,
+    folder: &Path,
+    intent: &RestoreIntent,
+    paths: &RestorePaths,
+    registered: Option<&Instance>,
+    control: Option<&LauncherState>,
 ) -> Result<RecoverRestoreResult, String> {
     let current = registered.unwrap_or(&intent.before);
     // Only what the files depend on says which side the registration is on;
@@ -643,10 +659,11 @@ pub(crate) fn recover_with_state(
         }
     }
     let selected = selected_files(folder, intent, &current.id)?;
-    recover_layout(
+    recover_layout_controlled(
         paths,
         original.as_ref().map(|(_, backup)| backup.files.as_slice()),
         &selected,
+        control,
     )?;
     // Fields still as the swap wrote them go back; nothing to write when the
     // registration never left `before`.
@@ -762,6 +779,12 @@ pub(crate) fn clear_intent(folder: &Path) -> Result<(), String> {
 }
 
 pub(crate) fn matches_original_inventory(path: &Path, original: &[FileRecord]) -> Result<bool, String> {
+    original_inventory_matches(path, original, None)
+}
+
+fn original_inventory_matches(
+    path: &Path, original: &[FileRecord], control: Option<&LauncherState>,
+) -> Result<bool, String> {
     // Pre-C2 restore journals may include scratch in their automatic backup.
     // Respect those manifests instead of silently ignoring recorded files.
     let contains_legacy_scratch = original.iter().any(|file| {
@@ -771,33 +794,42 @@ pub(crate) fn matches_original_inventory(path: &Path, original: &[FileRecord]) -
             && components.next().is_some()
     });
     if contains_legacy_scratch {
-        return Ok(collect_files(path)? == original);
+        return Ok(collect_files_controlled(path, control)? == original);
     }
-    if collect_instance_files_controlled(path, None)? == original {
+    if collect_instance_files_controlled(path, control)? == original {
         return Ok(true);
     }
     // Backups up to 0.8.0-beta.4 also hold the history of finished updates.
     let with_history = original.iter().any(|file| {
         file.relative.split('/').next().is_some_and(|name| name.eq_ignore_ascii_case(RESOURCE_HISTORY))
     });
-    Ok(with_history && collect_files_in_scope(path, InventoryScope::InstanceAndHistory, None)? == original)
+    Ok(with_history && collect_files_in_scope(path, InventoryScope::InstanceAndHistory, control)? == original)
+}
+
+#[cfg(test)]
+pub(crate) fn recover_layout(
+    paths: &RestorePaths, original: Option<&[FileRecord]>, selected: &[FileRecord],
+) -> Result<(), String> {
+    recover_layout_controlled(paths, original, selected, None)
 }
 
 /// Recover only known layouts and never replace an unrelated or modified live
 /// directory. Compare both stage presence and file inventories; old and new
 /// may be byte-identical and an empty folder is not equivalent to no folder.
-pub(crate) fn recover_layout(
+fn recover_layout_controlled(
     paths: &RestorePaths,
     original: Option<&[FileRecord]>,
     selected: &[FileRecord],
+    control: Option<&LauncherState>,
 ) -> Result<(), String> {
+    let checkpoint = || control.map_or(Ok(()), sync_checkpoint);
     let (has_live, has_previous, has_stage) = (
         directory_present(&paths.live)?,
         directory_present(&paths.previous)?,
         directory_present(&paths.stage)?,
     );
     if has_stage {
-        let mut files = collect_files(&paths.stage)?;
+        let mut files = collect_files_controlled(&paths.stage, control)?;
         // Recovery can stop between marking the copy and clearing the intent.
         if !selected.iter().any(|file| file.relative == crate::pack_staging::KEPT_STAGE_MARKER) {
             files.retain(|file| file.relative != crate::pack_staging::KEPT_STAGE_MARKER || file.size != 0);
@@ -808,13 +840,15 @@ pub(crate) fn recover_layout(
     }
     if has_previous {
         let original = original.ok_or("恢复前没有活动目录，发现非预期副本")?;
-        if !matches_original_inventory(&paths.previous, original)? {
+        if !original_inventory_matches(&paths.previous, original, control)? {
             return Err("恢复前目录校验失败，已保留所有文件".into());
         }
+        if has_live && (has_stage || collect_files_controlled(&paths.live, control)? != selected) {
+            return Err("活动目录不符合本次恢复记录，未覆盖".into());
+        }
+        // Once the first move starts, finish the swap without interruption.
+        checkpoint()?;
         if has_live {
-            if has_stage || collect_files(&paths.live)? != selected {
-                return Err("活动目录不符合本次恢复记录，未覆盖".into());
-            }
             rename_owned_directory(&paths.live, &paths.stage)
                 .map_err(|e| format!("无法保留已发布的备份副本：{e}"))?;
         }
@@ -824,15 +858,19 @@ pub(crate) fn recover_layout(
             .map_err(|e| format!("无法复位恢复前目录：{e}"));
     }
     if let Some(original) = original {
-        if !has_live || !matches_original_inventory(&paths.live, original)? {
+        if !has_live || !original_inventory_matches(&paths.live, original, control)? {
             return Err("恢复前目录不存在或与备份不符，未覆盖活动目录".into());
         }
+        checkpoint()?;
     } else if has_live {
-        if has_stage || collect_files(&paths.live)? != selected {
+        if has_stage || collect_files_controlled(&paths.live, control)? != selected {
             return Err("活动目录不符合本次恢复记录，未覆盖".into());
         }
+        checkpoint()?;
         rename_owned_directory(&paths.live, &paths.stage)
             .map_err(|e| format!("无法保留已发布的备份副本：{e}"))?;
+    } else {
+        checkpoint()?;
     }
     Ok(())
 }

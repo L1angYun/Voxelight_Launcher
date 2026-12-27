@@ -163,6 +163,13 @@ pub(crate) fn runtime_directory_name(path: &Path) -> bool {
     ["run-", ".stale-", "natives-"].into_iter().any(|prefix| stage_token(name, prefix).is_some())
 }
 
+fn file_hash(path: &Path, control: Option<&LauncherState>) -> Result<String, String> {
+    match control {
+        Some(state) => crate::storage::sha256_with_checkpoint(path, state.control.blocking_checkpoint()),
+        None => sha256(path),
+    }
+}
+
 /// Snapshot a fixed list before creating staging directories; never follow directory links.
 pub(crate) fn collect_files(root: &Path) -> Result<Vec<FileRecord>, String> {
     collect_files_controlled(root, None)
@@ -250,7 +257,7 @@ pub(crate) fn collect_files_in_scope(
                 files.push(FileRecord {
                     relative,
                     size: metadata.len(),
-                    sha256: sha256(&path)?,
+                    sha256: file_hash(&path, control)?,
                 });
             } else {
                 return Err(TREE_SPECIAL_FILE.into());
@@ -327,7 +334,7 @@ pub(crate) fn copy_into_snapshot(
         }
         fs::copy(&from, &to).map_err(|e| format!("复制实例文件失败：{e}"))?;
         if fs::metadata(&to).map_err(|e| e.to_string())?.len() != record.size
-            || sha256(&to)? != record.sha256
+            || file_hash(&to, control)? != record.sha256
         {
             return Err(COPY_MISMATCH.into());
         }

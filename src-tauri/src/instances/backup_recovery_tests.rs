@@ -5767,3 +5767,39 @@ fn aurora_vs13_cancel_a_version_copy_before_publication() {
     assert!(!root.join("versions/Aurora").exists());
     assert_eq!(state.snapshot().unwrap().instances.len(), 1);
 }
+
+#[test]
+fn aurora_vs14_cancel_explicit_recovery_before_moving_files() {
+    let (_holder, state, paths, intent, before, after) = backup_intent_after_crash("Aurora", true);
+    let state = Arc::new(state);
+    blocking(&runtime(), move || {
+        let task = state.control.begin("restore", "test", "Aurora").unwrap();
+        let worker = state.clone();
+        let id = task.clone();
+        crate::test_points::hook(&paths.live.join("fixture"), "entry", move || worker.control.cancel(&id));
+        let result = recover_restore_inner(&state, &intent.before.id);
+        assert!(result.is_err());
+        assert_eq!(collect_files(&paths.live).unwrap(), after.files);
+        assert_eq!(collect_files(&paths.previous).unwrap(), before.files);
+        assert!(read_intent(&backup_folder(&state, "test").unwrap()).unwrap().is_some());
+        state.control.finish(&task, Some(crate::downloads::CANCELLED));
+        recover_restore_inner(&state, &intent.before.id).unwrap();
+    });
+}
+
+#[test]
+fn aurora_vs14_cancel_during_final_archive_inventory() {
+    let holder = fixture_folder("Aurora");
+    let source = holder.path().join("source");
+    let files = place(&source, b"Aurora");
+    let state = Arc::new(fixture_state(holder.path(), &Instance::default()));
+    let output = holder.path().join("Aurora.zip");
+    blocking(&runtime(), move || {
+        let task = state.control.begin("backup", "test", "Aurora").unwrap();
+        let worker = state.clone();
+        crate::test_points::hook(&source.join("fixture"), "entry", move || worker.control.cancel(&task));
+        let result = write_archive_controlled(&source, &output, &files, "manifest.json", b"{}", Some(&state));
+        assert_eq!(result.unwrap_err(), crate::downloads::CANCELLED);
+        assert!(!output.exists());
+    });
+}

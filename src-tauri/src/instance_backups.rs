@@ -299,6 +299,9 @@ pub(crate) fn write_archive_using(
         if output.exists() {
             return Err("导出期间出现同名文件，已保留该文件".into());
         }
+        if let Some(state) = control {
+            sync_checkpoint(state)?;
+        }
         publish_archive_file(&temp, &output).map_err(|e| e.to_string())
     })();
     result.map_err(|error| {
