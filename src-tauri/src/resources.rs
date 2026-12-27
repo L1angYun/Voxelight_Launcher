@@ -473,6 +473,7 @@ async fn install_modrinth(
         require_resource_stopped(state, &version_id, instance_id.as_deref())?;
         let progress = ResourceProgress::new(app, &version_id);
         progress.stage(state, "resource-plan", "检查资源安装位置");
+        crate::resource_catalog::bind_install_target(state, task, &retry, false)?;
         let target = resource_target(state, &version_id, instance_id.as_deref(), kind)?;
         let api = client(state, false)?;
         // A cancel ends a stalled lookup at once, and a late answer starts no further lookup.

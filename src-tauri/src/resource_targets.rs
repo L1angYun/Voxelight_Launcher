@@ -603,7 +603,8 @@ where
     // instead of creating a second one. The journal is saved at once.
     if let Some(crate::downloads::RetryRequest::Resource { request }) = state.control.retry_of(task) {
         let request = into_instance(request, &instance);
-        state.control.set_retry(task, Some(crate::downloads::RetryRequest::Resource { request }));
+        crate::resource_catalog::bind_install_target(state, task, &request, true)
+            .map_err(|error| after_create_error(error, Some(&instance)))?;
     }
     let result = async {
         state.control.checkpoint().await?;

@@ -602,6 +602,36 @@ fn u0256_an_unknown_payload_loads_as_not_retryable_without_losing_history() {
 }
 
 #[test]
+fn aurora_resource_retries_keep_the_destination_across_restarts() {
+    let journal = Journal::new(serde_json::Value::Null);
+    let request = ResourceRequest {
+        source: ResourceSource::Modrinth,
+        project_id: "Aurora".into(),
+        resource_type: "mod".into(),
+        target: ResourceTarget::Existing {
+            version_id: "1.21.1".into(), instance_id: Some("Aurora".into()),
+            file_id: None, resource_version_id: None,
+        },
+    };
+    let task = {
+        let control = journal.load();
+        let task = control.reserve_resource(request).unwrap();
+        control.bind_resource_destination(&task, "original".into(), None).unwrap();
+        task
+    };
+    let retry = {
+        let control = journal.load();
+        let (retry, _) = control.queue_retry(&task).unwrap();
+        control.bind_resource_destination(&retry, "original".into(), None).unwrap();
+        retry
+    };
+    let control = journal.load();
+    let (next, _) = control.queue_retry(&retry).unwrap();
+    assert_eq!(control.bind_resource_destination(&next, "replacement".into(), None).unwrap_err(), RETRY_UNSUPPORTED);
+    assert!(control.retry_of(&next).is_none());
+}
+
+#[test]
 fn u0256_payloads_survive_a_restart_and_an_interrupted_task_retries_with_them() {
     let journal = Journal::new(serde_json::Value::Null);
     let request = RetryRequest::Loader { loader: "fabric".into(), game_version: "1.20.1".into(), loader_version: "0.15.11".into() };

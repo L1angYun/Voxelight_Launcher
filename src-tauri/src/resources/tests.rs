@@ -123,7 +123,7 @@ fn a4_pinned_create_writers_keep_reservation_preflight_and_same_root_order() {
     ]);
     ordered(&section(mr, "async fn create_resource_instance_then_install<"), &[
         "state.control.checkpoint().await", "create_instance_from_version_impl(", "into_instance(request, &instance)",
-        "state.control.set_retry(task,", "state.control.checkpoint().await", "install(instance.clone()).await",
+        "bind_install_target(state, task,", "state.control.checkpoint().await", "install(instance.clone()).await",
     ]);
 }
 
@@ -3495,6 +3495,43 @@ fn u0256_a_curseforge_retry_installs_the_file_the_first_run_chose() {
     assert_eq!(fs::read(mods(&state).join("newer.jar")).unwrap(), newer);
     drop(state);
     cleanup_fixture(root);
+}
+
+#[test]
+fn aurora_retry_refuses_a_redirected_or_replaced_registration_after_queueing() {
+    for redirect in [true, false] {
+        let (root, state) = resource_fixture();
+        let cdn = RangeServer::new(vec![Scripted::status(404), Scripted::ok(b"newer", "\"n\"")]);
+        let version = modrinth_version("newer", 2, &cdn, b"newer");
+        let api = RangeServer::new(vec![
+            modrinth_project(), json(serde_json::json!([version])),
+            modrinth_project(), json(version),
+        ]);
+        let endpoints = Endpoints::set(&state, &api, &cdn).preparing("fabric-test");
+        let create = create_request(ResourceSource::Modrinth, "mod", None, None);
+        let task = state.control.reserve_resource(create.clone()).unwrap();
+        assert_eq!(run(&state, &task, create).err().unwrap().code, "resource.installAfterCreate");
+        let (retry, crate::downloads::RetryRequest::Resource { request }) =
+            state.control.queue_retry(&task).unwrap() else { panic!("expected resource retry") };
+        state.update(|data| {
+            let instance = &mut data.instances[0];
+            if redirect {
+                instance.isolated = false;
+                instance.game_directory = data.config.game_directory.clone();
+            } else {
+                instance.created_at = "2026-01-01T00:00:00Z".into();
+            }
+            Ok(())
+        }).unwrap();
+        let result = run(&state, &retry, request);
+        let row = task_row(&state, &retry);
+        drop(endpoints);
+        drop(state);
+        cleanup_fixture(root);
+        assert_eq!(api.count(), 2, "changed target must be rejected before lookup");
+        assert_eq!(result.err().unwrap().code, "download.retryUnsupported");
+        assert!(!row.retryable);
+    }
 }
 
 #[test]
