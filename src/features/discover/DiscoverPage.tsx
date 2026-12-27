@@ -188,6 +188,12 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
   const availableTypes = boundInstance ? resourceTypes.filter(value => value !== "modpack") : resourceTypes;
   const trimmedQuery = query.trim();
 
+  function clearSearchAndFilters() {
+    setQuery("");
+    setSearch("");
+    if (resourceType !== "modpack") clearFilters();
+  }
+
   useEffect(() => {
     let current = true;
     void command<{ curseforgeConfigured?: boolean; curseforgeBuiltin?: boolean }>("get_service_status").then(value => {
@@ -387,7 +393,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
           {vanillaEmpty ? <EmptyState graphic="blueprint" title={t("discover:vanillaEmpty.title")}
             description={boundInstance ? t("discover:vanillaEmpty.descriptionBound") : t("discover:vanillaEmpty.description")}
             action={boundInstance ? undefined : <div className="vx-action-row">
-              <Button variant="secondary" size="sm" onClick={clearFilters}>{t("discover:vanillaEmpty.browseAll")}</Button>
+              <Button variant="secondary" size="sm" onClick={clearSearchAndFilters}>{t("discover:vanillaEmpty.browseAll")}</Button>
             </div>} /> : null}
           {emptyFavorites ? <EmptyState graphic="blueprint"
             title={t("discover:queue.noFavorites")} description={t("discover:queue.favoritesHint")}
@@ -397,7 +403,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
             description={trimmedQuery ? t("discover:noResultsDescriptionQuery") : t("discover:noResultsDescription")}
             action={<div className="vx-action-row">
               {trimmedQuery || (filtered && !matchInstance)
-                ? <Button variant="secondary" size="sm" onClick={() => { setQuery(""); setSearch(""); if (resourceType !== "modpack") clearFilters(); }}>{t("discover:clearFilters")}</Button>
+                ? <Button variant="secondary" size="sm" onClick={clearSearchAndFilters}>{t("discover:clearFilters")}</Button>
                 : filtered && matchInstance && !boundInstance
                   ? <Button variant="secondary" size="sm" onClick={clearFilters}>{t("discover:noResultsUnmatch")}</Button>
                   : null}

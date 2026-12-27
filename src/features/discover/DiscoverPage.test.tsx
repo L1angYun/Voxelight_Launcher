@@ -309,14 +309,17 @@ describe("Aurora Discover filters", () => {
       .toEqual(["", "fabric", "forge", "neoforge", "quilt"]);
   });
 
-  it("clears the game version when browsing all mods from an empty vanilla search", async () => {
+  it("clears the keyword and filters when browsing all mods from an empty vanilla search", async () => {
     searchMock.mockResolvedValue(searchPage([]));
     await render(true, "en-US");
+    await submitSearch("Aurora missing");
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({ query: "Aurora missing" }));
     const browse = [...container.querySelectorAll("button")].find(button => button.textContent === "Browse all mods")!;
     await act(async () => browse.click());
     expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
-      gameVersion: undefined, loader: undefined, offset: 0,
+      query: "", gameVersion: undefined, loader: undefined, offset: 0,
     }));
+    expect(container.querySelector<HTMLInputElement>('input[type="search"]')!.value).toBe("");
     expect(combobox("Game version").textContent).toBe("Any game version");
     expect(combobox("Loader").textContent).toBe("Any loader");
     expect(container.querySelector(".vx-discover-heading__chips")).toBeNull();
