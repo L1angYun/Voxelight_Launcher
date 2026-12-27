@@ -5563,7 +5563,7 @@ fn aurora_vs04_parked_mods_block_isolation_and_copy() {
     save_journal(&path, &Journal {
         id, name: "Aurora".into(), status: "parking".into(),
         created_at: chrono::Utc::now().to_rfc3339(), directory: mods.display().to_string(),
-        projects: vec!["Aurora".into()], before_exists: true,
+        projects: vec!["Aurora".into()], before_exists: true, returning_inventory: None,
         before: collect_files(&before).unwrap(), after: vec![],
     }).unwrap();
     let pending = crate::errors::RESOURCE_RECOVERY_REQUIRED;
