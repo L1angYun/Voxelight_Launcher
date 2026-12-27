@@ -93,6 +93,12 @@ impl StagingDirectory {
         self.1 = false;
     }
 
+    /// Transfer cleanup responsibility to the new name until the caller commits.
+    pub(crate) fn publish_owned(mut self, target: PathBuf) -> std::io::Result<Self> {
+        self.publish(&target)?;
+        Ok(Self(target, true, None))
+    }
+
     /// Publishing does not imply that this guard still owns the old name. If
     /// the final move fails, preserve the finished recovery copy at that name.
     pub(crate) fn publish(&mut self, target: &Path) -> std::io::Result<()> {

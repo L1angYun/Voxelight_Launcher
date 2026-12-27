@@ -1255,9 +1255,6 @@ pub async fn create_managed_server(
             validate_id(&request.version_id)?;
             validate_settings(&request.settings)?;
             let id = uuid::Uuid::new_v4().to_string();
-            let pending = StagingDirectory::create(server_directory(&state, &id)?)
-                .map_err(|_| "无法创建独立服务端目录")?;
-            let dir = pending.path();
             let mut definition = ServerDefinition {
                 id,
                 name: request.name.trim().into(),
@@ -1274,18 +1271,8 @@ pub async fn create_managed_server(
                 args_file: None,
                 software: None,
             };
-            // Closing the launcher during the installation leaves a server to retry.
-            save_definition(dir, &definition)?;
-            atomic_write(
-                dir,
-                "server.properties",
-                update_properties("", &definition.settings).as_bytes(),
-            )?;
-            atomic_write(
-                dir,
-                "eula.txt",
-                b"# Accept the Minecraft EULA explicitly in the launcher before starting.\neula=false\n",
-            )?;
+            let pending = prepare_server(&state, &definition)?;
+            let dir = pending.path();
             let task = state.control.begin_with_display(
                 "server-install",
                 &definition.version_id,
@@ -1299,6 +1286,29 @@ pub async fn create_managed_server(
             finish_server_creation(&state, &registry, definition, pending, result)
         })
         .await
+}
+
+fn prepare_server(state: &LauncherState, definition: &ServerDefinition) -> Result<StagingDirectory, String> {
+    let target = server_directory(state, &definition.id)?;
+    // Use the same locked stage and startup sweep as server imports.
+    let pending = StagingDirectory::create_locked(
+        safe_join(&servers_root(state)?, &format!(".import-{}", definition.id))?,
+    ).map_err(|_| "无法创建独立服务端目录")?;
+    let dir = pending.path();
+    // Closing the launcher during the installation leaves a server to retry.
+    save_definition(dir, definition)?;
+    crate::test_points::at(&state.data_dir, "server-definition");
+    atomic_write(
+        dir,
+        "server.properties",
+        update_properties("", &definition.settings).as_bytes(),
+    )?;
+    atomic_write(
+        dir,
+        "eula.txt",
+        b"# Accept the Minecraft EULA explicitly in the launcher before starting.\neula=false\n",
+    )?;
+    pending.publish_owned(target).map_err(|_| "无法创建独立服务端目录".into())
 }
 
 fn finish_server_creation(
