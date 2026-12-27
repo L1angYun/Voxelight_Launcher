@@ -90,11 +90,9 @@ pub(crate) fn set_instance_isolation_inner(
             .iter_mut()
             .find(|item| item.id == instance_id)
             .ok_or_else(|| "实例不存在，请刷新实例列表".to_owned())?;
-        // Anchor a session saved before directory identities were recorded.
-        if record.last_played.is_some() {
-            data.session_files.entry(record.id.clone()).or_default().directory
-                .get_or_insert_with(|| crate::storage::display_profile_path(&current_directory));
-        }
+        // Even an unplayed instance must not adopt another folder's evidence.
+        data.session_files.entry(record.id.clone()).or_default().directory
+            .get_or_insert_with(|| crate::storage::display_profile_path(&current_directory));
         record.isolated = isolated;
         record.game_directory = crate::storage::display_profile_path(&directory);
         Ok(record.clone())

@@ -33,7 +33,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Pausing or cancelling a server import now interrupts large file copies and checks. You can also edit other servers during the import.
 - Recreating an instance under the same name no longer gives it playtime from an earlier launch that was waiting to be saved.
 - Closing Voxelight just after Minecraft starts now lets the launcher finish saving recent activity and log details.
-- Switching between shared and isolated game folders no longer shows a different instance's log or crash report.
+- Switching game folders no longer shows another instance's log or crash report, even before your first launch.
 - If the launcher window reloads before a queued launch starts, the abandoned reservation clears automatically after a few minutes.
 - Starting a second game no longer removes Java error details while the first game is saving them.
 - Stopping a server now gives its last console messages time to reach the log before a restart or launcher exit.

@@ -2557,3 +2557,26 @@ fn aurora_switching_isolation_does_not_borrow_shared_crashes() {
     assert!(diagnosis.log_path.is_none());
     fixture.cleanup();
 }
+
+#[test]
+fn aurora_review_unplayed_instance_does_not_inherit_shared_logs() {
+    let fixture = GameLogFixture::new(Some(b"another game"));
+    let isolated = fixture.game.join("versions/Aurora");
+    std::fs::create_dir_all(&isolated).unwrap();
+    let reports = fixture.game.join("crash-reports");
+    std::fs::create_dir(&reports).unwrap();
+    std::fs::write(reports.join("other.txt"), "ModResolutionException").unwrap();
+    fixture.state.update(|data| {
+        data.instances.push(Instance {
+            id: "aurora".into(), version_id: "Aurora".into(), kind: "version".into(),
+            game_folder: fixture.game.display().to_string(),
+            game_directory: isolated.display().to_string(), isolated: true, ..Default::default()
+        });
+        Ok(())
+    }).unwrap();
+    crate::instance_isolation::set_instance_isolation_inner(&fixture.state, "aurora", false, false).unwrap();
+    let log = read_game_log_inner(&fixture.state, "Aurora", Some("aurora")).unwrap();
+    let diagnosis = diagnose_instance_inner(&fixture.state, "Aurora".into(), Some("aurora".into())).unwrap();
+    fixture.cleanup();
+    assert!(log.lines.is_empty() && diagnosis.log_path.is_none());
+}
