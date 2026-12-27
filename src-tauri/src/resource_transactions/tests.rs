@@ -1012,6 +1012,23 @@ fn interrupted_rollback_completes_without_losing_either_copy() {
 }
 
 #[test]
+fn aurora_undo_recovers_an_empty_original_omitted_by_a_zip() {
+    let (root, live, transaction, path, mut journal) = setup();
+    fs::remove_file(live.join("old.jar")).unwrap();
+    fs::remove_file(live.join("unknown-user.jar")).unwrap();
+    journal.before.clear();
+    commit_using(&live, &transaction, &path, &mut journal, fs_rename).unwrap();
+    journal.status = "rollingBack".into();
+    save_journal(&path, &journal).unwrap();
+    fs::rename(&live, transaction.join("rolled-forward")).unwrap();
+    fs::remove_dir(transaction.join("before")).unwrap();
+    recover_one(&live, &journal.id).unwrap();
+    assert_eq!(snapshot(&live).unwrap(), Some(vec![]));
+    assert_eq!(read_journal(&path, &live).unwrap().status, "rolledBack");
+    cleanup(&root);
+}
+
+#[test]
 fn empty_before_is_not_treated_as_a_missing_backup() {
     let (root, live, transaction, path, mut journal) = setup();
     fs::remove_file(live.join("old.jar")).unwrap();

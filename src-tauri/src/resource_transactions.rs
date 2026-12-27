@@ -1174,6 +1174,12 @@ fn plan_rollback(
         if active.is_some() {
             return Err("当前资源目录在回滚期间发生变化，已保留所有文件".into());
         }
+        // Instance ZIPs omit empty directories. Only rebuild an empty original
+        // after verifying the parked update and both vacant paths above.
+        if journal.before_exists && journal.before.is_empty() && original.is_none() {
+            plan.create_empty = true;
+            return Ok(plan);
+        }
     } else if active.as_ref() == Some(&journal.after) {
         plan.preserve_live = Some(forward);
     } else {
