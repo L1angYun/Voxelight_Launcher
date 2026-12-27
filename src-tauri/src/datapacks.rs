@@ -531,6 +531,19 @@ pub(crate) fn import_world_datapacks_in_root(
     world_folder: &str,
     paths: Vec<String>,
 ) -> AppResult<Vec<WorldDatapack>> {
+    let task = state.control.begin("local-resource-import", world_folder, "导入本地资源")?;
+    let result = import_datapack_files(state, root, world_folder, paths);
+    let failure = result.as_ref().err().map(|error| error.detail.as_deref().unwrap_or(&error.code));
+    state.control.finish(&task, failure);
+    result
+}
+
+fn import_datapack_files(
+    state: &LauncherState,
+    root: &Path,
+    world_folder: &str,
+    paths: Vec<String>,
+) -> AppResult<Vec<WorldDatapack>> {
     if paths.is_empty() || paths.len() > 100 {
         return Err(DATAPACK_INVALID.into());
     }
@@ -544,7 +557,9 @@ pub(crate) fn import_world_datapacks_in_root(
     }
     let mut plan = Vec::with_capacity(paths.len());
     let mut seen = HashSet::new();
+    let cancellation = state.control.task_cancellation();
     for raw in paths {
+        cancellation.check()?;
         let source = crate::storage::checked_absolute(Path::new(&raw))?;
         let meta = fs::symlink_metadata(&source).map_err(|e| e.to_string())?;
         if crate::storage::linked(&meta)

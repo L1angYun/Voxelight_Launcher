@@ -1289,6 +1289,41 @@ fn local_import_cleans_temps_on_last_check_and_never_overwrites_a_racing_file() 
 }
 
 #[test]
+fn aurora_datapack_import_finishes_its_download_task_even_on_error() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let fixture = crate::state::SameRootFixture::new();
+    let world = fixture.game.join("saves/Aurora");
+    fs::create_dir_all(&world).unwrap();
+    fs::write(world.join("level.dat"), b"level").unwrap();
+    let path = fixture.root().join("Aurora.zip");
+    write_zip_file(&path, &[("pack.mcmeta", br#"{"pack":{}}"#)]);
+    let import = || import_world_datapacks_in_root(&fixture.state, &fixture.game, "Aurora",
+        vec![path.to_string_lossy().into_owned()]);
+    import().unwrap();
+    assert!(import().is_err());
+    let mut statuses: Vec<_> = fixture.state.control.list().into_iter()
+        .filter(|job| job.kind == "local-resource-import").map(|job| job.status).collect();
+    statuses.sort();
+    assert_eq!(statuses, ["completed", "failed"]);
+
+    fs::remove_file(world.join("datapacks/Aurora.zip")).unwrap();
+    let state = Arc::new(fixture.state);
+    let weak = Arc::downgrade(&state);
+    state.control.set_emitter(move |_| {
+        let state = weak.upgrade().unwrap();
+        if let Some(task) = state.control.list().iter().find(|job| job.status == "running") {
+            state.control.cancel(&task.id);
+        }
+    });
+    let cancelled = import_world_datapacks_in_root(&state, &fixture.game, "Aurora",
+        vec![path.to_string_lossy().into_owned()]);
+    assert_eq!(cancelled.unwrap_err().code, "download.cancelled");
+    assert!(state.control.list().iter().any(|job| job.status == "cancelled"));
+    assert!(!world.join("datapacks/Aurora.zip").exists());
+}
+
+#[test]
 fn rejected_datapack_entry_leaves_no_part_of_the_batch() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
