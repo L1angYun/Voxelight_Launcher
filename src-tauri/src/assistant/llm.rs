@@ -855,13 +855,15 @@ fn image_error(error: &Value) -> bool {
     {
         return false;
     }
-    let mentions_image = |text: &str| {
+    // Keep compound model names intact in prose. Structured error codes
+    // use separators between words, as in unsupported_image.
+    let mentions_image = |text: &str, structured: bool| {
         text.contains("图片") || text.contains("图像")
-            || text.split(|c: char| !c.is_ascii_alphanumeric())
-                .any(|word| matches!(word, "image" | "images" | "vision" | "multimodal"))
+            || text.split(|c: char| !c.is_ascii_alphanumeric() && (structured || !matches!(c, '-' | '_' | '/')))
+                .any(|word| matches!(word, "image" | "images" | "image_url" | "vision" | "multimodal"))
     };
-    mentions_image(&message) || ["type", "code", "param"].iter().any(|field| {
-        error[*field].as_str().is_some_and(|value| mentions_image(&value.to_ascii_lowercase()))
+    mentions_image(&message, false) || ["type", "code", "param"].iter().any(|field| {
+        error[*field].as_str().is_some_and(|value| mentions_image(&value.to_ascii_lowercase(), true))
     })
 }
 

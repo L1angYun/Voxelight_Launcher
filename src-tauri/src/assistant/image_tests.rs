@@ -302,6 +302,8 @@ fn aurora_unrelated_provider_errors_keep_their_categories() {
         (vec![], "Unsupported image generation option", "badRequest"),
         (vec![jpeg(100)], "Invalid revision", "badRequest"),
         (vec![jpeg(100)], "Invalid model Aurora-vision", "model"),
+        (vec![jpeg(100)], "Model Aurora-vision was not found", "model"),
+        (vec![jpeg(100)], "Model Aurora-image is not available", "model"),
         (vec![jpeg(100)], "Unknown model", "model"),
         (vec![jpeg(100)], "Tools are not supported", "tools"),
     ] {
