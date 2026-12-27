@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- An interrupted pack import no longer picks up shared worlds and mods from a missing instance with the same name.
 - Installing a loader no longer replaces an imported pack’s version settings when their folder names match.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.

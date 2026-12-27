@@ -3954,3 +3954,23 @@ fn aurora_import_avoids_loader_destinations() {
         assert!(!crate::instance_profiles::installer_shaped_folder_name(&folder), "{folder}");
     }
 }
+
+#[test]
+fn aurora_import_avoids_retained_shared_settings() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let root = Path::new(&config.game_directory);
+    let mut old = crate::instance_scan::build_version_instance(
+        "Aurora", "Aurora", root, &config.game_directory, "vanilla", "",
+    ).unwrap();
+    old.isolated = false;
+    old.hidden = true;
+    let mut second = old.clone();
+    second.version_id = "Aurora-É".into();
+    second.id = crate::instance_records::version_instance_id(&config.game_directory, &second.version_id);
+    state.update(|data| { data.instances.extend([old, second]); Ok(()) }).unwrap();
+    for name in ["aurora", "Aurora-é"] {
+        assert_eq!(import_folder_name(&state, &config, root, name, "1.20.4").unwrap(), format!("{name}-2"));
+    }
+}

@@ -327,8 +327,21 @@ fn import_folder_name(
     desired: &str,
     fallback: &str,
 ) -> Result<String, String> {
-    // An unfinished restore or pack update keeps its parked folder's name.
+    // A scan can see the published folder before registration. Do not let
+    // it revive a missing instance with its old shared game directory.
+    let data = state.snapshot()?;
     let reserved = |name: &str| {
+        // Match the scanner's case folding before the new directory exists.
+        let same_name = |saved: &str| saved.chars().flat_map(char::to_uppercase)
+            .eq(name.chars().flat_map(char::to_uppercase));
+        if data.instances.iter().any(|instance| {
+            instance.is_version_folder()
+                && crate::models::same_game_folder_path(&instance.game_folder, &config.game_directory)
+                && same_name(&instance.version_id)
+        }) {
+            return true;
+        }
+        // An unfinished restore or pack update keeps its parked folder's name.
         crate::instance_guards::require_version_available(state, root, name).is_err_and(|error| {
             matches!(error.as_str(), crate::errors::RESTORE_PENDING | crate::errors::CONVERSION_PENDING)
         })
