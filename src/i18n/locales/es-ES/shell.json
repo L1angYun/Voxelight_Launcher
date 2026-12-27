@@ -374,6 +374,7 @@
     "resource.fileInvalid": "{{file}} no es un archivo JAR o ZIP válido.",
     "resource.typeUnknown": "No se puede saber si {{file}} es un mod, un paquete de recursos o un paquete de shaders. Elige su categoría e impórtalo allí.",
     "resource.deleteIncomplete": "No se pudieron eliminar los archivos y algunos no pudieron volver a su sitio. Se conservan en {{path}}",
+    "world.reservedName": "Elige un nombre de carpeta para el mundo que no empiece por .world-import-",
     "datapack.invalid": "Los paquetes de datos deben ser archivos .zip válidos que contengan pack.mcmeta.",
     "datapack.exists": "Ya existe un paquete de datos con el mismo nombre; no se sobrescribió ningún archivo.",
     "datapack.notFound": "No se encontró el paquete de datos seleccionado.",

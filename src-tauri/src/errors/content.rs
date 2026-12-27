@@ -3,6 +3,7 @@
 pub const SCREENSHOT_INVALID: &str = "screenshot.invalid";
 pub const SCREENSHOT_TOO_LARGE: &str = "screenshot.tooLarge";
 
+pub(crate) const WORLD_RESERVED_NAME: &str = "world.reservedName";
 pub(crate) const DATAPACK_INVALID: &str = "datapack.invalid";
 pub(crate) const DATAPACK_EXISTS: &str = "datapack.exists";
 pub(crate) const DATAPACK_NOT_FOUND: &str = "datapack.notFound";

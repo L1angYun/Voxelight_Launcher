@@ -591,6 +591,20 @@ fn aurora_world_backup_round_trips_highly_compressible_files() {
 }
 
 #[test]
+fn aurora_world_import_refuses_hidden_staging_names() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let fixture = crate::state::SameRootFixture::new();
+    let archive = fixture.root().join("Aurora.zip");
+    write_zip_file(&archive, &[(".world-import-Aurora/level.dat", &aurora_level())]);
+    for name in [None, Some(".world-import-Aurora".into())] {
+        let error = import_world_inner(&fixture.state, &fixture.game, &archive, name).err().unwrap();
+        assert_eq!(crate::errors::expected(error).code, "world.reservedName");
+        assert!(!fixture.game.join("saves/.world-import-Aurora").exists());
+    }
+}
+
+#[test]
 fn failed_world_backup_removes_its_part_file() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();

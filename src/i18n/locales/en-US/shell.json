@@ -373,6 +373,7 @@
     "resource.fileInvalid": "{{file}} is not a valid JAR or ZIP file.",
     "resource.typeUnknown": "Voxelight cannot tell whether {{file}} is a mod, a resource pack or a shader pack. Choose its category, then import it there.",
     "resource.deleteIncomplete": "The files could not be deleted, and some of them could not be put back. They are kept in {{path}}",
+    "world.reservedName": "Choose a world folder name that does not start with .world-import-",
     "datapack.invalid": "Data packs must be valid .zip archives containing pack.mcmeta.",
     "datapack.exists": "A data pack with the same name already exists; no files were overwritten.",
     "datapack.notFound": "The selected data pack could not be found.",

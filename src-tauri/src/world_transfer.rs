@@ -358,6 +358,9 @@ pub(crate) fn import_world_inner(
         })
         .unwrap_or_else(|| "导入的世界".into());
     validate_id(&folder)?;
+    if folder.starts_with(".world-import-") {
+        return Err(crate::errors::content::WORLD_RESERVED_NAME.into());
+    }
     if safe_join(&saves, &folder)?.exists() {
         if name.as_deref().is_some_and(|name| !name.trim().is_empty()) {
             return Err("同名世界已存在，请使用新的世界目录名".into());

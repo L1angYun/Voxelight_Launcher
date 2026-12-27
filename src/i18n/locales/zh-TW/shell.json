@@ -372,6 +372,7 @@
     "resource.fileInvalid": "{{file}} 不是有效的 JAR 或 ZIP 檔案。",
     "resource.typeUnknown": "無法判斷 {{file}} 是模組、資源包還是光影包。請選擇對應的分類後再匯入。",
     "resource.deleteIncomplete": "刪除失敗，其中一些檔案沒能放回原處。它們保留在：{{path}}",
+    "world.reservedName": "世界資料夾名稱不能以 .world-import- 開頭，請換個名稱。",
     "datapack.invalid": "資料包必須是包含 pack.mcmeta 的有效 .zip 壓縮檔。",
     "datapack.exists": "同名資料包已存在，未覆蓋現有檔案。",
     "datapack.notFound": "找不到所選的資料包。",
