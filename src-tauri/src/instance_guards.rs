@@ -36,9 +36,8 @@ pub(crate) fn instance(data: &Persisted, id: &str) -> Result<Instance, String> {
         .ok_or_else(|| "实例不存在，请刷新实例列表".into())
 }
 
-pub(crate) fn instance_root(state: &LauncherState) -> Result<PathBuf, String> {
-    let config = state.snapshot()?.config;
-    let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
+pub(crate) fn instance_root(owner: &str) -> Result<PathBuf, String> {
+    let root = crate::storage::configured_game_root(Path::new(owner))?;
     let instances = safe_join(&root, "instances")?;
     fs::create_dir_all(&instances).map_err(|e| format!("无法创建实例目录：{e}"))?;
     checked_absolute(&instances)

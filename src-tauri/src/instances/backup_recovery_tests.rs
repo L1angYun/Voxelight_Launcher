@@ -1126,7 +1126,7 @@ fn startup_distinguishes_locked_clones_and_external_restores_from_user_directori
     fs::create_dir_all(&live).unwrap();
     let registered = backup_manifest("registered", &live, vec![]).instance;
     let state = fixture_state(fixture.path(), &registered);
-    let instances = instance_root(&state).unwrap();
+    let instances = instance_root(&state.snapshot().unwrap().config.game_directory).unwrap();
     let clone_path = || instances.join(format!(".clone-{}", Uuid::new_v4()));
     let external = || RestorePaths::new(&live, Uuid::new_v4()).unwrap().stage;
     let mut clone = StagingDirectory::create_locked(clone_path()).unwrap();
@@ -5706,4 +5706,21 @@ fn aurora_vs09_retry_detects_a_world_that_changed_since_the_first_copy() {
     assert!(!current(&state, &pack.id).isolated);
     assert_eq!(fs::read(isolated.join("saves/Aurora/level.dat")).unwrap(), b"old");
     assert_eq!(fs::read(shared.join("level.dat")).unwrap(), b"new");
+}
+
+#[test]
+fn aurora_vs10_managed_clone_keeps_the_source_owner() {
+    let holder = fixture_folder("Aurora");
+    let owner = holder.path().join("other");
+    let source = owner.join("instances/Aurora");
+    fs::create_dir_all(&source).unwrap();
+    fs::write(source.join("options.txt"), b"Aurora").unwrap();
+    let mut original = backup_manifest("Aurora", &source, vec![]).instance;
+    original.game_folder = owner.display().to_string();
+    let state = Arc::new(fixture_state(holder.path(), &original));
+    let copy = runtime().block_on(crate::instance_creation::copy_instance_inner(
+        &state, &original.id, Some("AuroraClone"),
+    )).unwrap();
+    assert_eq!(copy.game_folder, original.game_folder);
+    assert!(owner.join("instances").join(copy.id).join("options.txt").is_file());
 }
