@@ -1109,3 +1109,19 @@ fn aurora_cancels_before_a_large_copy_finishes() {
     drop(state);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn aurora_review_cancel_empty_directory_walk() {
+    let root = scratch();
+    let state = state(&root);
+    let dir = root.join("Aurora");
+    fs::create_dir(&dir).unwrap();
+    let task = state.control.begin("server-import", "1.21.4", "Aurora").unwrap();
+    state.control.cancel(&task);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    assert_eq!(measure(&dir, Some(&state)).unwrap_err(), crate::downloads::CANCELLED);
+    state.control.finish(&task, Some("cancelled"));
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}

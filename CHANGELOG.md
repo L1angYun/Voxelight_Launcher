@@ -30,7 +30,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - If the launcher cannot verify a server settings change before saving, the rejected settings no longer appear on refresh.
 - You can close Voxelight and leave Minecraft running even after repeated Windows process status errors.
 - Listing or stopping games stays responsive while Voxelight saves another game's playtime.
-- Pausing or cancelling a server import now interrupts large file copies and checks. Close the import dialog to edit and save another stopped server without losing your selection.
+- Pausing or cancelling a server import now interrupts large file copies and folder scans, even for empty folders. Close the import dialog to edit and save another stopped server without losing your selection.
 - Recreating an instance under the same name no longer gives it playtime from an earlier launch that was waiting to be saved.
 - Closing Voxelight just after Minecraft starts now lets the launcher finish saving recent activity and log details.
 - Switching game folders no longer shows another instance's log or crash report, even before your first launch.

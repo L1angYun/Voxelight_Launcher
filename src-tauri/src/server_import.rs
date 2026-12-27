@@ -266,6 +266,7 @@ fn measure(root: &Path, control: Option<&LauncherState>) -> Result<(u64, u64), S
     let (mut files, mut bytes, mut walked) = (0u64, 0u64, 0u64);
     let mut pending = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = pending.pop() {
+        if let Some(state) = control { sync_checkpoint(state)?; }
         if depth > MAX_DEPTH {
             return Err(IMPORT_TOO_LARGE.into());
         }
