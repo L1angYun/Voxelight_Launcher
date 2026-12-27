@@ -31,6 +31,9 @@ pub(crate) struct Batch {
     folders: BTreeMap<String, Folder>,
     /// Set only during a single-item undo. None means all remaining items.
     selected: Option<usize>,
+    /// Successful moves back to live during this call only.
+    #[serde(skip)]
+    restored: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -119,7 +122,7 @@ impl Batch {
     pub(crate) fn new(id: String) -> Self {
         Self {
             id, created_at: chrono::Utc::now().to_rfc3339(), status: "staged".into(),
-            items: Vec::new(), folders: BTreeMap::new(), selected: None,
+            items: Vec::new(), folders: BTreeMap::new(), selected: None, restored: 0,
         }
     }
 
@@ -312,9 +315,7 @@ impl Batch {
     }
 
     pub(crate) fn restored_files(&self) -> usize {
-        let undone: BTreeSet<_> = self.items.iter().filter(|item| item.undone).flat_map(|item| &item.paths).collect();
-        self.folders.iter().map(|(folder, state)| state.before.iter()
-            .filter(|file| undone.contains(&format!("{folder}/{}", file.relative))).count()).sum()
+        self.restored
     }
 
     fn apply(
@@ -361,6 +362,7 @@ impl Batch {
             block_launch(game, transaction, &self.id)?;
             for step in moves {
                 step.execute(self, &mut rename)?;
+                if undo && !step.park { self.restored += 1; }
             }
             if undo {
                 for (index, item) in self.items.iter_mut().enumerate() {
@@ -482,6 +484,7 @@ fn compensate(game: &Path, id: &str) -> AppResult<Batch> {
         // prevent reversal of the other moves.
         if saved != step.park {
             step.execute(&batch, &mut move_file)?;
+            if !step.park { batch.restored += 1; }
         }
     }
     batch.selected = None;

@@ -66,11 +66,11 @@ fn aurora_mixed_folders_share_one_size_one_clear_and_one_undo() {
     assert_eq!(retained.iter().filter(|file| file.relative.starts_with("before/")).count(), 2);
     assert!(!retained.iter().any(|file| file.relative.contains("keep.txt")));
     assert!(collect_instance_files_controlled(game, None).unwrap().iter().all(|file| !file.relative.contains(RESOURCE_HISTORY)));
-    rollback(game, &fixture.batch.id, Some(0)).unwrap();
+    assert_eq!(rollback(game, &fixture.batch.id, Some(0)).unwrap().restored_files(), 1);
     assert_eq!(fs::read(game.join("mods/Aurora.jar")).unwrap(), b"Aurora");
     assert!(game.join("resourcepacks/Sky.zip").exists());
     assert!(rollback(game, &fixture.batch.id, Some(0)).is_err());
-    rollback(game, &fixture.batch.id, None).unwrap();
+    assert_eq!(rollback(game, &fixture.batch.id, None).unwrap().restored_files(), 1);
     fixture.check(false);
     let cleared = super::super::clear(&game.join("mods")).unwrap();
     assert_eq!(cleared.removed, 1);
@@ -123,7 +123,8 @@ fn aurora_every_interrupted_move_recovers_and_cannot_be_cleared_or_skipped_in_a_
             assert!(require_launch_ready(game).is_err());
             assert!(collect_instance_files_controlled(game, None).unwrap().iter().any(|file| file.relative.ends_with("journal.json")));
             assert_eq!(super::super::clear(&game.join("mods")).unwrap().removed, 0);
-            recover(game, &fixture.batch.id).unwrap();
+            let recovered = recover(game, &fixture.batch.id).unwrap();
+            assert_eq!(recovered.restored_files(), stop.min(2));
             fixture.check(undo);
             crate::resource_transactions::legacy_launch_ready(game).unwrap();
             if undo {
