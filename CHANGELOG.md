@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Refreshing a library spread across several game folders spends less time checking the same paths, especially on slower drives.
+
 - Copies of older managed instances stay in the original game folder even when another folder is active.
 
 - Copying shared worlds now stops if a world with the same name has different files. Both saves are kept, so you can choose which to play.

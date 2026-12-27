@@ -365,6 +365,11 @@ fn folder_spelling(folder: &str) -> String {
         .to_owned()
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FOLDER_PROBES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// Two spellings name the same folder only when they are the same spelling or
 /// resolve to the same on-disk canonical path. A case-only difference is not
 /// proof: NTFS folders can be case-sensitive, and a missing path has no
@@ -375,6 +380,8 @@ pub(crate) fn same_game_folder_path(left: &str, right: &str) -> bool {
     if left_spelling == right_spelling {
         return true;
     }
+    #[cfg(test)]
+    FOLDER_PROBES.with(|count| count.set(count.get() + 1));
     let canonical = |path: &str| {
         crate::storage::canonical_existing_ancestor(std::path::Path::new(path.trim()))
             .ok()

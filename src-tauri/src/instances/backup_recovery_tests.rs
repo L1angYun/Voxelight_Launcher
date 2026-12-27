@@ -5724,3 +5724,25 @@ fn aurora_vs10_managed_clone_keeps_the_source_owner() {
     assert_eq!(copy.game_folder, original.game_folder);
     assert!(owner.join("instances").join(copy.id).join("options.txt").is_file());
 }
+
+#[test]
+fn aurora_vs12_refresh_bounds_cross_folder_probes() {
+    let (holder, state, _) = named_pack_fixture();
+    let other = holder.path().join("Aurora");
+    for root in [holder.path().join("game"), other.clone()] {
+        for index in 0..12 {
+            write_version(&root, &json!({"id": format!("Aurora{index}"), "inheritsFrom": "1.21.1"}));
+        }
+    }
+    state.update(|data| {
+        data.config.normalize_game_folders();
+        data.config.game_directory = other.display().to_string();
+        data.config.normalize_game_folders();
+        Ok(())
+    }).unwrap();
+    sync_version_instances(&state).unwrap();
+    sync_version_instances_using(&state, || crate::models::FOLDER_PROBES.with(|count| count.set(0))).unwrap();
+    let probes = crate::models::FOLDER_PROBES.with(|count| count.get());
+    assert!(probes < 32, "{probes} cross-folder probes after scanning");
+    assert_eq!(state.snapshot().unwrap().instances.len(), 25);
+}

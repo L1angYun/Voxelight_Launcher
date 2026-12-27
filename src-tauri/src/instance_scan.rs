@@ -11,7 +11,7 @@ use crate::{
     state::LauncherState,
     storage::{checked_absolute, safe_join, validate_id},
 };
-use std::{fs, path::{Path, PathBuf}};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}};
 
 pub(crate) fn has_version_game_data(directory: &Path) -> bool {
     VERSION_DATA_DIRECTORIES
@@ -108,14 +108,29 @@ pub(crate) fn scan_folders_once(
     let mut config = snapshot.config.clone();
     let config_changed = config.normalize_game_folders();
     let folders = config.game_folder_roots();
+    // Canonicalizing two different spellings can touch both drives. Resolve
+    // each stored spelling once, before taking the state writer lock.
+    let mut owners = HashMap::new();
+    let mut registrations: HashMap<(usize, String), Vec<usize>> = HashMap::new();
+    let mut by_id = HashMap::new();
+    for (index, record) in snapshot.instances.iter().enumerate().filter(|(_, item)| item.is_version_folder()) {
+        by_id.entry(record.id.as_str()).or_insert(index);
+        let owner = owners.entry(record.game_folder.as_str()).or_insert_with(|| {
+            folders.iter().position(|folder| crate::models::same_game_folder_path(&record.game_folder, folder))
+        });
+        if let Some(folder) = *owner {
+            registrations.entry((folder, record.version_id.to_uppercase())).or_default().push(index);
+        }
+    }
     struct FolderScan {
         configured: String,
         root: Option<PathBuf>,
         complete: bool,
+        existing: HashMap<String, usize>,
         versions: Vec<crate::models::InstalledVersion>,
     }
     let mut scans = Vec::new();
-    for folder in folders {
+    for (folder_index, folder) in folders.into_iter().enumerate() {
         match crate::storage::configured_game_root(Path::new(&folder)) {
             Ok(root) => {
                 let versions = crate::installed_versions::scan_versions_at_root_with_owned(
@@ -127,15 +142,24 @@ pub(crate) fn scan_folders_once(
                 let listed: std::collections::HashSet<_> = versions.iter().map(|v| v.id.as_str()).collect();
                 let unseen = snapshot.instances.iter().any(|item| {
                     item.is_version_folder()
-                        && crate::models::same_game_folder_path(&item.game_folder, &folder)
+                        && owners.get(item.game_folder.as_str()) == Some(&Some(folder_index))
                         && !listed.contains(item.version_id.as_str())
                 });
+                // Confirm case variants on disk even on case-sensitive volumes.
+                let existing = versions.iter().filter_map(|version| {
+                    let candidates = registrations.get(&(folder_index, version.id.to_uppercase()))?;
+                    let index = candidates.iter().copied().find(|&index| {
+                        same_version_folder(Path::new(&folder), &snapshot.instances[index].version_id, &version.id)
+                    })?;
+                    Some((version.id.clone(), index))
+                }).collect();
                 let complete = unseen && safe_join(&root, "versions")
                     .is_ok_and(|path| fs::read_dir(path).is_ok_and(complete_version_listing));
                 scans.push(FolderScan {
                     configured: folder,
                     root: Some(root),
                     complete,
+                    existing,
                     versions,
                 });
             }
@@ -143,6 +167,7 @@ pub(crate) fn scan_folders_once(
                 configured: folder,
                 root: None,
                 complete: false,
+                existing: HashMap::new(),
                 versions: Vec::new(),
             }),
         }
@@ -192,16 +217,12 @@ pub(crate) fn scan_folders_once(
             // not disappear. Only a deleted profile counts as a missing folder.
             for version in &scan.versions {
                 let name = version.id.clone();
-                let existing = data.instances.iter().position(|instance| {
-                    matches_version_folder(instance, &scan.configured, &name)
-                });
+                let existing = scan.existing.get(&name).copied();
                 let index = if let Some(index) = existing {
                     index
                 } else {
                     let id = version_instance_id(&scan.configured, &name);
-                    if let Some(index) = data.instances.iter().position(|instance| {
-                        instance.is_version_folder() && instance.id == id
-                    }) {
+                    if let Some(&index) = by_id.get(id.as_str()) {
                         index
                     } else {
                         let (isolated, directory) =
@@ -249,7 +270,7 @@ pub(crate) fn scan_folders_once(
                     record.version_id.clone_from(&name);
                     changed = true;
                 }
-                if !crate::models::same_game_folder_path(&record.game_folder, &scan.configured) {
+                if existing.is_none() && !crate::models::same_game_folder_path(&record.game_folder, &scan.configured) {
                     // The configured spelling changed; keep the same record and
                     // re-root its stored game directory under the new spelling.
                     if let Some(relative) = crate::storage::directory_tail(
@@ -324,9 +345,10 @@ pub(crate) fn scan_folders_once(
                 instance.folder_missing_since = Some(String::new());
                 continue;
             }
-            let Some(root) = scans.iter().find(|scan| {
-                scan.complete && crate::models::same_game_folder_path(&scan.configured, &instance.game_folder)
-            }).and_then(|scan| scan.root.as_deref()) else { continue };
+            let Some(Some(owner)) = owners.get(instance.game_folder.as_str()) else { continue };
+            let scan = &scans[*owner];
+            if !scan.complete { continue; }
+            let Some(root) = scan.root.as_deref() else { continue };
             let Ok(folder) = safe_join(root, &format!("versions/{}", instance.version_id)) else { continue };
             match folder.try_exists() {
                 Err(_) => continue,
