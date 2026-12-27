@@ -1306,7 +1306,7 @@ fn follow_slow_first_checkpoint_does_not_credit_a_second_games_exit_delay() {
                     state.games.mark_exited(other, exit);
                 });
                 captured.recv().unwrap();
-                // Keep the first write pending while the other exit waits on the registry.
+                // Keep the first write pending while the other game exits.
                 std::thread::sleep(std::time::Duration::from_millis(1100));
             }
             Ok(())
@@ -1647,6 +1647,8 @@ fn m09_stop_does_not_force_a_headless_owned_child_without_explicit_consent() {
         registry.games.lock().unwrap().insert(
             "owned".into(),
             TrackedGame {
+                #[cfg(windows)]
+                checkpoint: Default::default(),
                 info: RunningGame {
                     game_id: "owned".into(),
                     pid,
@@ -2376,6 +2378,8 @@ fn running_instance_guard_is_scoped_to_the_selected_instance() {
     registry.games.lock().unwrap().insert(
         "owned-fixture".into(),
         TrackedGame {
+            #[cfg(windows)]
+            checkpoint: Default::default(),
             info: RunningGame {
                 game_id: "owned-fixture".into(),
                 pid: 42,
@@ -2403,6 +2407,8 @@ fn launch_guard_reports_duplicate_launch_but_preserves_registry_failures() {
     registry.games.lock().unwrap().insert(
         "owned-fixture".into(),
         TrackedGame {
+            #[cfg(windows)]
+            checkpoint: Default::default(),
             info: RunningGame {
                 game_id: "owned-fixture".into(),
                 pid: 42,
@@ -2481,4 +2487,16 @@ fn aurora_interrupted_spawn_keeps_game_operations_closed() {
     assert!(recover_records(state, |_| {}, |_, _, _| unreachable!()));
     assert!(!path.exists());
     fixture.cleanup();
+}
+
+#[cfg(windows)]
+#[test]
+fn aurora_checkpoint_leaves_the_registry_available_for_controls() {
+    let (fixture, game, _) = ended_session();
+    let state = &fixture.state;
+    state.games.track(game, None, 0, |_| {});
+    assert!(checkpoint_games_with(state, |_, _, _| {
+        assert!(state.games.games.try_lock().is_ok());
+        Ok(())
+    }));
 }

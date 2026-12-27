@@ -275,13 +275,20 @@ fn checkpoint_games_with(
     mut save: impl FnMut(&Path, &RunningGame, u64) -> Result<(), String>,
 ) -> bool {
     let mut complete = true;
-    // An exit can be waiting on this lock while an earlier record is written.
-    // Sample once before locking so that wait never counts as time in game.
+    // Sample once. Slow storage for one game must not block controls for another.
     let at = Instant::now();
-    // Serialize with unregister so an older checkpoint cannot replace the final one.
-    let games = state.games.games.lock().unwrap_or_else(|e| e.into_inner());
-    for game in games.values() {
-        if let Err(error) = save(&state.data_dir, &game.info, game.elapsed_seconds_at(at)) {
+    let snapshot: Vec<_> = state.games.games.lock().unwrap_or_else(|e| e.into_inner())
+        .values().map(|game| (game.info.clone(), game.elapsed_seconds_at(at), game.checkpoint.clone()))
+        .collect();
+    for (info, seconds, gate) in snapshot {
+        let _guard = gate.lock().unwrap_or_else(|e| e.into_inner());
+        // Finalization may have retired this record while we waited.
+        if !state.games.games.lock().unwrap_or_else(|e| e.into_inner())
+            .get(&info.game_id).is_some_and(|game| Arc::ptr_eq(&game.checkpoint, &gate))
+        {
+            continue;
+        }
+        if let Err(error) = save(&state.data_dir, &info, seconds) {
             complete = false;
             eprintln!("[voxelight/game] cannot save play time checkpoint: {error}");
         }
@@ -580,19 +587,29 @@ fn unregister(
     game_id: &str,
     publish: impl FnOnce(Vec<RunningGame>),
 ) -> Result<bool, String> {
-    let removed = state.games.change(|games| {
-        let game = games.remove(game_id)?;
-        let seconds = game.elapsed_seconds_at(Instant::now());
-        #[cfg(windows)]
-        if let Err(error) = checkpoint_game(&state.data_dir, &game.info, seconds) {
-            // Still under the registry lock, so close sees the game or its pending record.
-            state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner())
-                .insert(game_id.to_owned(), (game.info.clone(), seconds));
-            eprintln!("[voxelight/game] cannot save final play time checkpoint: {error}");
-        }
-        Some((game.info, seconds))
-    }, publish);
-    let Some((game, seconds)) = removed else { return Ok(false) };
+    #[cfg(windows)]
+    let gate = {
+        let games = state.games.games.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(game) = games.get(game_id) else { return Ok(false) };
+        game.checkpoint.clone()
+    };
+    #[cfg(windows)]
+    let _guard = gate.lock().unwrap_or_else(|e| e.into_inner());
+    let (game, seconds) = {
+        let games = state.games.games.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(game) = games.get(game_id) else { return Ok(false) };
+        (game.info.clone(), game.elapsed_seconds_at(Instant::now()))
+    };
+    #[cfg(windows)]
+    if let Err(error) = checkpoint_game(&state.data_dir, &game, seconds) {
+        // Queue before removal so close always sees the game or its final record.
+        state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner())
+            .insert(game_id.to_owned(), (game.clone(), seconds));
+        eprintln!("[voxelight/game] cannot save final play time checkpoint: {error}");
+    }
+    if state.games.change(|games| games.remove(game_id), publish).is_none() {
+        return Ok(false);
+    }
     let credited = credit_playtime(state, &game, seconds);
     #[cfg(windows)]
     {

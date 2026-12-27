@@ -25,6 +25,9 @@ pub struct RunningGame {
     pub library_root: String,
 }
 pub(crate) struct TrackedGame {
+    /// Serializes record publication with the last checkpoint on exit.
+    #[cfg(windows)]
+    pub(crate) checkpoint: Arc<Mutex<()>>,
     pub(crate) info: RunningGame,
     pub(crate) clock: Instant,
     pub(crate) exited_at: Option<Instant>,
@@ -56,8 +59,7 @@ pub struct GameRegistry {
 }
 
 impl GameRegistry {
-    // Checkpoint storage may hold the registry lock. Start this alongside
-    // the pipe drain and carry the time the watcher observed, even if delayed.
+    // Start alongside the pipe drain and carry the time the watcher observed.
     pub(crate) fn record_exit(self: &Arc<Self>, id: String, at: Instant) -> tokio::task::JoinHandle<()> {
         let registry = self.clone();
         tokio::task::spawn_blocking(move || registry.mark_exited(&id, at))
@@ -102,6 +104,8 @@ impl GameRegistry {
     pub(crate) fn fixture_running_directory(&self, directory: &Path, instance_id: Option<&str>) {
         let game_id = "fixture-canonical-game".to_owned();
         self.games.lock().unwrap().insert(game_id.clone(), TrackedGame {
+            #[cfg(windows)]
+            checkpoint: Default::default(),
             clock: Instant::now(),
             exited_at: None,
             owner: None,
@@ -247,7 +251,11 @@ impl GameRegistry {
         #[cfg(windows)]
         self.watched_records.lock().unwrap_or_else(|e| e.into_inner()).insert(info.game_id.clone());
         self.change(|games| {
-            games.insert(info.game_id.clone(), TrackedGame { info, clock, exited_at: None, owner });
+            games.insert(info.game_id.clone(), TrackedGame {
+                #[cfg(windows)]
+                checkpoint: Default::default(),
+                info, clock, exited_at: None, owner,
+            });
         }, publish);
         elapsed.as_secs()
     }
