@@ -107,7 +107,7 @@ export function InstanceWorlds({ versionId, instanceId }: { versionId: string; i
       />
       <Collapse open={Boolean(error)}>
         {error ? (
-          <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => void manager.retry()}>{t("common:actions.retry")}</Button>}>
+          <Notice tone="danger" actions={<Button variant="secondary" size="sm" onClick={() => error === "world.reservedName" ? setImportOpen(true) : void manager.retry()}>{t("common:actions.retry")}</Button>}>
             {errorText(error, t)}
           </Notice>
         ) : null}

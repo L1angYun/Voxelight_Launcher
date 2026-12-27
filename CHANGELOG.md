@@ -21,7 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
-- Importing a world now asks for a different folder name if it starts with `.world-import-`, so the world stays visible.
+- If a world folder starts with `.world-import-`, Retry now lets you edit the name so the imported world stays visible.
 - You can cancel a world data pack import from Downloads. If any files need checking, you’ll see their names when you reopen that world’s data packs.
 - World backups with large, repetitive files can now be imported again.
 - If a local import fails, the launcher keeps files replaced by another app and lists anything you should check before trying again. Files that need checking no longer count as successful imports.

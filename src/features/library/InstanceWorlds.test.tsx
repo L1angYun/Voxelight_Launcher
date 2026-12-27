@@ -376,6 +376,18 @@ describe("instance worlds workspace", () => {
     expect(commandMock).toHaveBeenCalledWith("import_world", expect.objectContaining({ path: "Aurora.zip" }));
   });
 
+  it("returns to the editable name on Retry for a reserved Aurora world folder", async () => {
+    await render();
+    pickLauncherPathMock.mockResolvedValueOnce("Aurora.zip");
+    commandMock.mockRejectedValueOnce({ code: "world.reservedName" });
+    await act(async () => buttons().find(button => button.textContent === "Import world")!.click());
+    await act(async () => [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")]
+      .find(button => button.textContent === "Import world")!.click());
+    await act(async () => buttons().find(button => button.textContent === "Retry")!.click());
+    expect(document.querySelector("dialog[open] input")).not.toBeNull();
+    expect(pickLauncherPathMock).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps the name field in the import dialog, not in the toolbar", async () => {
     await render();
     const toolbar = container.querySelector<HTMLElement>(".vx-worlds__toolbar")!;
