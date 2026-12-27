@@ -152,6 +152,8 @@
     "willResetConfig": "모든 런처 설정이 시스템 기본값으로 돌아가며 초기 설정 안내가 다시 활성화됩니다.",
     "willResetAccounts": "로그인된 모든 계정과 암호화된 로그인 토큰이 제거됩니다.",
     "willResetSecrets": "저장된 CurseForge 키, Lumen API 키 및 프록시 자격 증명이 삭제됩니다.",
+    "willResetHistory": "이 기기에 저장된 Lumen 대화와 이미지가 삭제됩니다.",
+    "historyFailed": "런처는 초기화되었지만 저장된 Lumen 대화와 이미지를 삭제하지 못했습니다. 초기 상태로 다시 복원해 보세요.",
     "willResetRegistry": "인스턴스 등록 정보, 다운로드 기록 및 로컬 MCP 서버가 초기화됩니다.",
     "preservedNote": "디스크에 있는 Minecraft 게임 디렉터리, 월드, 모드, 리소스 팩, 백업 및 관리 서버 파일은 절대 삭제되지 않습니다."
   },

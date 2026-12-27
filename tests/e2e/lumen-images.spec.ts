@@ -148,7 +148,7 @@ for (const theme of ["dark", "light"] as const) {
   });
 }
 
-for (const outcome of ["pending", "boundary", "refusal"] as const) {
+for (const outcome of ["pending", "boundary", "refusal", "reset"] as const) {
   test('Aurora saves submitted images and reconciles ' + outcome + ' on reload', async ({ page }) => {
     await installLauncherFixture(page, {
       theme: "dark", language: "en-US", firstInstanceName: "Aurora",
@@ -202,6 +202,16 @@ for (const outcome of ["pending", "boundary", "refusal"] as const) {
       await dialog.getByRole("button", { name: "Send text only" }).click();
       await expect(dialog.locator(".vx-assistant-message--assistant")).toBeVisible();
       await expect(sent).toHaveCount(0);
+    } else if (outcome === "reset") {
+      await expect(dialog.getByRole("log").getByText("Aurora final answer")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(dialog).not.toBeVisible();
+      await page.locator('[data-page="settings"]').click();
+      await page.getByRole("button", { name: "Restore initial state", exact: true }).click();
+      const restore = page.getByRole("button", { name: "Restore now", exact: true });
+      await expect(page.getByText("Saved Lumen chats and images are erased from this device.")).toBeVisible();
+      await restore.click();
+      await expect(restore).not.toBeVisible();
     } else if (outcome === "boundary") {
       await expect(dialog.getByRole("log").getByText("Aurora final answer")).toBeVisible();
     } else {
@@ -216,7 +226,7 @@ for (const outcome of ["pending", "boundary", "refusal"] as const) {
       }))).toBe(true);
     }
     await open();
-    await expect(sent).toHaveCount(outcome === "refusal" ? 0 : 1);
+    await expect(sent).toHaveCount(outcome === "refusal" || outcome === "reset" ? 0 : 1);
     if (outcome === "boundary") await expect(dialog.getByRole("log").getByText("Aurora final answer")).toBeVisible();
     if (outcome === "pending") await expect(field).toBeEnabled();
   });

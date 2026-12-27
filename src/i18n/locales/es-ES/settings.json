@@ -153,6 +153,8 @@
     "willResetConfig": "Todos los ajustes del iniciador vuelven a los valores predeterminados según el sistema y se reactiva la configuración inicial.",
     "willResetAccounts": "Se eliminan todas las cuentas con sesión iniciada y los tokens cifrados.",
     "willResetSecrets": "Se borran la clave de CurseForge, la clave de API de Lumen y las credenciales de proxy guardadas.",
+    "willResetHistory": "Se borran los chats y las imágenes de Lumen guardados en este dispositivo.",
+    "historyFailed": "El iniciador se ha restablecido, pero no se han podido borrar los chats y las imágenes de Lumen. Intenta restaurar el estado inicial de nuevo.",
     "willResetRegistry": "Se limpian los registros de instancias, el historial de descargas y el servidor MCP local.",
     "preservedNote": "Nunca se eliminan tu directorio de juego de Minecraft, mundos, mods, paquetes de recursos, copias de seguridad ni los archivos de servidores gestionados en el disco."
   },

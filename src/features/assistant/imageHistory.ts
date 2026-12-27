@@ -10,6 +10,7 @@ type DisplayRow = { role: string; content?: string; images?: DraftImage[]; image
 type RecordRow = { thread: number; index: number; role: "user" | "assistant" | "boundary"; content: string; images?: string[]; pending?: boolean };
 export type SavedChat = { id: number; rows: RecordRow[] };
 
+const DATABASE = "voxelight-lumen-images";
 const STORE = "messages";
 const IMAGE_BUDGET = 16 * 1024 * 1024; // encoded bytes per thread
 const MAX_SAVED_IMAGES = 64;
@@ -30,9 +31,13 @@ export function fitsChat(rows: readonly DisplayRow[], added: DraftImage[]) {
 
 function openHistory() {
   return new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open("voxelight-lumen-images", 1);
+    const request = indexedDB.open(DATABASE, 1);
     request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: ["thread", "index"] });
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      const db = request.result;
+      db.onversionchange = () => db.close();
+      resolve(db);
+    };
     request.onerror = request.onblocked = () => reject();
   });
 }
@@ -140,21 +145,45 @@ export interface History {
   failed?: boolean;
 }
 
+// A committed launcher reset invalidates the mounted deck as well as disk.
+// Close its connection before waiting for deletion, including during a reply.
+const resetListeners = new Set<(deletion: Promise<void>) => void>();
+
+export function clearImageHistory() {
+  if (typeof indexedDB === "undefined") return Promise.resolve();
+  const deletion = trackWrite(new Promise<void>((resolve, reject) => {
+    const request = indexedDB.deleteDatabase(DATABASE);
+    request.onsuccess = () => resolve();
+    request.onerror = request.onblocked = () => reject();
+  }));
+  for (const reset of resetListeners) reset(deletion);
+  return deletion;
+}
+
 export function useImageHistory() {
   useLeaveGuard(false, { running: pendingHistoryWrites, save: () => pendingHistoryWrites() ?? true, discard() {} });
   const [history, setHistory] = useState<History | null>(() => typeof indexedDB === "undefined" ? { chats: [] } : null);
   useEffect(() => {
     if (typeof indexedDB === "undefined") return;
-    let disposed = false;
+    let generation = 0;
     let db: IDBDatabase | undefined;
-    void loadChats().then(result => {
-      if (disposed) result.db.close();
-      else {
-        db = result.db;
-        setHistory(result);
+    function load(deletion?: Promise<void>) {
+      const current = ++generation;
+      if (deletion) {
+        db?.close();
+        setHistory(null);
       }
-    }, () => { if (!disposed) setHistory({ chats: [], failed: true }); });
-    return () => { disposed = true; db?.close(); };
+      void (deletion ? deletion.then(loadChats) : loadChats()).then(result => {
+        if (generation !== current) result.db.close();
+        else {
+          db = result.db;
+          setHistory(result);
+        }
+      }, () => { if (generation === current) setHistory({ chats: [], failed: true }); });
+    }
+    resetListeners.add(load);
+    load();
+    return () => { resetListeners.delete(load); generation++; db?.close(); };
   }, []);
   useEffect(() => {
     // Once the keyed conversations own their initial rows, do not retain a
