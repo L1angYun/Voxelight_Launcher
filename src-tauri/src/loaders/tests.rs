@@ -2480,3 +2480,33 @@ fn aurora_optifine_reinstall_keeps_the_first_child_launchable() {
         }
     }
 }
+
+#[test]
+fn aurora_rediscovered_pack_receipt_protects_an_unowned_profile() {
+    let holder = crate::staging::StagingDirectory::create(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("target/loader-tests").join(uuid::Uuid::new_v4().to_string()),
+    ).unwrap();
+    let state = loader_state(holder.path(), crate::storage::test_client());
+    let root = holder.path().join("game");
+    let id = "fabric-loader-0.16.9-1.21.1";
+    let folder = root.join("versions").join(id);
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join(format!("{id}.json"));
+    let original = json!({"id": id, "inheritsFrom": "1.20.4"}).to_string();
+    fs::write(&path, &original).unwrap();
+    fs::write(folder.join(crate::pack_lock::LOCK), b"{}").unwrap();
+    crate::instance_scan::sync_version_instances(&state).unwrap();
+    let data = state.snapshot().unwrap();
+    assert!(data.instances.iter().any(|item| item.version_id == id));
+    assert!(data.owned_profiles.is_empty());
+    let profile = json!({
+        "id": id, "inheritsFrom": "1.21.1", "mainClass": "net.fabricmc.loader.Main",
+        "libraries": [{"name": "net.fabricmc:fabric-loader:0.16.9"}],
+        "launcherMetadata": {"loader": "fabric", "loaderVersion": "0.16.9"}
+    });
+    let result = write_profile(&state, &root, &profile);
+    assert_eq!(fs::read_to_string(&path).unwrap(), original);
+    assert!(result.unwrap_err().starts_with(crate::errors::PROFILE_CONFLICT_PREFIX));
+    fs::remove_file(folder.join(crate::pack_lock::LOCK)).unwrap();
+    assert_eq!(write_profile(&state, &root, &profile).unwrap(), id);
+}

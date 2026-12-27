@@ -265,13 +265,14 @@ pub(crate) fn write_profile(state: &LauncherState, root: &Path, profile: &Value)
             }
             repaired = Some(existing);
         } else {
-            // Named children have an ownership entry even when the user has
-            // edited their profile. An installer must not repurpose one.
+            // Ownership is keyed by path. A rediscovered pack can have
+            // moved to another game root with its receipt still intact.
             let data = state.snapshot()?;
-            if data.owned_profiles.contains_key(&crate::loader_switch::owned_profile_key(&destination))
-                && data.instances.iter().any(|record| {
-                    crate::models::matches_version_folder(record, &root.to_string_lossy(), id)
-                })
+            let registered = data.instances.iter().any(|record| {
+                crate::models::matches_version_folder(record, &root.to_string_lossy(), id)
+            });
+            if registered && (data.owned_profiles.contains_key(&crate::loader_switch::owned_profile_key(&destination))
+                || destination.with_file_name(crate::pack_lock::LOCK).try_exists().map_err(|e| e.to_string())?)
             {
                 return Err(format!("{}{id}", crate::errors::PROFILE_CONFLICT_PREFIX));
             }

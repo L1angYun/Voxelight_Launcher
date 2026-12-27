@@ -32,7 +32,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - If the launcher closes while replacing Java, it restores the previous runtime on the next start when the replacement is missing.
 - Reinstalling OptiFine keeps the files other instances need, even if the installer produces different files for the same edition.
 - An interrupted pack import no longer picks up shared worlds and mods from a missing instance with the same name.
-- Installing a loader no longer replaces an imported pack’s version settings when their folder names match.
+- Installing a loader no longer replaces an imported pack’s version settings when their folder names match, even after you move the pack to another game folder.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
 - When a model declines an image, Lumen offers to send just the text even if the service returned several answers out of order.
