@@ -2,7 +2,7 @@
 //! assembled private message still has to pass replay and tool admission.
 
 use crate::assistant::{
-    llm::{ASSISTANT_EMPTY_REPLY, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL, AssistantFailure, MAX_RESPONSE_BYTES, ProviderTurn, ToolContext, check_provider_body, transport_failure},
+    llm::{ASSISTANT_EMPTY_REPLY, ASSISTANT_REPLY_TRUNCATED, ASSISTANT_TEXT_TOOL_CALL, AssistantFailure, MAX_RESPONSE_BYTES, ProviderTurn, RequestKind, ToolContext, check_provider_body, transport_failure},
     replay, session,
 };
 use serde::Serialize;
@@ -161,6 +161,7 @@ pub(super) enum Body {
 }
 
 pub(super) async fn read_response(
+    kind: RequestKind,
     mut response: reqwest::Response,
     provider: &str,
     key: Option<&str>,
@@ -224,7 +225,7 @@ pub(super) async fn read_response(
             if matches!(byte, b'{' | b'[') {
                 buffer.extend_from_slice(&chunk[i..]);
             } else if let Some(sink) = answer.take() {
-                let mut decoder = Decoder::new(provider, status, key, sink);
+                let mut decoder = Decoder::new(kind, provider, status, key, sink);
                 decoder.push(&buffer)?;
                 decoder.push(&chunk[i..])?;
                 stream = Some(decoder);
@@ -253,6 +254,7 @@ fn truncated() -> AssistantFailure {
 type ResultFrame<T = ()> = Result<T, AssistantFailure>;
 
 struct Decoder<'a> {
+    kind: RequestKind,
     status: u16,
     key: Option<&'a str>,
     answer: &'a mut Answer,
@@ -267,8 +269,9 @@ struct Decoder<'a> {
 }
 
 impl<'a> Decoder<'a> {
-    fn new(provider: &str, status: u16, key: Option<&'a str>, answer: &'a mut Answer) -> Self {
+    fn new(kind: RequestKind, provider: &str, status: u16, key: Option<&'a str>, answer: &'a mut Answer) -> Self {
         Self {
+            kind,
             status,
             key,
             answer,
@@ -339,7 +342,7 @@ impl<'a> Decoder<'a> {
         if event == "error" {
             // An error event takes precedence even over a terminal sentinel.
             if let Ok(frame) = serde_json::from_str(data) {
-                check_provider_body(&frame, self.status, true)?;
+                check_provider_body(&frame, self.status, self.kind)?;
             }
             return Err(invalid());
         }
@@ -347,9 +350,12 @@ impl<'a> Decoder<'a> {
             self.wire.done()?;
         } else if !data.is_empty() {
             let frame: Value = serde_json::from_str(data).map_err(|_| invalid())?;
-            check_provider_body(&frame, self.status, true)?;
+            check_provider_body(&frame, self.status, self.kind)?;
             if !frame.is_object() {
                 return Err(invalid());
+            }
+            if frame["type"] == "message_start" {
+                check_provider_body(&frame["message"], self.status, self.kind)?;
             }
             let before = self.text.len();
             self.wire.frame(&event, frame, &mut self.text)?;
@@ -683,7 +689,6 @@ impl Messages {
         }
         if kind == "message_start" {
             let message = &frame["message"];
-            check_provider_body(message, 200, true)?;
             if !self.body.is_null()
                 || !message.is_object()
                 || message.get("role").is_some_and(|role| role != "assistant")

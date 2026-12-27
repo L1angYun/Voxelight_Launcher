@@ -772,6 +772,7 @@
       "model": "El servicio no reconoce el nombre del modelo. Compruébalo o elige uno de la lista si está disponible.",
       "tools": "Este modelo no puede usar herramientas, y Lumen las necesita.",
       "server": "El servicio tuvo un error ({{status}}). Inténtalo más tarde.",
+      "refused": "El modelo rechazó la petición. Prueba a reformularla.",
       "badRequest": "El servicio rechazó la petición ({{status}}).",
       "timeout": "Se ha agotado el tiempo de espera. Revisa la red o el proxy.",
       "network": "No se puede llegar a esta dirección. Revisa la red, el proxy y la dirección.",

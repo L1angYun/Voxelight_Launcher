@@ -779,13 +779,20 @@ fn explicit_overflow(body: &Value) -> bool {
             && (message.contains("requested") || message.contains("exceed")))
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum RequestKind {
+    Probe,
+    Text,
+    Images,
+}
+
 pub(super) async fn send_json(
     request: reqwest::RequestBuilder,
     provider: &str,
     api_key: Option<&str>,
     initial: Option<(&super::profiles::Snapshot,&Value)>,
 ) -> Result<(u16, Value), AssistantFailure> {
-    send_json_inner(request, provider, api_key, initial, false, None).await
+    send_json_inner(request, provider, api_key, initial, RequestKind::Probe, None).await
 }
 
 async fn send_json_inner(
@@ -793,20 +800,20 @@ async fn send_json_inner(
     provider: &str,
     api_key: Option<&str>,
     initial: Option<(&super::profiles::Snapshot, &Value)>,
-    chat: bool,
+    kind: RequestKind,
     answer: Option<&mut stream::Answer>,
 ) -> Result<(u16, Value), AssistantFailure> {
     let request=authenticate(request,provider,api_key)?;
     let response = request.send().await.map_err(|error| transport_failure(error, api_key))?;
     let status = response.status();
-    let bytes = match stream::read_response(response, provider, api_key, answer).await? {
+    let bytes = match stream::read_response(kind, response, provider, api_key, answer).await? {
         stream::Body::Buffered(bytes) => bytes,
         stream::Body::Events(body) => return Ok((status.as_u16(), body)),
     };
     if !status.is_success() {
         let error_body = || serde_json::from_slice(&bytes)
             .unwrap_or_else(|_| json!({"message": String::from_utf8_lossy(&bytes)}));
-        if chat && matches!(status.as_u16(), 400 | 413 | 422) && explicit_overflow(&error_body()) {
+        if kind != RequestKind::Probe && matches!(status.as_u16(), 400 | 413 | 422) && explicit_overflow(&error_body()) {
             return Err(AssistantFailure {
                 kind: CONTEXT_OVERFLOW.into(), status: Some(status.as_u16()), message: String::new(),
             });
@@ -820,38 +827,69 @@ async fn send_json_inner(
                 }
             }
         }
-        if chat && matches!(status.as_u16(), 400 | 404 | 415 | 422) {
+        let message = provider_message(&String::from_utf8_lossy(&bytes), api_key);
+        let failure = AssistantFailure::provider(Some(status.as_u16()), message);
+        if kind == RequestKind::Images && matches!(status.as_u16(), 400 | 404 | 415 | 422)
+            && !matches!(failure.kind.as_str(), "tools" | "balance")
+        {
             let body = error_body();
             if image_error(body.get("error").unwrap_or(&body)) {
-                return Err(AssistantFailure {
-                    kind: "image".into(), status: Some(status.as_u16()), message: String::new(),
-                });
+                return Err(AssistantFailure { kind: "image".into(), ..failure });
             }
         }
-        let message = provider_message(&String::from_utf8_lossy(&bytes), api_key);
-        return Err(AssistantFailure::provider(Some(status.as_u16()), message));
+        return Err(failure);
     }
     let body: Value = serde_json::from_slice(&bytes)
         .map_err(|_| AssistantFailure::provider(Some(status.as_u16()), "invalid JSON".into()))?;
-    check_provider_body(&body, status.as_u16(), chat)?;
+    check_provider_body(&body, status.as_u16(), kind)?;
     Ok((status.as_u16(), body))
 }
 
 fn image_error(error: &Value) -> bool {
-    ["message", "type", "code", "param"].iter().any(|field| {
-        let text = error[*field].as_str().or_else(|| error.as_str()).unwrap_or_default().to_ascii_lowercase();
-        ["image", "vision", "multimodal", "图片", "图像"].iter().any(|term| text.contains(term))
+    // Model identifiers can themselves contain "vision" or "image".
+    let message = error["message"].as_str().or_else(|| error.as_str()).unwrap_or_default().to_ascii_lowercase();
+    if error["param"] == "model"
+        || matches!(error["code"].as_str(), Some("model_not_found" | "invalid_model"))
+        || ["invalid model", "unknown model", "model not found", "does not exist", "not a valid model"]
+            .iter().any(|term| message.contains(term))
+    {
+        return false;
+    }
+    let mentions_image = |text: &str| {
+        text.contains("图片") || text.contains("图像")
+            || text.split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|word| matches!(word, "image" | "images" | "vision" | "multimodal"))
+    };
+    mentions_image(&message) || ["type", "code", "param"].iter().any(|field| {
+        error[*field].as_str().is_some_and(|value| mentions_image(&value.to_ascii_lowercase()))
     })
 }
 
-fn check_provider_body(body: &Value, status: u16, chat: bool) -> Result<(), AssistantFailure> {
+// Inspect the wire envelope before replay strips refusal fields or an
+// incomplete tool block can be admitted. This also runs on each SSE frame.
+fn refused(body: &Value) -> bool {
+    let choice = &body["choices"][0];
+    body["stop_reason"] == "refusal" || body["delta"]["stop_reason"] == "refusal"
+        || choice["finish_reason"] == "content_filter"
+        || [&choice["message"], &choice["delta"]].iter().any(|message| {
+            message["refusal"].as_str().is_some_and(|s| !s.is_empty())
+                || message["content"].as_array().is_some_and(|parts| parts.iter().any(|p| p["type"] == "refusal"))
+        })
+}
+
+fn check_provider_body(body: &Value, status: u16, kind: RequestKind) -> Result<(), AssistantFailure> {
+    if kind != RequestKind::Probe && refused(body) {
+        return Err(AssistantFailure {
+            kind: "refused".into(), status: Some(status), message: String::new(),
+        });
+    }
     if !body["error"].is_null()
         || body["type"] == "error"
         || body["base_resp"]["status_code"]
             .as_i64()
             .is_some_and(|code| code != 0)
     {
-        if chat && explicit_overflow(body) {
+        if kind != RequestKind::Probe && explicit_overflow(body) {
             return Err(AssistantFailure {
                 kind: CONTEXT_OVERFLOW.into(),
                 status: Some(status),
@@ -860,7 +898,7 @@ fn check_provider_body(body: &Value, status: u16, chat: bool) -> Result<(), Assi
         }
         // Some compatible services signal refusal in an HTTP 200 or SSE error.
         let error = body.get("error").unwrap_or(body);
-        if chat && image_error(error) {
+        if kind == RequestKind::Images && image_error(error) {
             return Err(AssistantFailure {
                 kind: "image".into(), status: Some(status), message: String::new(),
             });
@@ -921,7 +959,7 @@ async fn send_provider_request(
         provider,
         api_key,
         initial.then_some((snapshot, patch)),
-        true,
+        if has_images { RequestKind::Images } else { RequestKind::Text },
         answer,
     )
     .await
@@ -929,9 +967,7 @@ async fn send_provider_request(
         "unsupportedEffort" => "assistant.unsupportedEffort".to_owned(),
         CONTEXT_OVERFLOW | ASSISTANT_REPLY_TRUNCATED => failure.kind,
         _ if has_images && failure.status == Some(413) => images::TOO_LARGE.into(),
-        "badRequest" | "model" if has_images && matches!(failure.status, Some(400 | 415 | 422)) =>
-            images::REFUSED.into(),
-        "image" if has_images => images::REFUSED.into(),
+        "image" | "refused" if has_images => images::REFUSED.into(),
         _ => failure.chat_error(),
     })?;
     parse_provider_turn(

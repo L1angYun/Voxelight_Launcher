@@ -769,6 +769,7 @@
       "model": "The service doesn’t recognize this model. Check the name or choose a model from the list if available.",
       "tools": "This model cannot use tools, which Lumen needs.",
       "server": "The service had an error ({{status}}). Try again later.",
+      "refused": "The model declined this request. Try rephrasing it.",
       "badRequest": "The service refused the request ({{status}}).",
       "timeout": "The connection timed out. Check the network or proxy settings.",
       "network": "Cannot reach this address. Check the network, proxy and address.",

@@ -235,3 +235,83 @@ fn aurora_images_rejected_in_a_success_envelope_still_allow_a_text_turn() {
         assert!(!mock.requests()[1].to_string().contains(&jpeg(100)[23..]));
     }
 }
+
+fn check_refusal(provider: &str, rejection: serde_json::Value) {
+    let done = if provider == "openai" {
+        openai_text("ok")
+    } else {
+        json!({"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn"})
+    };
+    let mock = MockProvider::openai(vec![rejection, done]);
+    let (_root, ctx) = fixture(provider, mock.port, "controlled");
+    let sessions = Sessions::default();
+    let id = sessions.open("main", profiles::default_snapshot(&ctx.state).unwrap()).unwrap();
+    let run = |prompt, images| {
+        block_on(sessions.run_with_stream(
+            "main", &ctx, Input::Start(start(&id, prompt, images)), Some("Aurora".into()),
+        ))
+    };
+    let result = run("Aurora declined", vec![jpeg(100)]);
+    assert_eq!(result.err().as_deref(), Some("assistant.imageRefused"));
+    assert_eq!(mock.requests().len(), 1);
+    assert_eq!(run("Next", vec![]).unwrap().reply, "ok");
+    let next = mock.requests()[1].to_string();
+    assert!(!next.contains("Aurora declined") && !next.contains("Aurora partial"));
+    assert!(!next.contains(&jpeg(100)[23..]));
+}
+
+#[test]
+fn aurora_openai_buffered_refusal_precedes_replay() {
+    check_refusal("openai", json!({"choices":[{"message":{
+        "role":"assistant","content":null,"refusal":"Declined"
+    },"finish_reason":"stop"}]}));
+}
+
+#[test]
+fn aurora_openai_streamed_refusal_discards_partial_text() {
+    check_refusal("openai", json!({"_mock_events":[
+        {"choices":[{"delta":{"role":"assistant","content":"Aurora partial"}}]},
+        {"choices":[{"delta":{"refusal":"Declined"},"finish_reason":"stop"}]}
+    ],"_mock_done":true}));
+}
+
+#[test]
+fn aurora_anthropic_buffered_refusal_discards_partial_text() {
+    check_refusal("anthropic", json!({"content":[{"type":"text","text":"Aurora partial"}],
+        "stop_reason":"refusal"}));
+}
+
+#[test]
+fn aurora_anthropic_streamed_refusal_discards_tools() {
+    check_refusal("anthropic", json!({"_mock_events":[
+        {"type":"message_start","message":{"role":"assistant","content":[]}},
+        {"type":"content_block_start","index":0,"content_block":{"type":"text","text":"Aurora partial"}},
+        {"type":"content_block_stop","index":0},
+        {"type":"content_block_start","index":1,"content_block":{"type":"tool_use","id":"edit",
+         "name":"update_instance_notes","input":{"instanceId":"inst-1","notes":"Aurora"}}},
+        {"type":"content_block_stop","index":1},
+        {"type":"message_delta","delta":{"stop_reason":"refusal","stop_details":{"type":"refusal"}}},
+        {"type":"message_stop"}
+    ]}));
+}
+
+#[test]
+fn aurora_unrelated_provider_errors_keep_their_categories() {
+    for (images, message, category) in [
+        (vec![], "Invalid revision", "badRequest"),
+        (vec![], "Unsupported image generation option", "badRequest"),
+        (vec![jpeg(100)], "Invalid revision", "badRequest"),
+        (vec![jpeg(100)], "Invalid model Aurora-vision", "model"),
+        (vec![jpeg(100)], "Unknown model", "model"),
+        (vec![jpeg(100)], "Tools are not supported", "tools"),
+    ] {
+        let mock = MockProvider::openai(vec![json!({"_mock_status":400,"error":{"message":message}})]);
+        let (_root, ctx) = fixture("openai", mock.port, "readOnly");
+        let sessions = Sessions::default();
+        let id = sessions.open("main", profiles::default_snapshot(&ctx.state).unwrap()).unwrap();
+        let result = block_on(sessions.run("main", &ctx, Input::Start(start(&id, "Aurora", images))));
+        let error = crate::errors::expected(result.err().unwrap());
+        assert_eq!(error.code, "assistant.providerError");
+        assert_eq!(serde_json::to_value(error).unwrap()["params"]["kind"], category);
+    }
+}
