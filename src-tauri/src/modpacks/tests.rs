@@ -3974,3 +3974,18 @@ fn aurora_import_avoids_retained_shared_settings() {
         assert_eq!(import_folder_name(&state, &config, root, name, "1.20.4").unwrap(), format!("{name}-2"));
     }
 }
+
+#[test]
+fn aurora_import_avoids_a_missing_loader_parent() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let root = Path::new(&config.game_directory);
+    let mut child = crate::instance_scan::build_version_instance(
+        "Aurora", "Aurora", &root.join("versions/Aurora"), &config.game_directory, "forge", "1",
+    ).unwrap();
+    child.kind = "managed".into();
+    child.derived_from = Some("Legacy".into());
+    state.update(|data| { data.instances.push(child); Ok(()) }).unwrap();
+    assert_eq!(import_folder_name(&state, &config, root, "legacy", "1.20.4").unwrap(), "legacy-2");
+}

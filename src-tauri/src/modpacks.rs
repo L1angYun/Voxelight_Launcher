@@ -335,9 +335,9 @@ fn import_folder_name(
         let same_name = |saved: &str| saved.chars().flat_map(char::to_uppercase)
             .eq(name.chars().flat_map(char::to_uppercase));
         if data.instances.iter().any(|instance| {
-            instance.is_version_folder()
-                && crate::models::same_game_folder_path(&instance.game_folder, &config.game_directory)
-                && same_name(&instance.version_id)
+            crate::models::same_game_folder_path(&instance.game_folder, &config.game_directory)
+                && ((instance.is_version_folder() && same_name(&instance.version_id))
+                    || instance.derived_from.as_deref().is_some_and(same_name))
         }) {
             return true;
         }
