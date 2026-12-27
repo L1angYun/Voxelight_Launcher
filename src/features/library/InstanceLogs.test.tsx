@@ -190,6 +190,26 @@ describe("instance logs workspace", () => {
   });
   const openDialog = () => document.querySelector<HTMLDialogElement>("dialog[open]");
 
+  it("repeats an Aurora analysis crossing exit even when the last game ID is unchanged", async () => {
+    launcher.last = "Aurora";
+    launcher.running = [{ gameId: "Aurora", instanceId: "fixture" }];
+    let finish!: (value: unknown) => void;
+    let calls = 0;
+    commandMock.mockImplementation(async name => {
+      if (name !== "diagnose_instance") return { lines, truncated: false };
+      if (++calls === 1) return new Promise(resolve => { finish = resolve; });
+      return { kind: "mods", topic: "mods", excerpt: "Aurora final evidence", reviewHash: "reviewed" };
+    });
+    await render();
+    await analyze();
+    launcher.running = [];
+    await render();
+    await act(async () => finish({ kind: "mods", topic: "mods", excerpt: "Aurora stale evidence" }));
+    expect(calls).toBe(2);
+    expect(openDialog()?.textContent).toContain("Aurora final evidence");
+    expect(openDialog()?.textContent).not.toContain("Aurora stale evidence");
+  });
+
   it("opens a crash report when latest.log has no error record", async () => {
     commandMock.mockResolvedValueOnce({ lines: [], truncated: false });
     await render();
