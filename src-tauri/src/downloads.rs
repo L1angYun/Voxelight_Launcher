@@ -246,6 +246,16 @@ fn retry_plan(job: &DownloadJob, jobs: &[DownloadJob]) -> Result<RetryRequest, &
     if job.superseded == Some(true) || jobs.iter().any(|other| other.retried_from.as_deref() == Some(job.id.as_str())) {
         return Err(ALREADY_RETRIED);
     }
+    let request = retry_payload(job)?;
+    if matches!(&request, RetryRequest::Resource { request } if matches!(request.target, ResourceTarget::Existing { .. }))
+        && job.resource_destination.is_none()
+    {
+        return Err(RETRY_UNSUPPORTED);
+    }
+    Ok(request)
+}
+
+fn retry_payload(job: &DownloadJob) -> Result<RetryRequest, &'static str> {
     // Rows from before payloads were recorded: an install is retried by its target.
     let request = match job.retry_request() {
         Some(request) => request,
@@ -1024,7 +1034,8 @@ impl DownloadControl {
         jobs.iter()
             .filter(|job| job.status == "failed" && job.retryable)
             .filter_map(|job| {
-                let request = retry_plan(job, &jobs).ok()?;
+                // Eligibility was computed on the private job before redaction.
+                let request = retry_payload(job).ok()?;
                 Some((job.clone(), (job.id.clone(), request.digest())))
             })
             .unzip()

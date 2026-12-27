@@ -683,9 +683,21 @@ fn u0256_retry_refuses_live_missing_and_unsupported_tasks() {
         resource_type: "mod".into(),
         target: ResourceTarget::Existing { version_id: "1.20.1".into(), instance_id: None, file_id: None, resource_version_id: Some("abc".into()) },
     };
+    let legacy = control.reserve_resource(request.clone()).unwrap();
+    control.finish(&legacy, Some("failed"));
+    let reopened = journal.load();
+    assert!(!job(&reopened, &legacy).retryable);
+    assert!(!reopened.failed_retry_snapshot().0.iter().any(|row| row.id == legacy));
+    assert_eq!(reopened.queue_retry(&legacy).unwrap_err(), RETRY_UNSUPPORTED);
+    let unbound = control.reserve_resource(request.clone()).unwrap();
+    control.cancel(&unbound);
+    assert!(!job(&control, &unbound).retryable);
+    assert_eq!(control.queue_retry(&unbound).unwrap_err(), RETRY_UNSUPPORTED);
     let resource = control.reserve_resource(request.clone()).unwrap();
+    control.bind_resource_destination(&resource, "Aurora".into(), None).unwrap();
     control.finish(&resource, Some("failed"));
     assert!(job(&control, &resource).retryable);
+    assert!(control.failed_retry_snapshot().0.iter().any(|row| row.id == resource));
     let (retried, planned) = control.queue_retry(&resource).unwrap();
     assert_eq!(planned, RetryRequest::Resource { request: request.clone() });
     let row = job(&control, &retried);
@@ -1445,7 +1457,7 @@ fn u0256_a_replaced_payload_is_saved_at_once() {
         },
         ..create
     };
-    control.set_retry(&task, Some(RetryRequest::Resource { request: existing.clone() }));
+    control.bind_resource_destination(&task, "Aurora".into(), Some(existing.clone())).unwrap();
     // Read back as a restarted launcher would, while the task is still live.
     let reloaded = journal.load();
     let row = job(&reloaded, &task);

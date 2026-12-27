@@ -29,7 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Cancelling a batch before installation starts now leaves all the selected files unchanged, including updates that finished downloading.
 - After restoring an instance backup, you can finish undoing the first mod installed into an empty folder.
 - If a resource update was interrupted, finish recovery before copying the instance.
-- Retrying a failed install now stops if the instance was replaced or its game folder changed. Choose the destination again to continue.
+- Retrying a failed install now stops before touching a replacement instance or a different game folder. If the original destination was never saved, choose it again to start a new install.
 - Toggling a world data pack now keeps any ZIP or manifest that appears while the launcher waits for a file to unlock.
 - Undo now stops and puts your files back if the resource folder changes while the launcher checks it.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
