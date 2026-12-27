@@ -2454,3 +2454,31 @@ fn a_failed_process_registry_cannot_accidentally_allow_file_operations() {
     }));
     assert!(registry.require_instance_stopped("any-instance").is_err());
 }
+
+#[cfg(windows)]
+#[test]
+fn aurora_interrupted_spawn_keeps_game_operations_closed() {
+    let fixture = GameLogFixture::new(None);
+    let state = &fixture.state;
+    let id = uuid::Uuid::new_v4().to_string();
+    let path = record_path(&state.data_dir, &id).unwrap().with_extension("pending");
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let owner = crate::process_identity::current().unwrap();
+    std::fs::write(&path, serde_json::to_vec(&owner).unwrap()).unwrap();
+    assert!(!recover_records(state, |_| {}, |_, _, _| unreachable!()));
+    assert!(state.games.snapshot().is_err());
+    // The launcher identity is gone, but a process with its parent PID survives.
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let mut child = spawn_stop_fixture(&fixture.game);
+        let stale = crate::process_identity::Identity { created: owner.created + 1, ..owner };
+        std::fs::write(&path, serde_json::to_vec(&stale).unwrap()).unwrap();
+        assert!(!recover_records(state, |_| {}, |_, _, _| unreachable!()));
+        assert!(path.exists());
+        child.kill().await.unwrap();
+    });
+    let gone = crate::process_identity::Identity { pid: 0x7fff_fffc, ..owner };
+    std::fs::write(&path, serde_json::to_vec(&gone).unwrap()).unwrap();
+    assert!(recover_records(state, |_| {}, |_, _, _| unreachable!()));
+    assert!(!path.exists());
+    fixture.cleanup();
+}

@@ -13,6 +13,9 @@ use serde::Serialize;
 use std::{io::{self, Read, Seek, Write}, path::{Path, PathBuf}, sync::Arc, time::{Instant, SystemTime}};
 use tauri::{AppHandle, Emitter, State};
 
+#[cfg(windows)]
+pub(crate) mod spawn_reservation;
+
 pub(crate) fn restrict_java_environment(command: &mut tokio::process::Command) {
     for (name, value) in std::env::vars_os() {
         if private_java_variable(&name.to_string_lossy(), &value.to_string_lossy()) {
@@ -108,7 +111,13 @@ fn save_game(
     };
     let target = record_path(data, &game.game_id)?;
     std::fs::create_dir_all(data.join("running-games")).map_err(|e| e.to_string())?;
-    write_game_record(&target, &record).map_err(|e| e.to_string())
+    let temp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    write_game_record(&temp, &record).map_err(|e| e.to_string())?;
+    if let Err(error) = crate::storage::retry_transient_io(|| crate::storage::publish_archive_file(&temp, &target)) {
+        let _ = std::fs::remove_file(temp);
+        return Err(error.to_string());
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -185,7 +194,14 @@ pub(crate) async fn record_game(
     if let Err(error) = save_game(&state.data_dir, &game, &child, instance.map_or(version, |i| i.name.as_str())) {
         // The launch operation still owns the directory until this process is gone.
         crate::game_process::GameProcess::abort_launch(child).await;
+        if let Ok(path) = record_path(&state.data_dir, game_id) {
+            spawn_reservation::clear(&path.with_extension("pending"));
+        }
         return Err(format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX));
+    }
+    #[cfg(windows)]
+    if let Ok(path) = record_path(&state.data_dir, game_id) {
+        spawn_reservation::clear(&path.with_extension("pending"));
     }
     if let Some(build) = &game.patched_lwjgl {
         crate::launcher_log::log_optional(app, state, Some(game_id), "info", build.disclosure());
@@ -325,6 +341,12 @@ fn recover_each_record(
             continue;
         };
         let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "pending")
+            && path.file_stem().and_then(|s| s.to_str()).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+        {
+            settled &= !spawn_reservation::pending(&path);
+            continue;
+        }
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }

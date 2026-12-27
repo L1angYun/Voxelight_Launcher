@@ -948,6 +948,7 @@ pub(crate) async fn launch_prepared(
         classpath: &classpath,
         natives: &natives,
     };
+    let game_id = uuid::Uuid::new_v4().to_string();
     let (mut child, choice, skipped, files, started, launch_time, starting) = state.control.start_game_checked(&task_id, |claim| {
         let mut choice = lwjgl.prepare(
             &arguments[..jvm_argument_count],
@@ -982,7 +983,15 @@ pub(crate) async fn launch_prepared(
             let launch_time = chrono::Utc::now();
             let started = std::time::Instant::now();
             let starting = state.admit_file_write()?;
-            let child = command.spawn().map_err(|e| format!("启动 Java 失败：{e}"))?;
+            #[cfg(windows)]
+            let pending = crate::processes::spawn_reservation::reserve(
+                &crate::storage::safe_join(&state.data_dir, "running-games")?, &game_id,
+            ).map_err(|error| format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX))?;
+            let child = command.spawn().map_err(|e| {
+                #[cfg(windows)]
+                crate::processes::spawn_reservation::clear(&pending);
+                format!("启动 Java 失败：{e}")
+            })?;
             Ok((child, choice, skipped, files, started, launch_time, starting))
         };
         match &credentials {
@@ -995,7 +1004,6 @@ pub(crate) async fn launch_prepared(
     }).await?;
     drop(refresh_guard);
     launch_scratch.started();
-    let game_id = uuid::Uuid::new_v4().to_string();
     let load_race_risk = skipped.is_some();
     let patch = choice.ok().map(Arc::new);
     // Start draining before the first profile write or other disk work.
@@ -1058,10 +1066,18 @@ pub(crate) async fn launch_prepared(
         register_off_thread(async move {
             let Some(pid) = child.id() else {
                 if child.wait().await.is_ok() {
+                    #[cfg(windows)]
+                    crate::processes::spawn_reservation::clear(
+                        &state.data_dir.join("running-games").join(format!("{game_id}.pending")),
+                    );
                     launch_scratch.finished();
                 }
                 return Err("Java 进程未提供 PID".into());
             };
+            let (game, child) = crate::processes::record_game(
+                Some(&app), &state, &game_id, child, pid, &id, instance.as_ref(), &game_dir, &root,
+                patch_info, files, launch_time,
+            ).await.inspect_err(|_| launch_scratch.finished())?;
             // Let the game take the foreground while the launcher is in front, and
             // raise its first visible window once if it still opened behind.
             crate::game_window::allow_game_foreground(pid);
@@ -1070,10 +1086,6 @@ pub(crate) async fn launch_prepared(
                 let known: Vec<String> = snapshot.instances.into_iter().map(|row| row.id).collect();
                 crate::java_output::clear(&state.data_dir, instance.as_ref().map(|row| row.id.as_str()), &known);
             }
-            let (game, child) = crate::processes::record_game(
-                Some(&app), &state, &game_id, child, pid, &id, instance.as_ref(), &game_dir, &root,
-                patch_info, files, launch_time,
-            ).await.inspect_err(|_| launch_scratch.finished())?;
             if let Some(message) = skipped {
                 log_optional(Some(&app), &state, Some(&game_id), "info", message);
             }

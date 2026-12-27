@@ -159,6 +159,10 @@ fn server_records(state: &LauncherState) -> Result<PathBuf, String> {
 
 fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<ServerRecord>, String> {
     let path = safe_join(&server_records(state)?, &format!("{id}.json"))?;
+    #[cfg(windows)]
+    if crate::processes::spawn_reservation::pending(&path.with_extension("pending")) {
+        return Err(PROCESS_UNVERIFIED.into());
+    }
     let mut data = Vec::new();
     match fs::File::open(&path) {
         Ok(file) => file.take(4097).read_to_end(&mut data).map_err(|_| "无法读取服务端配置")?,
@@ -345,7 +349,7 @@ impl ServerRegistry {
         for file in files {
             let file = file.map_err(|_| "无法读取服务端列表")?;
             let name = file.file_name();
-            let Some(id) = name.to_str().and_then(|s| s.strip_suffix(".json")) else { continue };
+            let Some(id) = name.to_str().and_then(|s| s.strip_suffix(".json").or_else(|| s.strip_suffix(".pending"))) else { continue };
             if uuid::Uuid::parse_str(id).is_err() || self.running(id) {
                 continue;
             }
@@ -561,11 +565,20 @@ impl ServerRegistry {
         command.creation_flags(0x08000000);
         // The exit lock and process-record preparation may have delayed us
         // since start_game first admitted this task.
-        before_spawn().map_err(|error| FailedSpawn::error(error))?;
-        let mut child = command
-            .spawn()
-            .map_err(|error| FailedSpawn::error(format!("无法启动服务端 Java：{error}")))?;
-        let mut record_path = None;
+        #[cfg(windows)]
+        let mut record_path = Some(crate::processes::spawn_reservation::reserve(records, &id)
+            .map_err(FailedSpawn::error)?);
+        #[cfg(not(windows))]
+        let record_path = None;
+        let mut child = before_spawn()
+            .and_then(|()| command.spawn().map_err(|error| format!("无法启动服务端 Java：{error}")))
+            .map_err(|error| {
+                #[cfg(windows)]
+                if let Some(path) = &record_path {
+                    crate::processes::spawn_reservation::clear(path);
+                }
+                FailedSpawn::error(error)
+            })?;
         let setup = (|| -> Result<(u32, ChildStdin, Option<ChildStdout>, Option<ChildStderr>, Option<PathBuf>), String> {
             let pid = child.id().ok_or_else(|| "无法获取服务端进程 ID".to_owned())?;
             let stdin = child.stdin.take().ok_or_else(|| "无法打开服务端控制台输入".to_owned())?;
@@ -584,7 +597,9 @@ impl ServerRegistry {
                     port: binding.port(),
                 };
                 atomic_write(records, &name, &serde_json::to_vec(&data).map_err(|_| "服务端配置编码失败")?)?;
-                record_path = Some(path.clone());
+                if let Some(pending) = record_path.replace(path.clone()) {
+                    crate::processes::spawn_reservation::clear(&pending);
+                }
                 Some(path)
             };
             #[cfg(not(windows))]

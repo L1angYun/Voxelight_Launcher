@@ -1904,3 +1904,19 @@ fn forced_stop_targets_only_the_fixture_child_owned_by_this_registry() {
         cleanup(&dir);
     });
 }
+
+#[cfg(windows)]
+#[test]
+fn aurora_interrupted_spawn_blocks_server_restart_and_reset() {
+    let (_, state, value) = settings_fixture();
+    let records = server_records(&state).unwrap();
+    fs::create_dir_all(&records).unwrap();
+    let path = records.join(format!("{}.pending", value.id));
+    fs::write(&path, serde_json::to_vec(&process::current().unwrap()).unwrap()).unwrap();
+    assert!(check_previous_server(&state, &value.id).is_err());
+    assert!(ServerRegistry::default().any_running_with_records(&state));
+    assert!(path.exists());
+    let root = state.data_dir.clone();
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
