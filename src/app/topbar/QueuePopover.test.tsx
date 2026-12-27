@@ -335,16 +335,24 @@ describe("QueuePopover", () => {
     expect(document.activeElement).toBe(opener());
   });
 
+  it("waits for the Aurora queue before showing a count", async () => {
+    downloadsState.model = model([], [], { loading: true });
+    await render([]);
+    expect(dialog()!.querySelector(".vx-queue-popup__header .vx-section-heading__count")).toBeNull();
+  });
+
   it("keeps the Aurora queue error separate from an empty download list", async () => {
     downloadsState.model = model([], [], { error: new LauncherError("storage.stateChanged") });
     await render([]);
     expect(dialog()!.querySelector(".vx-launcher-popover__error")?.textContent).toBeTruthy();
+    expect(dialog()!.querySelector(".vx-queue-popup__header .vx-section-heading__count")).toBeNull();
     expect(dialog()!.textContent).not.toContain("Nothing is downloading");
     expect(button("Browse content")).toBeUndefined();
   });
 
   it("shows the empty state and sends Browse content to the shell", async () => {
     await render([]);
+    expect(dialog()!.querySelector(".vx-queue-popup__header .vx-section-heading__count")?.textContent).toBe("0");
     expect(dialog()!.textContent).toContain("Nothing is downloading");
     await click(button("Browse content"));
     expect(browse).toHaveBeenCalledTimes(1);

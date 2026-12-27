@@ -26,7 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Discover keeps the Filters heading visible in short English windows. Spanish sort and download labels and the Japanese Library sort label have more room.
 - Selected Lumen chats, sign-in steps, help and purchase links, Quick Play, and Discover author names and download counts are easier to read.
 - The dotted background now fades out behind page headings so the text is easier to read.
-- Managed servers and the download queue no longer say the list is empty when it could not be loaded. You can refresh a failed server list.
+- Managed servers and the download queue no longer say the list is empty when it could not be loaded. The queue and saved servers also wait for a count before showing zero. You can refresh a failed server list.
 - Recreating a removed Shared instance with the same name now keeps the new saves and mods separate even if the launcher closes before registration finishes.
 - If two game folders give different instances the same ID, refreshing the library stops before mixing their files or settings. Deleting an ambiguous entry is blocked.
 - If deletion of an older managed instance was interrupted after its files were removed, refreshing the library now clears the leftover entry once the drive is available.
