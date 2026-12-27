@@ -6,7 +6,7 @@ use crate::{
     instance_guards::stopped_game_root,
     local_import::{LocalImport, import_verified_files},
     path_grants::PathGrants, state::LauncherState,
-    storage::{remove_emptied_dir, rename_owned_directory, retry_transient_io, safe_join, sha256_bytes, validate_id},
+    storage::{publish_archive_file, remove_emptied_dir, rename_owned_directory, retry_transient_io, safe_join, sha256_bytes, validate_id},
 };
 use serde::Serialize;
 use std::{collections::{HashSet, VecDeque}, fs, io::Read, path::{Path, PathBuf}, sync::Arc};
@@ -653,9 +653,9 @@ pub(crate) fn toggle_datapack_dir(datapacks: &Path, source: &Path, file_name: &s
     } else {
         (&manifests.active, &manifests.disabled)
     };
-    retry_transient_io(|| fs::rename(from, to)).map_err(|_| toggle_failure())?;
-    if target_name != file_name && retry_transient_io(|| fs::rename(source, &target)).is_err() {
-        let _ = retry_transient_io(|| fs::rename(to, from));
+    retry_transient_io(|| publish_archive_file(from, to)).map_err(|_| toggle_failure())?;
+    if target_name != file_name && retry_transient_io(|| rename_owned_directory(source, &target)).is_err() {
+        let _ = retry_transient_io(|| publish_archive_file(to, from));
         return Err(toggle_failure());
     }
     Ok(target_name)
@@ -693,7 +693,13 @@ pub(crate) fn toggle_world_datapack_in_root(
             return Err(DATAPACK_NOT_FOUND.into());
         };
         let (target, target_name) = toggle_target(&datapacks, &source, file_name, target_name)?;
-        retry_transient_io(|| fs::rename(&source, &target)).map_err(|_| toggle_failure())?;
+        retry_transient_io(|| {
+            if file_name.eq_ignore_ascii_case(&target_name) && same_file(&source, &target) {
+                fs::rename(&source, &target)
+            } else {
+                publish_archive_file(&source, &target)
+            }
+        }).map_err(|_| toggle_failure())?;
         target_name
     };
     let target = safe_join(&datapacks, &target_name)?;

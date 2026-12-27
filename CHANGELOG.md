@@ -21,6 +21,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- Toggling a world data pack now keeps any ZIP or manifest that appears while the launcher waits for a file to unlock.
 - Undo now stops and puts your files back if the resource folder changes while the launcher checks it.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.

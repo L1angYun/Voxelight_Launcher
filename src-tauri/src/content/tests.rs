@@ -1537,6 +1537,35 @@ fn datapack_states(world: &Path) {
 
 #[cfg(windows)]
 #[test]
+fn aurora_datapack_toggle_keeps_files_that_arrive_during_retry() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let fixture = crate::state::SameRootFixture::new();
+    let world = fixture.game.join("saves/Aurora");
+    datapack_states(&world);
+    for (name, file) in [
+        ("Off.zip.disabled", "Off.zip"),
+        ("HalfOn", "HalfOn/pack.mcmeta"),
+    ] {
+        let target = world.join("datapacks").join(file);
+        let source = world.join("datapacks").join(format!("{file}.disabled"));
+        let original = fs::read(&source).unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&source).unwrap();
+        let appeared = target.clone();
+        let writer = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(40));
+            fs::write(appeared, b"external").unwrap();
+            drop(lock);
+        });
+        let result = toggle_world_datapack_in_root(&fixture.game, "Aurora", name);
+        writer.join().unwrap();
+        assert!(result.is_err());
+        assert_eq!(fs::read(source).unwrap(), original);
+        assert_eq!(fs::read(target).unwrap(), b"external");
+    }
+}
+
+#[cfg(windows)]
+#[test]
 fn datapack_delete_held_folder_or_zip_keeps_every_file() {
     use std::os::windows::fs::OpenOptionsExt;
     let fixture = crate::state::SameRootFixture::new();
