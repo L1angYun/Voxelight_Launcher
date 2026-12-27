@@ -203,15 +203,29 @@ describe("Aurora image messages", () => {
   });
   afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-  async function paste(text = "", types = ["png"]) {
-    const files = types.map(type => new File(["Aurora"], "Aurora." + type, { type: "image/" + type }));
+  // Minimal dimension headers. The decoder itself is stubbed in these tests.
+  const headers: Record<string, number[]> = {
+    png: [137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,0,16,0,0,0,16],
+    gif: [71,73,70,56,57,97,16,0,16,0],
+    jpeg: [255,216,255,225,0,4,0,1,255,192,0,11,8,0,16,0,16,1,1,17,0],
+    webp: [82,73,70,70,22,0,0,0,87,69,66,80,86,80,56,88,10,0,0,0,0,0,0,0,15,0,0,15,0,0],
+  };
+
+  async function paste(text = "", types = ["png"], bytes?: BlobPart, pending = false) {
+    const files = types.map(type => new File([bytes ?? new Uint8Array(headers[type] ?? [])], "Aurora." + type, { type: "image/" + type }));
     const event = new Event("paste", { bubbles: true, cancelable: true });
     Object.defineProperty(event, "clipboardData", { value: { files, getData: () => text } });
-    await act(async () => {
-      field().dispatchEvent(event);
-      await new Promise(resolve => setTimeout(resolve, 40));
-    });
+    await act(async () => { field().dispatchEvent(event); });
+    if (!pending) await waitForImages(types.length > 4 ? 4 : undefined);
     return event.defaultPrevented;
+  }
+
+  async function waitForImages(count?: number) {
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 10)); });
+      if (count !== undefined) expect(draft()).toHaveLength(count);
+      expect(document.body.textContent).not.toContain("Preparing images");
+    });
   }
 
   it("keeps mixed Aurora text at the caret, bounds attachments, and restores keyboard focus", async () => {
@@ -303,7 +317,8 @@ describe("Aurora image messages", () => {
     if (state === "preparing") {
       vi.mocked(createImageBitmap).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
     }
-    await paste("Aurora B");
+    await paste("Aurora B", ["png"], undefined, state === "preparing");
+    if (state === "preparing") await vi.waitFor(() => expect(finish).toBeDefined());
     commandMock.mockRejectedValueOnce(new LauncherError("assistant.imageRefused"));
     await act(async () => buttonByText("Use Auto in this chat").click());
     expect(calls()[1]).toMatchObject({ prompt: "Aurora A", images: calls()[0].images });
@@ -312,8 +327,8 @@ describe("Aurora image messages", () => {
       expect.soft(sendButton().disabled).toBe(true);
       await act(async () => {
         finish({ width: 16, height: 16, close: vi.fn() } as unknown as ImageBitmap);
-        await new Promise(resolve => setTimeout(resolve, 40));
       });
+      await waitForImages();
     }
     expect(draft()).toHaveLength(2);
     await act(async () => sendButton().click());
@@ -364,7 +379,8 @@ describe("Aurora image messages", () => {
     await renderDialog();
     let reject!: () => void;
     vi.mocked(createImageBitmap).mockImplementationOnce(() => new Promise((_resolve, fail) => { reject = fail; }));
-    await paste("Aurora");
+    await paste("Aurora", ["png"], undefined, true);
+    await vi.waitFor(() => expect(reject).toBeDefined());
     expect(sendButton().disabled).toBe(true);
     await act(async () => {
       field().dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
@@ -373,6 +389,36 @@ describe("Aurora image messages", () => {
     await act(async () => reject());
     expect(document.body.textContent).toContain("Couldn’t read this image");
     expect(sendButton().disabled).toBe(false);
+  });
+
+  it("rejects an oversized Aurora PNG before decoding its pixels", async () => {
+    await renderDialog();
+    const header = new Uint8Array([137,80,78,71,13,10,26,10,0,0,0,13,73,72,68,82,0,0,39,16,0,0,39,16]);
+    await paste("Aurora", ["png"], header);
+    expect(createImageBitmap).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("64 megapixels");
+    expect(field().value).toBe("Aurora");
+    expect(draft()).toHaveLength(0);
+  });
+
+  it.each([
+    ["gif", [...headers.gif.slice(0, 6), 16, 39, 16, 39]],
+    ["jpeg", [...headers.jpeg.slice(0, 13), 39, 16, 39, 16, 1, 1, 17, 0]],
+    ["webp", [...headers.webp.slice(0, 24), 15, 39, 0, 15, 39, 0]],
+    ["webp", [...headers.webp.slice(0, 15), 32, 10, 0, 0, 0, 0, 0, 0, 157, 1, 42, 16, 39, 16, 39]],
+    ["webp", [...headers.webp.slice(0, 15), 76, 5, 0, 0, 0, 47, 255, 255, 255, 15]],
+  ] as const)("checks the Aurora %s header before allocating a bitmap", async (type, header) => {
+    await renderDialog();
+    await paste("", [type], new Uint8Array(header));
+    expect(createImageBitmap).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("64 megapixels");
+  });
+
+  it("does not pass an unreadable Aurora header to the decoder", async () => {
+    await renderDialog();
+    await paste("", ["jpeg"], new Uint8Array([255, 216, 255, 225, 0, 1]));
+    expect(createImageBitmap).not.toHaveBeenCalled();
+    expect(document.body.textContent).toContain("Couldn’t read this image");
   });
 
   it("rejects unsupported Aurora files without swallowing ordinary text", async () => {

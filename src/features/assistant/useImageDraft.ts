@@ -5,6 +5,7 @@ export const MAX_IMAGES = 4;
 export const MAX_IMAGE_BYTES = 512 * 1024;
 const MAX_SOURCE_BYTES = 20 * 1024 * 1024;
 const MAX_EDGE = 1568;
+const MAX_PIXELS = 64_000_000;
 const allowed = new Set(["image/png", "image/jpeg", "image/webp", "image/gif"]);
 
 export interface DraftImage {
@@ -23,6 +24,57 @@ function readDataUrl(blob: Blob) {
   });
 }
 
+// Check the encoded dimensions before asking the browser for a pixel buffer.
+// JPEG can have metadata before its frame header. Refuse an unknown size
+// rather than reading an unbounded chain of segments or decoding on trust.
+async function sourcePixels(file: File): Promise<number> {
+  const bytes = await new Promise<ArrayBuffer>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result as ArrayBuffer);
+    reader.onerror = reject;
+    reader.readAsArrayBuffer(file.slice(0, 1024 * 1024));
+  });
+  const data = new DataView(bytes);
+  const tag = (start: number, length: number) => String.fromCharCode(...new Uint8Array(bytes, start, length));
+  if (tag(0, 8) === "\x89PNG\r\n\x1a\n" && tag(12, 4) === "IHDR") {
+    return data.getUint32(16) * data.getUint32(20);
+  }
+  if (tag(0, 6) === "GIF87a" || tag(0, 6) === "GIF89a") {
+    return data.getUint16(6, true) * data.getUint16(8, true);
+  }
+  if (tag(0, 4) === "RIFF" && tag(8, 4) === "WEBP") {
+    switch (tag(12, 4)) {
+      case "VP8X": {
+        const size = (at: number) => 1 + data.getUint16(at, true) + (data.getUint8(at + 2) << 16);
+        return size(24) * size(27);
+      }
+      case "VP8L": {
+        if (data.getUint8(20) !== 0x2f) return 0;
+        const bits = data.getUint32(21, true);
+        return (1 + (bits & 0x3fff)) * (1 + ((bits >>> 14) & 0x3fff));
+      }
+      case "VP8 ":
+        if (tag(23, 3) !== "\x9d\x01\x2a") return 0;
+        return (data.getUint16(26, true) & 0x3fff) * (data.getUint16(28, true) & 0x3fff);
+    }
+  }
+  if (data.getUint16(0) === 0xffd8) {
+    let i = 2;
+    while (i < bytes.byteLength && data.getUint8(i++) === 0xff) {
+      while (data.getUint8(i) === 0xff) i++;
+      const marker = data.getUint8(i++);
+      if (marker === 0xda || marker === 0xd9) break;
+      const length = data.getUint16(i);
+      if (length < 2 || i + length > bytes.byteLength) break;
+      if (marker >= 0xc0 && marker <= 0xcf && ![0xc4, 0xc8, 0xcc].includes(marker)) {
+        return length >= 8 ? data.getUint16(i + 3) * data.getUint16(i + 5) : 0;
+      }
+      i += length;
+    }
+  }
+  return 0;
+}
+
 // The provider sees only a canvas still, never the original bytes, name or path.
 async function prepare(file: File): Promise<{ url: string } | { issue: Issue }> {
   if (!allowed.has(file.type) && (file.type || !/\.(png|jpe?g|webp|gif)$/i.test(file.name))) {
@@ -30,9 +82,12 @@ async function prepare(file: File): Promise<{ url: string } | { issue: Issue }> 
   }
   if (file.size > MAX_SOURCE_BYTES) return { issue: "size" };
   try {
+    const pixels = await sourcePixels(file);
+    if (!pixels) return { issue: "read" };
+    if (pixels > MAX_PIXELS) return { issue: "size" };
     const bitmap = await createImageBitmap(file);
     try {
-      if (bitmap.width * bitmap.height > 64_000_000) return { issue: "size" };
+      if (bitmap.width * bitmap.height > MAX_PIXELS) return { issue: "size" };
       const canvas = document.createElement("canvas");
       const context = canvas.getContext("2d");
       if (!context) return { issue: "read" };
