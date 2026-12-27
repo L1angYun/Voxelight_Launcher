@@ -891,13 +891,17 @@ fn check_inherited_loader(backup: &BackupManifest, current: &Instance, stage: &P
     let bytes = crate::storage::read_local_profile(&safe_join(stage, &format!("{id}.json"))?, id)?;
     let profile = crate::merged_profile::normalized(crate::sources::parse_json(&bytes)?);
     let Some(parent) = crate::merged_profile::parent(&profile, id) else { return Ok(()) };
-    if crate::version_context::profile_loader(&profile).is_some_and(|(_, version)| !version.is_empty()) {
-        return Ok(());
-    }
     let root = crate::storage::configured_game_root(Path::new(&current.game_folder))?;
-    if !crate::version_context::installed_version(&root, parent)
-        .is_ok_and(|(_, loader, version)| loader == kind && version == build)
-    {
+    // Match launch-time library overrides. A recorded build alone cannot
+    // override the library inherited from the current parent.
+    let parent = crate::version_profiles::resolve_local_chain(&root, parent, None, &[])
+        .map_err(|_| AppError::new("backup.loaderChanged"))?;
+    let mut effective = crate::merged_profile::merge_metadata(&parent, &profile)?;
+    effective["launcherMetadata"] = serde_json::Value::Null;
+    let base = parent["_launcherBaseId"].as_str().unwrap_or_default();
+    if !crate::version_context::profile_loader(&effective).is_some_and(|(loader, version)| {
+        loader == kind && version.strip_prefix(&format!("{base}-")).unwrap_or(&version) == build
+    }) {
         return Err(AppError::new("backup.loaderChanged"));
     }
     Ok(())

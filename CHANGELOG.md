@@ -31,7 +31,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Refreshing a library spread across several game folders spends less time checking the same paths, especially on slower drives.
 - Copies of older managed instances stay in the original game folder even when another folder is active.
 - Copying shared worlds now stops if a world with the same name has different files. Both saves are kept, so you can choose which to play.
-- Restoring a backup now warns you if the parent version can no longer provide the loader build the instance used.
+- Restoring a backup now checks the loader libraries the instance would use and warns you if the parent version no longer provides the right build.
 - Opening a missing version folder no longer creates an empty folder that blocks restore recovery.
 - Refreshing the library during a loader switch no longer puts the old loader back in the instance settings.
 - New named instances appear only when their profile and separate saves and mods folders are ready. An interrupted setup no longer leaves a half-created folder blocking the name.

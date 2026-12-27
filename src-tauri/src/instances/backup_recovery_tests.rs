@@ -5966,3 +5966,28 @@ fn aurora_review3_parked_child_protects_unicode_parent_alias() {
         recover_restore_inner(&state, &pack.id).unwrap();
     });
 }
+
+#[test]
+fn aurora_review4_recorded_build_does_not_supply_an_inherited_library() {
+    let (_holder, root, _, state) = conversion_fixture("Aurora", "1.21.1");
+    let parent = |build: &str| json!({
+        "id":"AuroraParent", "inheritsFrom":"1.21.1", "mainClass":"loader.Main",
+        "libraries":[{"name":format!("net.fabricmc:fabric-loader:{build}")}]
+    });
+    write_version(&root, &parent("0.15.11"));
+    let mut profile = json!({"id":"Aurora", "inheritsFrom":"AuroraParent",
+        "launcherMetadata":{"loader":"fabric","loaderVersion":"0.15.11"}});
+    let folder = write_version(&root, &profile);
+    let child = register(&state, build_version_instance(
+        "Aurora", "Aurora", &folder, &root.to_string_lossy(), "fabric", "0.15.11",
+    ).unwrap()).unwrap();
+    blocking(&runtime(), move || {
+        let backup = loader_switch_backup(&state, &child, &|_| None).unwrap();
+        profile["libraries"] = parent("0.15.11")["libraries"].clone();
+        write_version(&root, &profile);
+        let embedded = loader_switch_backup(&state, &child, &|_| None).unwrap();
+        write_version(&root, &parent("0.16.9"));
+        assert_eq!(restore_inner(&state, &child.id, &backup.id).err().unwrap().code, "backup.loaderChanged");
+        restore_inner(&state, &child.id, &embedded.id).unwrap();
+    });
+}
