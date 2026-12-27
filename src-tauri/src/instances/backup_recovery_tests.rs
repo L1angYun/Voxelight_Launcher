@@ -3921,6 +3921,16 @@ fn u7_an_optifine_import_backs_up_through_the_same_switch() {
     assert!(patch < no_instance && no_instance < awaits[0] && awaits[0] < switch && switch < awaits[1]);
 }
 
+// Legacy conversion journals start with just an owned profile. A named
+// creation would also populate the target with independent game folders.
+fn write_conversion_profile(state: &LauncherState, root: &Path, name: &str) {
+    let directory = root.join("versions").join(name);
+    fs::create_dir(&directory).unwrap();
+    crate::instance_profiles::write_instance_profile_at(
+        state, root, &directory, name, "1.21.1", "1.21.1", "vanilla",
+    ).unwrap();
+}
+
 fn conversion_fixture(name: &str, version: &str) -> (StagingDirectory, PathBuf, PathBuf, LauncherState) {
     let holder = StagingDirectory::create(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -4086,7 +4096,7 @@ fn conversion_recovery_takes_the_operation_lock_before_reading() {
 fn stale_prepared_conversion_cannot_remove_a_registered_version() {
     let (_holder, root, source, state) = conversion_fixture("registered", "1.21.1");
     let target = root.join("versions/Converted");
-    crate::instance_profiles::write_instance_profile(&state, &root, "Converted", "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, "Converted");
     let journal = conversion_journal("registered", &source, &target, "Converted", "prepared");
     write_conversion_journal(&state, &journal).unwrap();
     state.update(|data| {
@@ -4107,7 +4117,7 @@ fn conversion_retry_finishes_the_original_move_before_choosing_a_name() {
     let target = root.join("versions/First");
     fs::create_dir_all(source.join(".launcher-temp")).unwrap();
     fs::write(source.join(".launcher-temp/user"), b"keep").unwrap();
-    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, "First");
     fs::rename(source.join("saves"), target.join("saves")).unwrap();
     let mut journal = conversion_journal("retry", &source, &target, "First", "moving");
     journal.validated = true;
@@ -4160,7 +4170,7 @@ fn pending_operations_refuse_manual_backups_and_personal_exports() {
 fn pending_conversion_excludes_the_target_from_scans_and_registration() {
     let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
     let target = root.join("versions/First");
-    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, "First");
     let journal = conversion_journal("original", &source, &target, "First", "moving");
     write_conversion_journal(&state, &journal).unwrap();
     let report = sync_version_instances_reporting(&state).unwrap();
@@ -4261,7 +4271,7 @@ fn pending_conversion_blocks_version_only_world_changes() {
 fn pending_conversion_blocks_an_existing_alias_and_waits_for_its_game() {
     let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
     let target = root.join("versions/First");
-    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, "First");
     let mut journal = conversion_journal("original", &source, &target, "First", "moving");
     journal.validated = true;
     let alias = build_version_instance("First", "First", &target, root.to_str().unwrap(), "vanilla", "").unwrap();
@@ -4288,7 +4298,7 @@ fn pending_conversion_blocks_launch_edits_and_deletion() {
 fn legacy_conversion_preserves_an_unverified_jar() {
     let (_holder, root, source, state) = conversion_fixture("original", "1.21.1");
     let target = root.join("versions/First");
-    crate::instance_profiles::write_instance_profile(&state, &root, "First", "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, "First");
     let journal = conversion_journal("original", &source, &target, "First", "prepared");
     write_conversion_journal(&state, &journal).unwrap();
     fs::write(target.join("First.jar"), b"user copy").unwrap();
@@ -4352,10 +4362,7 @@ fn a_prepared_conversion_rolls_back_the_empty_folder_it_created() {
     let (_holder, root, source, state) = conversion_fixture("prepared-created", "1.21.1");
     let name = "Prepared Created";
     let target = root.join("versions").join(name);
-    crate::instance_profiles::write_instance_profile(
-        &state, &root, name, "1.21.1", "1.21.1", "vanilla",
-    )
-    .unwrap();
+    write_conversion_profile(&state, &root, name);
     assert!(target.join(format!("{name}.json")).is_file());
     let journal =
         conversion_journal("prepared-created", &source, &target, name, "prepared");
@@ -4372,10 +4379,7 @@ fn conversion_recovery_uses_the_journal_target_after_a_folder_switch() {
     let (holder, root, source, state) = conversion_fixture("switched", "1.21.1");
     let name = "Switched Pack";
     let target = root.join("versions").join(name);
-    crate::instance_profiles::write_instance_profile(
-        &state, &root, name, "1.21.1", "1.21.1", "vanilla",
-    )
-    .unwrap();
+    write_conversion_profile(&state, &root, name);
     std::fs::create_dir_all(target.join("mods")).unwrap();
     std::fs::rename(source.join("mods/sodium.jar"), target.join("mods/sodium.jar")).unwrap();
     // The user switches to another configured folder before the next start.
@@ -4706,7 +4710,7 @@ fn m3_an_earlier_half_done_junction_conversion_is_cleaned_up_once() {
     // data moved. Its next scan registered the profile-only folder.
     let name = "Legacy Pack";
     let target = root.join("versions").join(name);
-    crate::instance_profiles::write_instance_profile(&state, &root, name, "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, name);
     let mut journal = conversion_journal("stuck", &source, &target, name, "moving");
     journal.game_folder = spelling.clone();
     // Seed the placeholder an older scan had already registered.
@@ -4772,7 +4776,7 @@ fn a_conversion_interrupted_mid_move_is_finished_from_its_journal() {
     let (_holder, root, source, state) = conversion_fixture("crashed", "1.21.1");
     let name = "Crash Pack";
     let target = root.join("versions").join(name);
-    crate::instance_profiles::write_instance_profile(&state, &root, name, "1.21.1", "1.21.1", "vanilla").unwrap();
+    write_conversion_profile(&state, &root, name);
     std::fs::create_dir_all(target.join("mods")).unwrap();
     std::fs::rename(source.join("mods/sodium.jar"), target.join("mods/sodium.jar")).unwrap();
     let journal = ConversionJournal {
@@ -5602,4 +5606,22 @@ fn aurora_vs02_parked_child_protects_its_parent() {
         assert!(parent.is_dir());
         recover_restore_inner(&state, &pack.id).unwrap();
     });
+}
+
+#[test]
+fn aurora_vs05_named_creation_leaves_no_failed_folder_and_scans_as_isolated() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let root = Path::new(&pack.game_folder);
+    fs::create_dir_all(root.join("saves/Aurora")).unwrap();
+    let write = |id, loader| crate::instance_profiles::write_instance_profile(
+        &state, root, "Aurora", "1.21.1", id, loader,
+    );
+    assert!(write("Absent", "fabric").is_err());
+    let directory = root.join("versions/Aurora");
+    assert!(!directory.exists());
+    write("1.21.1", "vanilla").unwrap();
+    assert!(directory.join("mods").is_dir() && directory.join("saves").is_dir());
+    sync_version_instances(&state).unwrap();
+    let data = state.snapshot().unwrap();
+    assert!(data.instances.iter().find(|item| item.version_id == "Aurora").unwrap().isolated);
 }

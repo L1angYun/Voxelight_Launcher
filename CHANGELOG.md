@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixed
 
+- New named instances appear only when their profile and separate saves and mods folders are ready. An interrupted setup no longer leaves a half-created folder blocking the name.
+
 - A parent version stays protected from deletion and loader changes while a dependent instance is waiting for restore or modpack update recovery.
 
 - If a resource update was interrupted, recover it before copying the instance or changing its game directory. This keeps the original mods available for recovery.

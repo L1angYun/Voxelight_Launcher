@@ -176,7 +176,8 @@ pub(crate) fn write_instance_profile_bytes(
 /// the official vanilla version, as PCL and HMCL do. The folder and file are
 /// created exclusively and the file's hash is recorded so later launches can
 /// trust it.
-pub(crate) fn write_instance_profile(    state: &LauncherState,
+pub(crate) fn write_instance_profile(
+    state: &LauncherState,
     root: &Path,
     name: &str,
     game_version: &str,
@@ -185,17 +186,13 @@ pub(crate) fn write_instance_profile(    state: &LauncherState,
 ) -> Result<(), String> {
     crate::instance_guards::require_version_available(state, root, name)?;
     let directory = safe_join(root, &format!("versions/{name}"))?;
-    std::fs::create_dir(&directory)
-        .map_err(|error| format!("无法创建实例文件夹（同名文件夹已存在？）：{error}"))?;
-    write_instance_profile_at(
-        state,
-        root,
-        &directory,
-        name,
-        game_version,
-        installed_id,
-        loader,
-    )
+    // Scanning can run before registration. Publish only a complete,
+    // independently playable folder, including its isolation directories.
+    let mut stage = crate::pack_staging::pack_staging_directory(root)?;
+    prepare_isolated_folders(stage.path())?;
+    write_instance_profile_at(state, root, stage.path(), name, game_version, installed_id, loader)?;
+    crate::instance_guards::require_version_available(state, root, name)?;
+    stage.publish(&directory).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]
