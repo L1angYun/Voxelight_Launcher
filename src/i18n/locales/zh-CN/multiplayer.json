@@ -112,6 +112,7 @@
   "settingsWhileRunning": "停止服务端后可以修改这些设置。",
   "console": "控制台",
   "consoleEmpty": "启动服务端后显示控制台。",
+  "consoleSaveFailed": "部分控制台消息未能保存。",
   "consoleLog": "服务端控制台日志",
   "autoScroll": "自动滚动",
   "consoleCommand": "服务端控制台命令",

@@ -847,7 +847,26 @@ impl LauncherState {
         &self,
         action: impl FnOnce(&mut Persisted) -> Result<T, String>,
     ) -> Result<T, String> {
-        let mut state = self.writer()?;
+        self.update_locked(self.writer()?, action)
+    }
+
+    /// Closing waits for this reservation. Only its owning profile may use it.
+    pub(crate) fn update_admitted<T>(
+        &self,
+        admission: &FileWrite,
+        action: impl FnOnce(&mut Persisted) -> Result<T, String>,
+    ) -> Result<T, String> {
+        if !Arc::ptr_eq(&self.file_writes, &admission.0) {
+            return Err("File write belongs to another profile".into());
+        }
+        self.update_locked(self.active.lock().map_err(|_| "配置锁异常")?, action)
+    }
+
+    fn update_locked<T>(
+        &self,
+        mut state: std::sync::MutexGuard<'_, ActiveState>,
+        action: impl FnOnce(&mut Persisted) -> Result<T, String>,
+    ) -> Result<T, String> {
         self.check_current(state.revision.as_ref())?;
         let mut next = state.data.clone();
         let result = action(&mut next)?;

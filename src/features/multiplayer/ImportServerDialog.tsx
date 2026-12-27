@@ -19,7 +19,7 @@ import type {
 
 type ImportModel = Pick<
   ReturnType<typeof useMultiplayer>,
-  "manifest" | "busy" | "error" | "report" | "inspectImport" | "importManaged"
+  "manifest" | "busy" | "error" | "report" | "inspectImport" | "importManaged" | "setSelectedManagedId"
 >;
 
 function baseName(path: string) {
@@ -78,7 +78,8 @@ export function ImportServerDialog({
     generation.current++;
     setKind("jar");
     resetSelection();
-    // A newly opened dialog always starts from an empty import.
+    // Also invalidate an in-flight selection when leaving the managed tab.
+    return () => { generation.current++; };
   }, [open]);
 
   // A choice that lapsed has to be made again; any other failure keeps the
@@ -207,6 +208,7 @@ export function ImportServerDialog({
       setInspection(again);
       if (again.unsupported || (selectedJar ? !again.jars.includes(selectedJar) : again.argsFile !== selectedArgsFile)) return;
     }
+    const submission = generation.current;
     const result = await importManaged({
       kind,
       path,
@@ -215,7 +217,11 @@ export function ImportServerDialog({
       jar: selectedJar,
       ...(selectedArgsFile ? { argsFile: selectedArgsFile } : {}),
     });
-    if (result !== undefined) onOpenChange(false);
+    // A dismissed import can finish while another server has unsaved edits.
+    if (result !== undefined && generation.current === submission) {
+      model.setSelectedManagedId(result.id);
+      onOpenChange(false);
+    }
   }
 
   return (

@@ -1052,3 +1052,76 @@ fn u4_args_allowlist_keeps_application_argument_paths_inside_the_server_folder()
     ]);
     assert_eq!(validate_args_file_tokens(&tokens).unwrap().0, tokens);
 }
+
+#[test]
+fn aurora_cancelled_jar_skips_inspection() {
+    let root = scratch();
+    let state = state(&root);
+    let source = root.join("Aurora.jar");
+    fs::write(&source, b"invalid jar").unwrap();
+    let task = state.control.begin("server-import", "1.21.4", "Aurora").unwrap();
+    state.control.cancel(&task);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let error = import_with(&state, &request(ImportKind::Jar, &source, "Aurora.jar"), &source, Some(&state)).unwrap_err();
+    assert_eq!(crate::errors::expected(error).code, "download.cancelled");
+    state.control.finish(&task, Some("cancelled"));
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn aurora_cancel_during_last_inventory_entry_interrupts_its_hash() {
+    let root = scratch();
+    let state = Arc::new(state(&root));
+    let dir = root.join("Aurora");
+    fs::create_dir(&dir).unwrap();
+    let file = dir.join("world.dat");
+    fs::write(&file, vec![0; 2 * 1024 * 1024]).unwrap();
+    let task = state.control.begin("server-import", "1.21.4", "Aurora").unwrap();
+    let (shared, id) = (state.clone(), task.clone());
+    crate::test_points::hook(&file, "entry", move || { shared.control.cancel(&id); });
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let error = collect_files_controlled(&dir, Some(&state)).unwrap_err();
+    assert_eq!(crate::errors::expected(error).code, "download.cancelled");
+    state.control.finish(&task, Some("cancelled"));
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn aurora_cancels_before_a_large_copy_finishes() {
+    let root = scratch();
+    let state = Arc::new(state(&root));
+    let source = root.join("Aurora.jar");
+    let copy = root.join("copy.jar");
+    fs::write(&source, vec![0; 2 * 1024 * 1024]).unwrap();
+    let task = state.control.begin("server-import", "1.21.4", "Aurora").unwrap();
+    let (shared, id) = (state.clone(), task.clone());
+    crate::test_points::hook(&source, "file-chunk", move || { shared.control.cancel(&id); });
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    let error = copy_controlled(&source, &copy, Some(&state)).unwrap_err();
+    assert_eq!(crate::errors::expected(error).code, "download.cancelled");
+    assert!((1..2 * 1024 * 1024).contains(&fs::metadata(copy).unwrap().len()));
+    state.control.finish(&task, Some("cancelled"));
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn aurora_review_cancel_empty_directory_walk() {
+    let root = scratch();
+    let state = state(&root);
+    let dir = root.join("Aurora");
+    fs::create_dir(&dir).unwrap();
+    let task = state.control.begin("server-import", "1.21.4", "Aurora").unwrap();
+    state.control.cancel(&task);
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _entered = runtime.enter();
+    assert_eq!(measure(&dir, Some(&state)).unwrap_err(), crate::downloads::CANCELLED);
+    state.control.finish(&task, Some("cancelled"));
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}

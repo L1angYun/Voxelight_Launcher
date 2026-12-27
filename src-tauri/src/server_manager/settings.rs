@@ -137,9 +137,15 @@ pub(super) fn save_settings(
     let drop_marker = || marker.as_ref().map_or(Ok(()), |marker| clear_intent(&marker.target));
     crate::test_points::at(dir, "settings-intent");
     // Staging and syncing may have given another editor time to save.
-    if existing_properties(dir)? != previous || definition_bytes(dir)? != old_json {
+    let verification = existing_properties(dir).and_then(|properties| {
+        if properties != previous || definition_bytes(dir)? != old_json {
+            return Err(SETTINGS_RECOVERY.to_owned());
+        }
+        Ok(())
+    });
+    if let Err(error) = verification {
         drop_marker()?;
-        return Err(SETTINGS_RECOVERY.into());
+        return Err(error);
     }
     if let Some(file) = &properties {
         if let Err(error) = file.publish() {

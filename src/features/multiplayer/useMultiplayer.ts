@@ -98,6 +98,7 @@ export interface ManagedServer {
   status: string;
   pid: number | null;
   exitCode: number | null;
+  consoleSaveFailed?: boolean;
   error: string | null;
   javaMajor: number | null;
   source: "vanilla" | "imported";
@@ -520,11 +521,7 @@ export function useMultiplayer() {
 
   const importManaged = useCallback((request: ManagedServerImportRequest) => managedRun(
     "import-managed",
-    async () => {
-      const result = await command<ManagedServer>("import_managed_server", { request });
-      setSelectedManagedId(result.id);
-      return result;
-    },
+    () => command<ManagedServer>("import_managed_server", { request }),
     "serverImported",
   ), [managedRun]);
 

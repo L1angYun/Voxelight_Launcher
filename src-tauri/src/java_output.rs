@@ -75,12 +75,25 @@ pub(crate) fn read(data: &Path, instance: &str, started: &str) -> Option<(PathBu
     (start == started && !text.is_empty()).then(|| (path, text.to_owned()))
 }
 
+/// Called with the profile lock held before any game writers can start.
+pub(crate) fn clear_abandoned_parts(data: &Path) {
+    let Ok(entries) = safe_join(data, FOLDER).map_err(io::Error::other).and_then(std::fs::read_dir) else { return };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some((id, token)) = name.to_str().and_then(|s| s.strip_suffix(".part"))
+            .and_then(|stem| stem.rsplit_once('.')) else { continue };
+        if path(data, id).is_ok() && uuid::Uuid::parse_str(token).is_ok() {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
 /// Tidies up after earlier starts and deleted instances. What is left is never read, see `read`.
 pub(crate) fn clear(data: &Path, instance: Option<&str>, known: &[String]) {
     let Ok(entries) = safe_join(data, FOLDER).map_err(io::Error::other).and_then(std::fs::read_dir) else { return };
     for entry in entries.flatten() {
         let name = entry.file_name().to_string_lossy().into_owned();
-        let Some((id, "log" | "part")) = name.rsplit_once('.') else { continue };
+        let Some((id, "log")) = name.rsplit_once('.') else { continue };
         if instance == Some(id) || !known.iter().any(|own| own == id) {
             let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(entry.path()));
         }
@@ -153,6 +166,19 @@ mod tests {
         output.save(&data, "vx-1", START).unwrap();
         let text = read(&data, "vx-1", START).unwrap().1;
         assert!(text.starts_with("xxx") && !text.contains(&secret[..12]), "{}", &text[LINE_BYTES - 40..]);
+        std::fs::remove_dir_all(data).unwrap();
+    }
+
+    #[test]
+    fn aurora_cleanup_preserves_another_games_pending_output() {
+        let data = data();
+        let part = path(&data, "Aurora").unwrap().with_extension(format!("{}.part", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+        std::fs::write(&part, b"pending").unwrap();
+        clear(&data, Some("other"), &["Aurora".into()]);
+        assert!(part.exists());
+        clear_abandoned_parts(&data);
+        assert!(!part.exists());
         std::fs::remove_dir_all(data).unwrap();
     }
 

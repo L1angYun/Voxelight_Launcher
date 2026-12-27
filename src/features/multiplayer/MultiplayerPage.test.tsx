@@ -984,6 +984,37 @@ describe("multiplayer", () => {
     expect(commandMock.mock.calls.filter(([name]) => name === "read_managed_server_logs")).toHaveLength(2);
   });
 
+  it("keeps Aurora console failures visible after exit until saving succeeds", async () => {
+    managed = { ...managedFixture(), status: "running", pid: 12345 };
+    await render();
+    await click("Managed servers");
+    const refresh = () => listeners.get("launcher://server-state")?.({ serverId: managed.id });
+    managed = { ...managed, status: "stopped", pid: null, consoleSaveFailed: true };
+    await act(async () => refresh());
+    const warning = () => container.querySelector(".vx-managed-console .vx-notice--warning");
+    expect(warning()?.textContent).toContain("Some console messages could not be saved.");
+    managed = { ...managed, status: "running", pid: 12346 };
+    await act(async () => refresh());
+    expect(warning()).not.toBeNull();
+    managed = { ...managed, consoleSaveFailed: false };
+    await act(async () => refresh());
+    expect(warning()).toBeNull();
+  });
+
+  it("shows Aurora console save warnings in the selected language", async () => {
+    managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
+    await render();
+    await click("Managed servers");
+    vi.useFakeTimers();
+    try {
+      await act(async () => listeners.get("launcher://server-log")?.({ serverId: managed.id, timestamp: "2026-01-01T00:00:01Z", stream: "launcher", message: "consoleSaveFailed" }));
+      await act(async () => vi.advanceTimersByTimeAsync(50));
+    } finally {
+      vi.useRealTimers();
+    }
+    expect(container.textContent).toContain("Some console messages could not be saved.");
+  });
+
   it("preserves managed stop, console commands and live logs", async () => {
     managed = { ...managedFixture(), status: "running", pid: 12345, eulaAccepted: true };
     await render();
@@ -1644,6 +1675,38 @@ describe("multiplayer", () => {
     const order = commandMock.mock.calls.map(([name]) => name).filter((name) => name === "inspect_server_import" || name === "import_managed_server");
     expect(order).toEqual(["inspect_server_import", "inspect_server_import", "import_managed_server"]);
     now.mockRestore();
+  });
+
+  it("saves Aurora settings during a background import without losing selection", async () => {
+    mockLauncher.manifest = releaseManifest("1.21.4");
+    managed = { ...managedFixture(), name: "Aurora", eulaAccepted: true };
+    const pending = deferred<ManagedServer>();
+    const normal = commandMock.getMockImplementation()!;
+    const imported = { ...managed, id: "imported", name: "Aurora import" };
+    let completed = false;
+    commandMock.mockImplementation(async (name, args) => {
+      if (name === "import_managed_server") return pending.promise;
+      if (name === "list_managed_servers" && completed) return [imported, managed];
+      return normal(name, args);
+    });
+    await render();
+    const scope = await openImport();
+    await click("Choose JAR…", scope);
+    await act(async () => button(scope, "Import").click());
+    await act(async () => scope.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click());
+    expect(scope.open).toBe(false);
+    expect(button(container, "Start server").disabled).toBe(true);
+    expect(button(container.querySelector(".vx-managed-workbench__tools")!, "Import server").disabled).toBe(true);
+    const port = container.querySelector<HTMLInputElement>('input[aria-label="Port"]')!;
+    expect(port.disabled).toBe(false);
+    await fill("Port", "25570");
+    await click("Save settings");
+    expect(managed.settings.port).toBe(25570);
+    await fill("Port", "25571");
+    completed = true;
+    await act(async () => pending.resolve(imported));
+    expect(container.querySelector<HTMLInputElement>('input[aria-label="Port"]')?.value).toBe("25571");
+    expect(button(container, "Start server").disabled).toBe(false);
   });
 
   it("keeps the import's choices still while it runs", async () => {

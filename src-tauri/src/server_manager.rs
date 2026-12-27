@@ -102,6 +102,7 @@ pub struct ManagedServerInfo {
     pub status: String,
     pub pid: Option<u32>,
     pub exit_code: Option<i32>,
+    pub console_save_failed: bool,
     pub error: Option<String>,
     pub source: ServerSource,
     pub software: Option<String>,
@@ -159,9 +160,14 @@ fn server_records(state: &LauncherState) -> Result<PathBuf, String> {
 
 fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<ServerRecord>, String> {
     let path = safe_join(&server_records(state)?, &format!("{id}.json"))?;
+    #[cfg(windows)]
+    let pending = crate::processes::spawn_reservation::pending(&path.with_extension("pending"));
+    #[cfg(not(windows))]
+    let pending = false;
     let mut data = Vec::new();
     match fs::File::open(&path) {
         Ok(file) => file.take(4097).read_to_end(&mut data).map_err(|_| "无法读取服务端配置")?,
+        Err(_) if pending => return Err(PROCESS_UNVERIFIED.into()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err("无法读取服务端配置".into()),
     };
@@ -182,16 +188,26 @@ fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<
                 #[cfg(not(windows))]
                 let matches = *saved == dir;
                 if !matches {
-                    return Ok(None);
+                    return if pending { Err(PROCESS_UNVERIFIED.into()) } else { Ok(None) };
                 }
             }
             match liveness {
-                Liveness::Alive => return Ok(Some(record)),
+                Liveness::Alive => {
+                    // A crash may leave both files. Only a verified directory
+                    // and live process can complete the reservation.
+                    if pending {
+                        if record.directory.is_none() { return Err(PROCESS_UNVERIFIED.into()); }
+                        #[cfg(windows)]
+                        crate::processes::spawn_reservation::clear(&path.with_extension("pending"));
+                    }
+                    return Ok(Some(record));
+                }
                 Liveness::Unknown => return Err(PROCESS_UNVERIFIED.into()),
                 Liveness::Stale => {}
             }
         }
     }
+    if pending { return Err(PROCESS_UNVERIFIED.into()); }
     if cleanup {
         fs::remove_file(path).map_err(|_| "无法替换服务端配置")?;
     }
@@ -259,6 +275,8 @@ pub struct ServerRegistry {
     /// The stdout and stderr pumps both write the console file: one rotates
     /// and appends at a time, or a second rotation replaces the full archive.
     console_file: Mutex<()>,
+    /// Listing servers should not wait for console disk writes.
+    console_failures: Mutex<std::collections::HashSet<String>>,
     // Listing is synchronous and may finish an interrupted save.
     settings_io: Mutex<()>,
     operation: tokio::sync::Mutex<()>,
@@ -345,7 +363,7 @@ impl ServerRegistry {
         for file in files {
             let file = file.map_err(|_| "无法读取服务端列表")?;
             let name = file.file_name();
-            let Some(id) = name.to_str().and_then(|s| s.strip_suffix(".json")) else { continue };
+            let Some(id) = name.to_str().and_then(|s| s.strip_suffix(".json").or_else(|| s.strip_suffix(".pending"))) else { continue };
             if uuid::Uuid::parse_str(id).is_err() || self.running(id) {
                 continue;
             }
@@ -396,16 +414,10 @@ impl ServerRegistry {
             stream: stream.into(),
             message: redact_console_line(text, truncated),
         };
-        if let Ok(mut logs) = self.logs.lock() {
-            let ring = logs.entry(id.into()).or_default();
-            ring.push_back(event.clone());
-            while ring.len() > 500 {
-                ring.pop_front();
-            }
-        }
-        if let Ok(path) = safe_join(dir, "launcher-console.jsonl") {
-            let _file = self.console_file.lock().unwrap_or_else(|error| error.into_inner());
+        let (warn, changed) = {
+            let _writer = self.console_file.lock().unwrap_or_else(|error| error.into_inner());
             let result = (|| -> Result<(), String> {
+                let path = safe_join(dir, "launcher-console.jsonl")?;
                 if fs::metadata(&path).is_ok_and(|metadata| metadata.len() > LOG_LIMIT) {
                     let previous = safe_join(dir, "launcher-console.previous.jsonl")?;
                     fs::rename(&path, previous).map_err(|_| "无法轮换服务端日志")?;
@@ -419,7 +431,33 @@ impl ServerRegistry {
                 writeln!(file, "{encoded}").map_err(|_| "无法写入服务端日志")?;
                 Ok(())
             })();
-            let _ = result;
+            let mut failed = self.console_failures.lock().unwrap_or_else(|error| error.into_inner());
+            if result.is_err() {
+                let first = failed.insert(id.to_owned());
+                (first, first)
+            } else {
+                (false, failed.remove(id))
+            }
+        };
+        if changed { self.emit_state(id, app); }
+        self.publish_log(event, app);
+        if warn {
+            self.publish_log(ServerLog {
+                server_id: id.into(),
+                timestamp: chrono::Utc::now().to_rfc3339(),
+                stream: "launcher".into(),
+                message: "consoleSaveFailed".into(),
+            }, app);
+        }
+    }
+
+    fn publish_log(&self, event: ServerLog, app: &Option<AppHandle>) {
+        if let Ok(mut logs) = self.logs.lock() {
+            let ring = logs.entry(event.server_id.clone()).or_default();
+            ring.push_back(event.clone());
+            while ring.len() > 500 {
+                ring.pop_front();
+            }
         }
         if let Some(app) = app {
             let _ = app.emit("launcher://server-log", &event);
@@ -473,10 +511,20 @@ impl ServerRegistry {
             }
         };
         let grace = deadline - FORCE_STOP_RESERVE.min(budget);
-        if tokio::time::timeout_at(grace, async {
-            futures_util::future::join_all(ids.iter().map(|id| self.stop(id, false, &None, None))).await;
-            wait().await;
-        }).await.is_err() {
+        // One deadline covers queueing, rejected first writes and flushing.
+        // A timeout may mean partial delivery, so never restart the command.
+        futures_util::future::join_all(ids.iter().map(|id| async move {
+            let result = tokio::time::timeout_at(grace, self.write_console(id, "stop", None, true)).await;
+            if let Ok(Some(entry)) = self.process(id) {
+                if !entry.alive.load(Ordering::SeqCst) { return; }
+                match result {
+                    Ok(Ok(())) => { entry.transition_status("stopping"); }
+                    Ok(Err(error)) => eprintln!("[voxelight/server] graceful stop failed for {id}: {error}"),
+                    Err(_) => eprintln!("[voxelight/server] graceful stop timed out for {id}"),
+                }
+            }
+        })).await;
+        if tokio::time::timeout_at(grace, wait()).await.is_err() {
             for id in &ids {
                 if let Err(error) = self.stop(id, true, &None, None).await {
                     if self.running(id) {
@@ -561,11 +609,20 @@ impl ServerRegistry {
         command.creation_flags(0x08000000);
         // The exit lock and process-record preparation may have delayed us
         // since start_game first admitted this task.
-        before_spawn().map_err(|error| FailedSpawn::error(error))?;
-        let mut child = command
-            .spawn()
-            .map_err(|error| FailedSpawn::error(format!("无法启动服务端 Java：{error}")))?;
-        let mut record_path = None;
+        #[cfg(windows)]
+        let mut record_path = Some(crate::processes::spawn_reservation::reserve(records, &id)
+            .map_err(FailedSpawn::error)?);
+        #[cfg(not(windows))]
+        let record_path = None;
+        let mut child = before_spawn()
+            .and_then(|()| command.spawn().map_err(|error| format!("无法启动服务端 Java：{error}")))
+            .map_err(|error| {
+                #[cfg(windows)]
+                if let Some(path) = &record_path {
+                    crate::processes::spawn_reservation::clear(path);
+                }
+                FailedSpawn::error(error)
+            })?;
         let setup = (|| -> Result<(u32, ChildStdin, Option<ChildStdout>, Option<ChildStderr>, Option<PathBuf>), String> {
             let pid = child.id().ok_or_else(|| "无法获取服务端进程 ID".to_owned())?;
             let stdin = child.stdin.take().ok_or_else(|| "无法打开服务端控制台输入".to_owned())?;
@@ -584,7 +641,9 @@ impl ServerRegistry {
                     port: binding.port(),
                 };
                 atomic_write(records, &name, &serde_json::to_vec(&data).map_err(|_| "服务端配置编码失败")?)?;
-                record_path = Some(path.clone());
+                if let Some(pending) = record_path.replace(path.clone()) {
+                    crate::processes::spawn_reservation::clear(&pending);
+                }
                 Some(path)
             };
             #[cfg(not(windows))]
@@ -629,15 +688,16 @@ impl ServerRegistry {
             &app,
         );
         self.emit_state(&id, &app);
+        let mut readers = Vec::new();
         if let Some(stdout) = stdout {
             let registry = self.clone();
             let id = id.clone();
             let dir = dir.clone();
             let app = app.clone();
             let entry = entry.clone();
-            tokio::spawn(async move {
+            readers.push(tokio::spawn(async move {
                 registry.pump(stdout, entry, id, dir, "stdout", app).await;
-            });
+            }));
         }
         if let Some(stderr) = stderr {
             let registry = self.clone();
@@ -645,15 +705,15 @@ impl ServerRegistry {
             let dir = dir.clone();
             let app = app.clone();
             let entry = entry.clone();
-            tokio::spawn(async move {
+            readers.push(tokio::spawn(async move {
                 registry.pump(stderr, entry, id, dir, "stderr", app).await;
-            });
+            }));
         }
         let registry = self.clone();
         let monitor_id = id.clone();
         tokio::spawn(async move {
             registry
-                .monitor(child, receiver, entry, monitor_id, dir, app)
+                .monitor(child, receiver, entry, monitor_id, dir, app, readers)
                 .await;
         });
         Ok(ServerStateEvent {
@@ -740,6 +800,7 @@ impl ServerRegistry {
         id: String,
         dir: PathBuf,
         app: Option<AppHandle>,
+        readers: Vec<tokio::task::JoinHandle<()>>,
     ) {
         let outcome = wait_for_confirmed_exit(
             &mut child,
@@ -765,9 +826,17 @@ impl ServerRegistry {
             },
         )
         .await;
+        // Helpers can inherit either pipe. Give both readers one shared drain
+        // interval, then join even an aborted task before releasing this session.
+        let deadline = tokio::time::Instant::now() + Duration::from_millis(750);
+        for mut reader in readers {
+            if tokio::time::timeout_at(deadline, &mut reader).await.is_err() {
+                reader.abort();
+                let _ = reader.await;
+            }
+        }
         // Retire the record before a restart can publish another one at this path.
         let report = finish_monitored_exit(&outcome, entry.record.as_deref());
-        entry.alive.store(false, Ordering::SeqCst);
         *entry.stdin.lock().await = None;
         if self.current_session(&id, &entry) {
             entry.transition_status(report.status);
@@ -775,48 +844,68 @@ impl ServerRegistry {
                 *value = report.exit_code;
             }
             self.log(&id, &dir, "launcher", &report.message, &app);
+        }
+        entry.alive.store(false, Ordering::SeqCst);
+        if self.current_session(&id, &entry) {
             self.emit_state(&id, &app);
         }
     }
     async fn write_command(&self, id: &str, command: &str, turn: Option<&crate::turn_signal::Signal>) -> Result<(), String> {
+        tokio::time::timeout(Duration::from_secs(5), self.write_console(id, command, turn, false))
+            .await.map_err(|_| CONSOLE_TIMEOUT)?
+    }
+    async fn write_console(&self, id: &str, command: &str, turn: Option<&crate::turn_signal::Signal>, retry: bool) -> Result<(), String> {
         let command = validate_console_command(command)?;
         let entry = self
             .process(id)?
             .filter(|entry| entry.alive.load(Ordering::SeqCst))
             .ok_or("此服务端未由当前启动器运行，无法发送命令")?;
-        tokio::time::timeout(Duration::from_secs(5), async {
-            // Bound only the wait for stdin. A write in progress keeps the console timeout.
-            let mut stdin = if let Some(turn) = turn {
-                let deadline = turn.deadline();
-                let guard = turn.until_cancelled(async {
-                    match deadline {
-                        Some(end) => tokio::time::timeout_at(end.into(), entry.stdin.lock()).await
-                            .map_err(|_| crate::turn_signal::TURN_EXPIRED),
-                        None => Ok(entry.stdin.lock().await),
-                    }
-                }).await??;
-                if turn.stopped() {
-                    return Err(crate::turn_signal::INVALID.into());
+        // Bound only the wait for stdin. A write in progress keeps the console timeout.
+        let mut stdin = if let Some(turn) = turn {
+            let deadline = turn.deadline();
+            let guard = turn.until_cancelled(async {
+                match deadline {
+                    Some(end) => tokio::time::timeout_at(end.into(), entry.stdin.lock()).await
+                        .map_err(|_| crate::turn_signal::TURN_EXPIRED),
+                    None => Ok(entry.stdin.lock().await),
                 }
-                if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
-                    return Err(crate::turn_signal::TURN_EXPIRED.into());
+            }).await??;
+            if turn.stopped() {
+                return Err(crate::turn_signal::INVALID.into());
+            }
+            if deadline.is_some_and(|end| std::time::Instant::now() >= end) {
+                return Err(crate::turn_signal::TURN_EXPIRED.into());
+            }
+            guard
+        } else {
+            entry.stdin.lock().await
+        };
+        let stdin = stdin.as_mut().ok_or("服务端控制台已关闭")?;
+        Self::write_line(stdin, &command, retry).await
+    }
+
+    async fn write_line(
+        stdin: &mut (impl tokio::io::AsyncWrite + Unpin),
+        command: &str,
+        retry: bool,
+    ) -> Result<(), String> {
+        use std::io::ErrorKind::{Interrupted, ResourceBusy, TimedOut, WouldBlock};
+        let line = format!("{command}\n");
+        let mut remaining = line.as_bytes();
+        while !remaining.is_empty() {
+            match stdin.write(remaining).await {
+                Err(error) if retry && remaining.len() == line.len()
+                    && matches!(error.kind(), WouldBlock | Interrupted | TimedOut | ResourceBusy) => {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
                 }
-                guard
-            } else {
-                entry.stdin.lock().await
-            };
-            let stdin = stdin.as_mut().ok_or("服务端控制台已关闭")?;
-            stdin
-                .write_all(format!("{command}\n").as_bytes())
-                .await
-                .map_err(|_| "无法写入服务端控制台")?;
-            stdin
-                .flush()
-                .await
-                .map_err(|_| "服务端控制台刷新失败".to_owned())
-        })
-        .await
-        .map_err(|_| CONSOLE_TIMEOUT)?
+                Err(_) | Ok(0) => return Err("无法写入服务端控制台".into()),
+                Ok(count) => remaining = &remaining[count..],
+            }
+        }
+        stdin
+            .flush()
+            .await
+            .map_err(|_| "服务端控制台刷新失败".to_owned())
     }
     async fn stop(
         &self, id: &str, force: bool, app: &Option<AppHandle>, turn: Option<&crate::turn_signal::Signal>,
@@ -1044,6 +1133,8 @@ fn server_info(
         .or(previous_port);
     let launch_port = running_port.or(args_port).unwrap_or(settings.port);
     Ok(ManagedServerInfo {
+        console_save_failed: registry.console_failures.lock()
+            .unwrap_or_else(|error| error.into_inner()).contains(&definition.id),
         id: definition.id.clone(),
         name: definition.name,
         version_id: definition.version_id,
@@ -1230,9 +1321,6 @@ pub async fn create_managed_server(
             validate_id(&request.version_id)?;
             validate_settings(&request.settings)?;
             let id = uuid::Uuid::new_v4().to_string();
-            let pending = StagingDirectory::create(server_directory(&state, &id)?)
-                .map_err(|_| "无法创建独立服务端目录")?;
-            let dir = pending.path();
             let mut definition = ServerDefinition {
                 id,
                 name: request.name.trim().into(),
@@ -1249,18 +1337,8 @@ pub async fn create_managed_server(
                 args_file: None,
                 software: None,
             };
-            // Closing the launcher during the installation leaves a server to retry.
-            save_definition(dir, &definition)?;
-            atomic_write(
-                dir,
-                "server.properties",
-                update_properties("", &definition.settings).as_bytes(),
-            )?;
-            atomic_write(
-                dir,
-                "eula.txt",
-                b"# Accept the Minecraft EULA explicitly in the launcher before starting.\neula=false\n",
-            )?;
+            let pending = prepare_server(&state, &definition)?;
+            let dir = pending.path();
             let task = state.control.begin_with_display(
                 "server-install",
                 &definition.version_id,
@@ -1274,6 +1352,29 @@ pub async fn create_managed_server(
             finish_server_creation(&state, &registry, definition, pending, result)
         })
         .await
+}
+
+fn prepare_server(state: &LauncherState, definition: &ServerDefinition) -> Result<StagingDirectory, String> {
+    let target = server_directory(state, &definition.id)?;
+    // Use the same locked stage and startup sweep as server imports.
+    let pending = StagingDirectory::create_locked(
+        safe_join(&servers_root(state)?, &format!(".import-{}", definition.id))?,
+    ).map_err(|_| "无法创建独立服务端目录")?;
+    let dir = pending.path();
+    // Closing the launcher during the installation leaves a server to retry.
+    save_definition(dir, definition)?;
+    crate::test_points::at(&state.data_dir, "server-definition");
+    atomic_write(
+        dir,
+        "server.properties",
+        update_properties("", &definition.settings).as_bytes(),
+    )?;
+    atomic_write(
+        dir,
+        "eula.txt",
+        b"# Accept the Minecraft EULA explicitly in the launcher before starting.\neula=false\n",
+    )?;
+    pending.publish_owned(target).map_err(|_| "无法创建独立服务端目录".into())
 }
 
 fn finish_server_creation(

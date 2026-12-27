@@ -61,6 +61,25 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Copies from other launchers avoid names still used by missing instances or loader folders. Downloads waits for the copy to finish before showing completion.
 - An interrupted pack import no longer picks up shared worlds and mods from a missing instance with the same name.
 - Installing a loader no longer replaces an imported pack’s version settings when their folder names match, even after you move the pack to another game folder.
+- If Voxelight closes unexpectedly while starting a game or server, it checks for surviving processes before letting you start again.
+- If Voxelight closed during server startup, a verified running server shows its process ID and can be stopped again.
+- You can cancel a launch while Voxelight prepares its recovery files. Quick Play checks your world again afterward.
+- When closing, Voxelight waits for a busy server console and retries a rejected stop command so the server can save its world.
+- Bookmark saves check for changes from another program again just before replacing the multiplayer list.
+- New servers appear only after their settings are ready. You can still retry an interrupted download.
+- If the launcher cannot verify a server settings change before saving, the rejected settings no longer appear on refresh.
+- You can close Voxelight and leave Minecraft running even after repeated Windows process status errors.
+- Listing or stopping games stays responsive while Voxelight saves another game's playtime.
+- Pausing or cancelling a server import now interrupts large file copies and folder scans, even for empty folders. Close the import dialog to edit and save another stopped server without losing your selection.
+- Recreating an instance under the same name no longer gives it playtime from an earlier launch that was waiting to be saved.
+- Closing Voxelight just after Minecraft starts now lets the launcher finish saving recent activity and log details.
+- Switching game folders no longer shows another instance's log or crash report, even before your first launch.
+- Converting an instance to a version folder keeps its logs and crash reports available.
+- If the launcher window reloads before a queued launch starts, the abandoned reservation clears automatically after a few minutes.
+- Starting a second game no longer removes Java error details while the first game is saving them.
+- Stopping a server now gives its last console messages time to reach the log before a restart or launcher exit.
+- The console warns you when messages cannot be saved. The warning stays visible after the server stops until saving works again.
+- Failed multiplayer bookmark saves clean up temporary files and redundant backups.
 - On slower starts, the Voxelight name now has time to appear before it falls into the Home screen.
 - If saving a Lumen chat fails while a reply arrives, the next save keeps the question and answer together.
 - When a model declines an image, Lumen offers to send just the text even if the service returned several answers out of order.

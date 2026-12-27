@@ -123,16 +123,10 @@ fn target<'a>(
     })
 }
 
-fn read_servers(target: &ServerTarget<'_>) -> Result<ServerFile, String> {
+fn bookmark_bytes(target: &ServerTarget<'_>) -> Result<Option<Vec<u8>>, String> {
     let file = match fs::File::open(&target.path) {
         Ok(file) => file,
-        Err(error) if error.kind() == ErrorKind::NotFound => {
-            return Ok(ServerFile {
-                root: HashMap::new(),
-                gzip: false,
-                snapshot: target.snapshot(None),
-            });
-        }
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.to_string()),
     };
     let metadata = file.metadata().map_err(|error| error.to_string())?;
@@ -146,6 +140,17 @@ fn read_servers(target: &ServerTarget<'_>) -> Result<ServerFile, String> {
     if bytes.len() as u64 > MAX_SERVERS_FILE_BYTES {
         return Err("服务器列表文件过大".into());
     }
+    Ok(Some(bytes))
+}
+
+fn read_servers(target: &ServerTarget<'_>) -> Result<ServerFile, String> {
+    let Some(bytes) = bookmark_bytes(target)? else {
+        return Ok(ServerFile {
+            root: HashMap::new(),
+            gzip: false,
+            snapshot: target.snapshot(None),
+        });
+    };
     let gzip = bytes.starts_with(&[31, 139]);
     let snapshot = target.snapshot(Some(&bytes));
     let data = if gzip {
@@ -200,7 +205,29 @@ fn entries(root: &HashMap<String, Nbt>, snapshot: &[u8; 32]) -> Vec<ServerEntry>
         })
         .collect()
 }
-fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> Result<[u8; 32], String> {
+// Serialize publication even across profiles and different spellings of the same folder.
+fn lock_bookmarks(directory: &std::path::Path) -> AppResult<fs::File> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_DELETE_ON_CLOSE: u32 = 0x04000000;
+        let lock = safe_join(directory, ".voxelight-servers.lock")?;
+        fs::OpenOptions::new().write(true).create_new(true).share_mode(0)
+            .custom_flags(FILE_FLAG_DELETE_ON_CLOSE).open(lock)
+            .map_err(|error| match error.kind() {
+                ErrorKind::AlreadyExists => snapshot_changed(),
+                _ => error.to_string().into(),
+            })
+    }
+    #[cfg(not(windows))]
+    {
+        let lock = fs::File::open(directory).map_err(|e| e.to_string())?;
+        lock.try_lock().map_err(|_| snapshot_changed())?;
+        Ok(lock)
+    }
+}
+
+fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> AppResult<[u8; 32]> {
     let path = &target.path;
     let data = fastnbt::to_bytes(&file.root).map_err(|e| e.to_string())?;
     if data.len() as u64 > MAX_SERVERS_FILE_BYTES {
@@ -218,21 +245,59 @@ fn write_servers(target: &ServerTarget<'_>, file: &ServerFile) -> Result<[u8; 32
     }
     let directory = path.parent().ok_or("目录无效")?;
     fs::create_dir_all(directory).map_err(|e| e.to_string())?;
-    let backup = if path.exists() {
-        let backup = directory.join(format!("{SERVER_BACKUP_PREFIX}{}", uuid::Uuid::new_v4()));
-        fs::copy(path, &backup).map_err(|e| e.to_string())?;
-        if let Ok(handle) = fs::OpenOptions::new().write(true).open(&backup) {
-            let _ = handle.set_modified(std::time::SystemTime::now());
+    let _lock = lock_bookmarks(directory)?;
+    struct PendingFile(PathBuf, bool);
+    impl PendingFile {
+        fn write(path: PathBuf, bytes: &[u8]) -> Result<Self, String> {
+            let mut handle = fs::File::create_new(&path).map_err(|e| e.to_string())?;
+            let pending = Self(path, true);
+            handle.write_all(bytes).map_err(|e| e.to_string())?;
+            Ok(pending)
         }
-        Some(backup)
-    } else {
-        None
-    };
-    let temp = directory.join(format!("servers-{}.tmp", uuid::Uuid::new_v4()));
-    fs::write(&temp, &bytes).map_err(|e| e.to_string())?;
-    fs::rename(temp, path).map_err(|e| e.to_string())?;
-    if let Some(backup) = &backup {
-        prune_server_backups(directory, backup);
+    }
+    impl Drop for PendingFile {
+        fn drop(&mut self) {
+            if self.1 {
+                let _ = crate::storage::retry_transient_io(|| fs::remove_file(&self.0));
+            }
+        }
+    }
+
+    let temp = PendingFile::write(directory.join(format!("servers-{}.tmp", uuid::Uuid::new_v4())), &bytes)?;
+    let current = bookmark_bytes(target)?;
+    if target.snapshot(current.as_deref()) != file.snapshot {
+        return Err(snapshot_changed());
+    }
+    let backup = current.as_deref().map(|original| {
+        PendingFile::write(directory.join(format!("{SERVER_BACKUP_PREFIX}{}", uuid::Uuid::new_v4())), original)
+    }).transpose()?;
+    crate::test_points::at(directory, "bookmark-publish");
+    let result = crate::storage::retry_transient_io(|| {
+        // A scanner may have delayed the last attempt. Check every time.
+        if bookmark_bytes(target).map_err(std::io::Error::other)? != current {
+            return Ok(false);
+        }
+        if current.is_some() {
+            fs::rename(&temp.0, path)?;
+        } else {
+            match crate::storage::publish_archive_file(&temp.0, path) {
+                Err(error) if error.kind() == ErrorKind::AlreadyExists => return Ok(false),
+                result => result?,
+            }
+        }
+        Ok(true)
+    });
+    if let Some(mut backup) = backup {
+        if matches!(result, Ok(true)) || !bookmark_bytes(target).is_ok_and(|bytes| bytes == current) {
+            // The backup may now be the only remaining copy.
+            if matches!(result, Ok(true)) {
+                prune_server_backups(directory, &backup.0);
+            }
+            backup.1 = false;
+        }
+    }
+    if !result.map_err(|e| e.to_string())? {
+        return Err(snapshot_changed());
     }
     Ok(target.snapshot(Some(&bytes)))
 }

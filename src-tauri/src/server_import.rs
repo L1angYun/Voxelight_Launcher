@@ -7,10 +7,10 @@
 //! Detection reads a few small entries of a JAR or `win_args.txt` and is a default only.
 use crate::{
     errors::server_manager::{IMPORTED_ARGS_MISSING, IMPORT_ARGS_FILE, IMPORT_ARGS_INVALID, IMPORT_CHANGED, IMPORT_INSTALLER, IMPORT_JAR_NAME, IMPORT_LINKS, IMPORT_NEEDS_FOLDER, IMPORT_NOT_JAR, IMPORT_NO_JAR, IMPORT_OWN_DATA, IMPORT_PROPERTIES, IMPORT_PROPERTIES_TEXT, IMPORT_TOO_LARGE},
-    file_inventory::{collect_files_controlled, copy_snapshot_controlled, sync_checkpoint},
+    file_inventory::{collect_files_controlled, copy_controlled, copy_snapshot_controlled, hash_controlled, sync_checkpoint},
     path_grants::{PathGrants, PathUse},
     server_manager::*, server_properties::property_pair, staging::StagingDirectory,
-    storage::{checked_absolute, rename_owned_directory, sha256},
+    storage::{checked_absolute, rename_owned_directory},
 };
 
 const ENTRY_LIMIT: u64 = 64 * 1024;
@@ -262,14 +262,16 @@ fn is_link(metadata: &fs::Metadata) -> bool {
 
 /// How many files a folder holds and their size, refusing links and the same
 /// limits the copy enforces, without reading any file.
-fn measure(root: &Path) -> Result<(u64, u64), String> {
+fn measure(root: &Path, control: Option<&LauncherState>) -> Result<(u64, u64), String> {
     let (mut files, mut bytes, mut walked) = (0u64, 0u64, 0u64);
     let mut pending = vec![(root.to_path_buf(), 0usize)];
     while let Some((dir, depth)) = pending.pop() {
+        if let Some(state) = control { sync_checkpoint(state)?; }
         if depth > MAX_DEPTH {
             return Err(IMPORT_TOO_LARGE.into());
         }
         for entry in fs::read_dir(&dir).map_err(|_| "无法读取服务端文件夹")? {
+            if let Some(state) = control { sync_checkpoint(state)?; }
             walked += 1;
             if walked > MAX_FILES * 2 {
                 return Err(IMPORT_TOO_LARGE.into());
@@ -876,23 +878,23 @@ struct ArgsFileCandidate {
 
 /// Find the canonical Windows arguments file (`win_args.txt`) of a Forge 1.17+ or NeoForge server.
 /// Tokens are validated only when the server actually launches via this arguments file.
-fn find_win_args_file(root: &Path) -> Option<ArgsFileCandidate> {
+fn find_win_args_file(root: &Path, control: Option<&LauncherState>) -> Result<Option<ArgsFileCandidate>, String> {
     for &(folder, software) in ARGS_FILE_PREFIXES {
         let Ok(entries) = fs::read_dir(root.join(folder)) else {
             continue;
         };
-        let mut versions: Vec<String> = entries
-            .flatten()
-            .filter_map(|entry| {
-                let name = entry.file_name().to_str()?.to_owned();
-                if validate_id(&name).is_err() || name.contains(['/', '\\']) {
-                    return None;
-                }
-                let args_path = entry.path().join("win_args.txt");
-                let meta = fs::symlink_metadata(&args_path).ok()?;
-                (!is_link(&meta) && meta.is_file()).then_some(name)
-            })
-            .collect();
+        let mut versions = Vec::new();
+        for entry in entries.flatten() {
+            if let Some(state) = control { sync_checkpoint(state)?; }
+            let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
+            if validate_id(&name).is_err() || name.contains(['/', '\\']) {
+                continue;
+            }
+            let args_path = entry.path().join("win_args.txt");
+            if fs::symlink_metadata(args_path).is_ok_and(|meta| !is_link(&meta) && meta.is_file()) {
+                versions.push(name);
+            }
+        }
         versions.sort_by(|a, b| {
             version_order(Some(b))
                 .cmp(&version_order(Some(a)))
@@ -900,32 +902,38 @@ fn find_win_args_file(root: &Path) -> Option<ArgsFileCandidate> {
         });
         if let Some(segment) = versions.into_iter().next() {
             let rel_path = format!("{folder}/{segment}/win_args.txt");
-            return Some(ArgsFileCandidate {
+            return Ok(Some(ArgsFileCandidate {
                 software,
                 rel_path,
                 folder_is_neoforge: folder.ends_with("/neoforge"),
                 segment,
-            });
+            }));
         }
     }
-    None
+    Ok(None)
 }
 
-/// True when a folder only contains `unix_args.txt` (no `win_args.txt`).
-fn has_unix_only_args_file(root: &Path) -> Option<&'static str> {
-    ARGS_FILE_PREFIXES
-        .iter()
-        .find(|(folder, _)| {
-            fs::read_dir(root.join(folder)).is_ok_and(|entries| {
-                entries
-                    .flatten()
-                    .any(|entry| entry.path().join("unix_args.txt").is_file())
-            })
-        })
-        .map(|(_, software)| *software)
+fn has_unix_only_args_file(root: &Path, control: Option<&LauncherState>) -> Result<Option<&'static str>, String> {
+    for &(folder, software) in ARGS_FILE_PREFIXES {
+        let Ok(entries) = fs::read_dir(root.join(folder)) else { continue };
+        for entry in entries.flatten() {
+            if let Some(state) = control { sync_checkpoint(state)?; }
+            if entry.path().join("unix_args.txt").is_file() {
+                return Ok(Some(software));
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn inspect(kind: ImportKind, path: &Path) -> Result<ServerImportInspection, String> {
+    inspect_controlled(kind, path, None)
+}
+
+fn inspect_controlled(
+    kind: ImportKind, path: &Path, control: Option<&LauncherState>,
+) -> Result<ServerImportInspection, String> {
+    if let Some(state) = control { sync_checkpoint(state)?; }
     let path = checked_absolute(path)?;
     let metadata = fs::metadata(&path).map_err(|_| "无法读取所选服务端")?;
     match kind {
@@ -966,9 +974,10 @@ fn inspect(kind: ImportKind, path: &Path) -> Result<ServerImportInspection, Stri
             if !metadata.is_dir() {
                 return Err("请选择服务端文件夹".into());
             }
-            let (file_count, total_bytes) = measure(&path)?;
+            let (file_count, total_bytes) = measure(&path, control)?;
             let mut found = Vec::new();
             for entry in fs::read_dir(&path).map_err(|_| "无法读取服务端文件夹")?.flatten() {
+                if let Some(state) = control { sync_checkpoint(state)?; }
                 let Some(name) = entry.file_name().to_str().map(str::to_owned) else { continue };
                 if !runnable_jar(&name) || !entry.file_type().is_ok_and(|kind| kind.is_file()) {
                     continue;
@@ -980,9 +989,9 @@ fn inspect(kind: ImportKind, path: &Path) -> Result<ServerImportInspection, Stri
                     }
                 }
             }
-            let win_args = find_win_args_file(&path);
+            let win_args = find_win_args_file(&path, control)?;
             let unix_only = if win_args.is_none() {
-                has_unix_only_args_file(&path)
+                has_unix_only_args_file(&path, control)?
             } else {
                 None
             };
@@ -1124,7 +1133,7 @@ fn import_with(
     validate_request(request)?;
     let source = checked_absolute(source)?;
     outside_launcher_data(state, &source)?;
-    let found = inspect(request.kind, &source)?;
+    let found = inspect_controlled(request.kind, &source, control)?;
     match found.unsupported {
         Some("installer") => return Err(IMPORT_INSTALLER.into()),
         Some("argsFile") => return Err(IMPORT_ARGS_FILE.into()),
@@ -1174,11 +1183,11 @@ fn import_with(
         }
         ImportKind::Jar => {
             fs::create_dir(&content).map_err(|_| "无法创建服务端目录")?;
-            let (size, digest) = (fs::metadata(&source).map_err(|_| "无法读取所选服务端 JAR")?.len(), sha256(&source)?);
+            let (size, digest) = (fs::metadata(&source).map_err(|_| "无法读取所选服务端 JAR")?.len(), hash_controlled(&source, control)?);
             crate::disk_space::require_import_space(size, crate::disk_space::available_space(&content))?;
             let copy = safe_join(&content, &request.jar)?;
-            fs::copy(&source, &copy).map_err(|error| format!("复制服务端 JAR 失败：{error}"))?;
-            if fs::metadata(&copy).map_err(|error| error.to_string())?.len() != size || sha256(&copy)? != digest {
+            copy_controlled(&source, &copy, control).map_err(copy_problem)?;
+            if fs::metadata(&copy).map_err(|error| error.to_string())?.len() != size || hash_controlled(&copy, control)? != digest {
                 return Err(IMPORT_CHANGED.into());
             }
         }
@@ -1272,7 +1281,8 @@ pub async fn import_managed_server(
     state
         .request_ledger
         .once(request_id.as_deref(), async {
-            let _guard = registry.operation.try_lock().map_err(|_| expected("已有服务端管理操作正在进行"))?;
+            // The private stage is published under a fresh UUID. Existing
+            // servers can still accept settings changes during this copy.
             let _download = state.operation.try_lock().map_err(|_| expected("已有下载或启动准备任务运行"))?;
             validate_request(&request).map_err(expected)?;
             let purpose = request.kind.purpose();

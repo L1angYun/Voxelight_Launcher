@@ -1242,7 +1242,7 @@ fn exit_stops_servers_once_and_forces_only_the_one_that_does_not_exit() {
         assert!(started.elapsed() < budget * 2);
         assert!(!registry.any_running());
         assert!(!registry.request_exit(|| panic!("final exit must proceed")));
-        wait_for(|| ids.iter().all(|id| logged(id, "服务端已退出"))).await;
+        assert!(ids.iter().all(|id| logged(id, "服务端已退出")));
         for id in &ids {
             assert!(logged(id, "SAVED"));
             assert!(!dir.join(format!("{id}.json")).exists());
@@ -1600,10 +1600,12 @@ fn old_monitor_finishing_after_replacement_writes_nothing_to_new_session() {
         let id = uuid::Uuid::new_v4().to_string();
         let registry = Arc::new(ServerRegistry::default());
         let (kill, _requests) = mpsc::channel(1);
+        let record = dir.join("Aurora.json");
+        fs::write(&record, b"record").unwrap();
         let old = Arc::new(OwnedServer {
             pid: 1,
             binding: server_binding(&ServerSettings::default(), 25565),
-            record: None,
+            record: Some(record.clone()),
             alive: AtomicBool::new(true),
             stdin: tokio::sync::Mutex::new(None),
             kill,
@@ -1612,6 +1614,12 @@ fn old_monitor_finishing_after_replacement_writes_nothing_to_new_session() {
         });
         registry.processes.lock().unwrap().insert(id.clone(), old.clone());
         let held_stdin = old.stdin.lock().await;
+        // A helper still owns the write end, so this reader cannot see EOF.
+        let (mut pipe, _helper) = tokio::io::duplex(64);
+        let reader = tokio::spawn(async move {
+            let _ = pipe.read_u8().await;
+        });
+        let reader_status = reader.abort_handle();
         let mut command = Command::new("powershell.exe");
         command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "exit 0"]);
         let child = command.spawn().unwrap();
@@ -1622,16 +1630,17 @@ fn old_monitor_finishing_after_replacement_writes_nothing_to_new_session() {
             let id = id.clone();
             let dir = dir.clone();
             async move {
-                registry.monitor(child, receiver, old, id, dir, None).await;
+                registry.monitor(child, receiver, old, id, dir, None, vec![reader]).await;
             }
         });
         tokio::time::timeout(FIXTURE_TIMEOUT, async {
-            while old.alive.load(Ordering::SeqCst) {
+            while record.exists() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
         .await
         .expect("the old monitor did not observe the child exit");
+        assert!(reader_status.is_finished(), "a helper kept the old reader alive");
         let (kill, _requests) = mpsc::channel(1);
         let replacement = Arc::new(OwnedServer {
             pid: 2,
@@ -1903,4 +1912,236 @@ fn forced_stop_targets_only_the_fixture_child_owned_by_this_registry() {
         assert!(registry.stop("not-owned", true, &None, None).await.is_err());
         cleanup(&dir);
     });
+}
+
+#[cfg(windows)]
+#[test]
+fn aurora_interrupted_spawn_blocks_server_restart_and_reset() {
+    let (_, state, value) = settings_fixture();
+    let records = server_records(&state).unwrap();
+    fs::create_dir_all(&records).unwrap();
+    let path = records.join(format!("{}.pending", value.id));
+    fs::write(&path, serde_json::to_vec(&process::current().unwrap()).unwrap()).unwrap();
+    assert!(check_previous_server(&state, &value.id).is_err());
+    assert!(ServerRegistry::default().any_running_with_records(&state));
+    assert!(path.exists());
+    let root = state.data_dir.clone();
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn aurora_shutdown_waits_for_a_busy_console_before_sending_stop() {
+    run(async {
+        let registry = Arc::new(ServerRegistry::default());
+        let dir = fixture_directory();
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "if ([Console]::ReadLine() -eq 'stop') { exit 0 } else { exit 1 }"]);
+        registry.spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25570), command, None, || Ok(())).unwrap();
+        let entry = registry.process(&id).unwrap().unwrap();
+        let busy = entry.stdin.lock().await;
+        let release = async {
+            tokio::time::sleep(Duration::from_millis(5300)).await;
+            drop(busy);
+        };
+        let (done, _) = futures_util::future::join(registry.shutdown(FORCE_STOP_RESERVE + Duration::from_secs(10)), release).await;
+        assert!(done);
+        assert_eq!(*entry.exit_code.lock().unwrap(), Some(0));
+        cleanup(&dir);
+    });
+}
+
+#[test]
+fn aurora_verification_read_error_cancels_the_settings_intent() {
+    let (dir, state, mut value) = settings_fixture();
+    let file = dir.join("server.json");
+    let moved = file.clone();
+    crate::test_points::hook(&dir, "settings-intent", move || {
+        fs::rename(&moved, moved.with_extension("held")).unwrap();
+    });
+    value.settings.port = 25570;
+    value.settings.max_memory_mb = 4096;
+    assert!(save_settings(&dir, &value.settings, None).is_err());
+    fs::rename(file.with_extension("held"), &file).unwrap();
+    let servers = list_managed_servers_inner(&state, &ServerRegistry::default()).unwrap();
+    let saved = &servers[0].settings;
+    assert_eq!((saved.port, saved.max_memory_mb), (25565, 2048));
+    let root = state.data_dir.clone();
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn aurora_console_warns_once_per_failed_write_period() {
+    let dir = fixture_directory();
+    let registry = ServerRegistry::default();
+    let path = dir.join("launcher-console.jsonl");
+    for expected in 1..=2 {
+        fs::create_dir(&path).unwrap();
+        for _ in 0..3 {
+            registry.log("Aurora", &dir, "stdout", "live", &None);
+        }
+        fs::remove_dir(&path).unwrap();
+        registry.log("Aurora", &dir, "stdout", "saved", &None);
+        fs::remove_file(&path).unwrap();
+        let logs = registry.logs.lock().unwrap();
+        let rows = &logs["Aurora"];
+        assert_eq!(rows.iter().filter(|row| row.stream == "launcher").count(), expected);
+        assert_eq!(rows.iter().filter(|row| row.message == "live").count(), 3 * expected);
+    }
+    cleanup(&dir);
+}
+
+#[cfg(windows)]
+#[test]
+fn aurora_server_stays_busy_until_final_console_publication() {
+    run(async {
+        let dir = fixture_directory();
+        let registry = Arc::new(ServerRegistry::default());
+        let id = uuid::Uuid::new_v4().to_string();
+        let mut command = Command::new("powershell.exe");
+        command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+            "[void][Console]::ReadLine(); exit 0"]);
+        registry.spawn_owned(id.clone(), dir.clone(), &dir, server_binding(&ServerSettings::default(), 25570), command, None, || Ok(())).unwrap();
+        let entry = registry.process(&id).unwrap().unwrap();
+        let busy = entry.stdin.lock().await;
+        entry.kill.try_send(()).unwrap();
+        wait_for(|| !dir.join(format!("{id}.json")).exists()).await;
+        assert!(registry.any_running());
+        drop(busy);
+        wait_for(|| !registry.any_running()).await;
+        assert!(registry.logs.lock().unwrap()[&id].iter().any(|row| row.message.contains("服务端已退出")));
+        cleanup(&dir);
+    });
+}
+
+#[test]
+fn aurora_server_is_invisible_until_all_initial_files_are_ready() {
+    let root = fixture_directory();
+    let state = LauncherState::test_fixture(root.clone(), Default::default(), crate::storage::test_client());
+    let mut value = definition();
+    value.settings.port = 25570;
+    let dir = server_directory(&state, &value.id).unwrap();
+    let target = dir.clone();
+    let (seen, observed) = std::sync::mpsc::channel();
+    crate::test_points::hook(&root, "server-definition", move || {
+        seen.send(target.exists()).unwrap();
+    });
+    let pending = prepare_server(&state, &value).unwrap();
+    assert!(!observed.try_recv().expect("missing server-definition hook"), "a partial server was published");
+    assert_eq!(pending.path(), dir);
+    assert!(properties(&dir).unwrap().contains("server-port=25570"));
+    assert!(fs::read_to_string(dir.join("eula.txt")).unwrap().contains("eula=false"));
+    assert_eq!(load_definition(&dir).unwrap().id, value.id);
+    drop(pending);
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn aurora_review_retry_stop_only_before_delivery() {
+    use std::{io, pin::Pin, task::{Context, Poll}};
+    struct Writer {
+        accepted: Vec<u8>,
+        first: usize,
+        rejected: bool,
+    }
+    impl tokio::io::AsyncWrite for Writer {
+        fn poll_write(mut self: Pin<&mut Self>, _: &mut Context<'_>, buf: &[u8]) -> Poll<io::Result<usize>> {
+            if !self.rejected {
+                if self.first > 0 && self.accepted.is_empty() {
+                    let n = self.first;
+                    self.accepted.extend_from_slice(&buf[..n]);
+                    return Poll::Ready(Ok(n));
+                }
+                self.rejected = true;
+                return Poll::Ready(Err(io::ErrorKind::WouldBlock.into()));
+            }
+            self.accepted.extend_from_slice(buf);
+            Poll::Ready(Ok(buf.len()))
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+    run(async {
+        for first in [2, 0] {
+            let mut writer = Writer { accepted: Vec::new(), first, rejected: false };
+            let result = ServerRegistry::write_line(&mut writer, "stop", true).await;
+            if first == 0 {
+                result.unwrap();
+                assert_eq!(writer.accepted, b"stop\n");
+            } else {
+                assert!(result.is_err());
+                assert_eq!(writer.accepted, b"st");
+            }
+        }
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn aurora_review_registered_server_with_pending_marker_is_recoverable() {
+    run(async {
+        let (dir, state, value) = settings_fixture();
+        let records = server_records(&state).unwrap();
+        let marker = crate::processes::spawn_reservation::reserve(&records, &value.id).unwrap();
+        let mut child = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 60"])
+            .creation_flags(0x08000000).kill_on_drop(true).spawn().unwrap();
+        let record = ServerRecord {
+            server_id: value.id.clone(), directory: Some(dir.canonicalize().unwrap()),
+            pid: child.id().unwrap(), created: child_created(&child).unwrap(),
+            bind_address: "127.0.0.1".parse().unwrap(), port: 25570,
+        };
+        let path = records.join(format!("{}.json", value.id));
+        fs::write(&path, b"{").unwrap();
+        assert!(check_previous_server(&state, &value.id).is_err());
+        assert!(marker.exists());
+        let mut incomplete = serde_json::to_value(&record).unwrap();
+        for directory in [serde_json::Value::Null, serde_json::json!(dir.join("Aurora"))] {
+            incomplete["directory"] = directory;
+            fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+            assert_eq!(check_previous_server(&state, &value.id).unwrap_err(), PROCESS_UNVERIFIED);
+            assert!(marker.exists());
+        }
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let registry = ServerRegistry::default();
+        let info = server_info(&state, &registry, value.clone()).unwrap();
+        assert_eq!(info.pid, Some(record.pid));
+        assert!(!marker.exists());
+        stop_managed_server_for_state(None, &state, &registry, &value.id, true, None).await.unwrap();
+        child.wait().await.unwrap();
+        assert!(!path.exists());
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[test]
+fn aurora_review_console_failure_survives_exit_and_ring_overflow() {
+    let (dir, state, value) = settings_fixture();
+    let registry = ServerRegistry::default();
+    let path = dir.join("launcher-console.jsonl");
+    fs::create_dir(&path).unwrap();
+    let warning = || serde_json::to_value(server_info(&state, &registry, value.clone()).unwrap()).unwrap()["consoleSaveFailed"].clone();
+    registry.log(&value.id, &dir, "launcher", "Aurora exited", &None);
+    assert_eq!(warning(), true);
+    for _ in 0..501 {
+        registry.log(&value.id, &dir, "stdout", "Aurora", &None);
+    }
+    assert_eq!(warning(), true);
+    fs::remove_dir(&path).unwrap();
+    registry.log(&value.id, &dir, "stdout", "saved", &None);
+    assert_eq!(warning(), false);
+    let root = state.data_dir.clone();
+    drop(state);
+    fs::remove_dir_all(root).unwrap();
 }

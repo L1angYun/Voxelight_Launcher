@@ -13,6 +13,9 @@ use serde::Serialize;
 use std::{io::{self, Read, Seek, Write}, path::{Path, PathBuf}, sync::Arc, time::{Instant, SystemTime}};
 use tauri::{AppHandle, Emitter, State};
 
+#[cfg(windows)]
+pub(crate) mod spawn_reservation;
+
 pub(crate) fn restrict_java_environment(command: &mut tokio::process::Command) {
     for (name, value) in std::env::vars_os() {
         if private_java_variable(&name.to_string_lossy(), &value.to_string_lossy()) {
@@ -108,7 +111,13 @@ fn save_game(
     };
     let target = record_path(data, &game.game_id)?;
     std::fs::create_dir_all(data.join("running-games")).map_err(|e| e.to_string())?;
-    write_game_record(&target, &record).map_err(|e| e.to_string())
+    let temp = target.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    write_game_record(&temp, &record).map_err(|e| e.to_string())?;
+    if let Err(error) = crate::storage::retry_transient_io(|| crate::storage::publish_archive_file(&temp, &target)) {
+        let _ = std::fs::remove_file(temp);
+        return Err(error.to_string());
+    }
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -123,10 +132,12 @@ fn write_game_record(target: &Path, record: &GameRecord) -> io::Result<()> {
     Ok(())
 }
 
-fn save_launch_history(state: &LauncherState, game: &RunningGame, files: LaunchFiles) -> Result<(), String> {
+fn save_launch_history(
+    state: &LauncherState, admission: &crate::state::FileWrite, game: &RunningGame, files: LaunchFiles,
+) -> Result<(), String> {
     let directory = crate::storage::display_profile_path(Path::new(&game.game_directory));
     let started = game.started_at.parse::<chrono::DateTime<chrono::Utc>>().map_err(|e| e.to_string())?;
-    state.update(|data| {
+    state.update_admitted(admission, |data| {
         let id = game.instance_id.as_deref();
         // The launch path may resolve a junction in the configured directory.
         let configured = data.instances.iter().find(|row| Some(row.id.as_str()) == id)
@@ -140,8 +151,8 @@ fn save_launch_history(state: &LauncherState, game: &RunningGame, files: LaunchF
             }
             if let Some(end) = data.shared_session_ends.get(&row.id) {
                 ends.insert(row.id.clone(), *end);
-            } else if crate::models::same_game_folder_path(&row.game_directory, &directory)
-                || configured.is_some_and(|path| crate::models::same_game_folder_path(&row.game_directory, path))
+            } else if crate::models::same_game_folder_path(session_directory(data, row), &directory)
+                || configured.is_some_and(|path| crate::models::same_game_folder_path(session_directory(data, row), path))
             {
                 let end = next_shared_launch(data, Some(row))
                     .map(chrono::DateTime::<chrono::Utc>::from)
@@ -155,7 +166,7 @@ fn save_launch_history(state: &LauncherState, game: &RunningGame, files: LaunchF
         data.shared_session_ends = ends;
         data.session_files.retain(|id, _| data.instances.iter().any(|row| &row.id == id));
         if let Some(instance) = data.instances.iter_mut().find(|i| Some(i.id.as_str()) == id) {
-            data.session_files.insert(instance.id.clone(), SessionFiles { before: Some(files), after: None });
+            data.session_files.insert(instance.id.clone(), SessionFiles { directory: Some(directory), before: Some(files), after: None });
             instance.last_played = Some(game.started_at.clone());
             instance.last_patched_lwjgl.clone_from(&game.patched_lwjgl);
         }
@@ -167,6 +178,7 @@ fn save_launch_history(state: &LauncherState, game: &RunningGame, files: LaunchF
 pub(crate) async fn record_game(
     app: Option<&AppHandle>,
     state: &LauncherState,
+    admission: &crate::state::FileWrite,
     game_id: &str,
     child: tokio::process::Child,
     pid: u32,
@@ -185,12 +197,19 @@ pub(crate) async fn record_game(
     if let Err(error) = save_game(&state.data_dir, &game, &child, instance.map_or(version, |i| i.name.as_str())) {
         // The launch operation still owns the directory until this process is gone.
         crate::game_process::GameProcess::abort_launch(child).await;
+        if let Ok(path) = record_path(&state.data_dir, game_id) {
+            spawn_reservation::clear(&path.with_extension("pending"));
+        }
         return Err(format!("{}{error}", crate::errors::GAME_RECORD_FAILED_PREFIX));
+    }
+    #[cfg(windows)]
+    if let Ok(path) = record_path(&state.data_dir, game_id) {
+        spawn_reservation::clear(&path.with_extension("pending"));
     }
     if let Some(build) = &game.patched_lwjgl {
         crate::launcher_log::log_optional(app, state, Some(game_id), "info", build.disclosure());
     }
-    if let Err(error) = save_launch_history(state, &game, files) {
+    if let Err(error) = save_launch_history(state, admission, &game, files) {
         crate::launcher_log::log_optional(app, state, Some(game_id), "warn", format!("游戏已启动，但最近游玩时间保存失败：{error}"));
     }
     Ok((game, child))
@@ -259,13 +278,20 @@ fn checkpoint_games_with(
     mut save: impl FnMut(&Path, &RunningGame, u64) -> Result<(), String>,
 ) -> bool {
     let mut complete = true;
-    // An exit can be waiting on this lock while an earlier record is written.
-    // Sample once before locking so that wait never counts as time in game.
+    // Sample once. Slow storage for one game must not block controls for another.
     let at = Instant::now();
-    // Serialize with unregister so an older checkpoint cannot replace the final one.
-    let games = state.games.games.lock().unwrap_or_else(|e| e.into_inner());
-    for game in games.values() {
-        if let Err(error) = save(&state.data_dir, &game.info, game.elapsed_seconds_at(at)) {
+    let snapshot: Vec<_> = state.games.games.lock().unwrap_or_else(|e| e.into_inner())
+        .values().map(|game| (game.info.clone(), game.elapsed_seconds_at(at), game.checkpoint.clone()))
+        .collect();
+    for (info, seconds, gate) in snapshot {
+        let _guard = gate.lock().unwrap_or_else(|e| e.into_inner());
+        // Finalization may have retired this record while we waited.
+        if !state.games.games.lock().unwrap_or_else(|e| e.into_inner())
+            .get(&info.game_id).is_some_and(|game| Arc::ptr_eq(&game.checkpoint, &gate))
+        {
+            continue;
+        }
+        if let Err(error) = save(&state.data_dir, &info, seconds) {
             complete = false;
             eprintln!("[voxelight/game] cannot save play time checkpoint: {error}");
         }
@@ -325,6 +351,12 @@ fn recover_each_record(
             continue;
         };
         let path = entry.path();
+        if path.extension().is_some_and(|ext| ext == "pending")
+            && path.file_stem().and_then(|s| s.to_str()).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+        {
+            settled &= !spawn_reservation::pending(&path);
+            continue;
+        }
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
@@ -531,6 +563,16 @@ fn credit_playtime(state: &LauncherState, game: &RunningGame, seconds: u64) -> R
     }
     state.update(|data| {
         let Some(instance) = data.instances.iter_mut().find(|i| &i.id == id) else { return Ok(()) };
+        // Folder-based IDs can be reused. A launch predating this instance
+        // belongs to a previous occupant, including records from older builds.
+        if let (Ok(created), Ok(started)) = (
+            chrono::DateTime::parse_from_rfc3339(&instance.created_at),
+            chrono::DateTime::parse_from_rfc3339(&game.started_at),
+        ) {
+            if created > started {
+                return Ok(());
+            }
+        }
         // Commit the receipt with the totals. Cleanup can fail or be interrupted.
         #[cfg(windows)]
         let previous = {
@@ -558,19 +600,29 @@ fn unregister(
     game_id: &str,
     publish: impl FnOnce(Vec<RunningGame>),
 ) -> Result<bool, String> {
-    let removed = state.games.change(|games| {
-        let game = games.remove(game_id)?;
-        let seconds = game.elapsed_seconds_at(Instant::now());
-        #[cfg(windows)]
-        if let Err(error) = checkpoint_game(&state.data_dir, &game.info, seconds) {
-            // Still under the registry lock, so close sees the game or its pending record.
-            state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner())
-                .insert(game_id.to_owned(), (game.info.clone(), seconds));
-            eprintln!("[voxelight/game] cannot save final play time checkpoint: {error}");
-        }
-        Some((game.info, seconds))
-    }, publish);
-    let Some((game, seconds)) = removed else { return Ok(false) };
+    #[cfg(windows)]
+    let gate = {
+        let games = state.games.games.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(game) = games.get(game_id) else { return Ok(false) };
+        game.checkpoint.clone()
+    };
+    #[cfg(windows)]
+    let _guard = gate.lock().unwrap_or_else(|e| e.into_inner());
+    let (game, seconds) = {
+        let games = state.games.games.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(game) = games.get(game_id) else { return Ok(false) };
+        (game.info.clone(), game.elapsed_seconds_at(Instant::now()))
+    };
+    #[cfg(windows)]
+    if let Err(error) = checkpoint_game(&state.data_dir, &game, seconds) {
+        // Queue before removal so close always sees the game or its final record.
+        state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner())
+            .insert(game_id.to_owned(), (game.clone(), seconds));
+        eprintln!("[voxelight/game] cannot save final play time checkpoint: {error}");
+    }
+    if state.games.change(|games| games.remove(game_id), publish).is_none() {
+        return Ok(false);
+    }
     let credited = credit_playtime(state, &game, seconds);
     #[cfg(windows)]
     {
@@ -953,6 +1005,18 @@ fn launch_time(instance: &Instance) -> Option<SystemTime> {
     chrono::DateTime::parse_from_rfc3339(instance.last_played.as_deref()?).ok().map(SystemTime::from)
 }
 
+fn session_directory<'a>(data: &'a crate::models::Persisted, row: &'a Instance) -> &'a str {
+    data.session_files.get(&row.id).and_then(|files| files.directory.as_deref())
+        .unwrap_or(&row.game_directory)
+}
+
+// The stored path is only an identity check. Never open files through it.
+fn matches_session(root: &Path, files: Option<&SessionFiles>) -> bool {
+    files.and_then(|files| files.directory.as_deref()).is_none_or(|saved| {
+        crate::models::same_game_folder_path(saved, &crate::storage::display_profile_path(root))
+    })
+}
+
 // A shared directory can hold crash reports from several instances. Do not
 // assign another instance's report to a launch using a different library.
 fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instance>) -> Option<SystemTime> {
@@ -963,7 +1027,7 @@ fn next_shared_launch(data: &crate::models::Persisted, selected: Option<&Instanc
     }
     // Profiles written before session cutoffs were saved only have lastPlayed.
     data.instances.iter()
-        .filter(|row| crate::models::same_game_folder_path(&row.game_directory, &selected.game_directory))
+        .filter(|row| crate::models::same_game_folder_path(session_directory(data, row), session_directory(data, selected)))
         .filter_map(launch_time)
         .filter(|time| *time > start)
         .min()
@@ -1018,8 +1082,9 @@ pub(crate) fn diagnose_instance_inner(
     // dedicated directory, not the global isolation flag, is read.
     let instance = crate::instance_paths::target_instance(&data, &version_id, instance_id.as_deref())?;
     let root = crate::instance_paths::game_directory(&data.config, &version_id, instance)?;
-    let crashes = safe_join(&root, "crash-reports")?;
-    let latest = safe_join(&root, "logs/latest.log").ok().and_then(|path| {
+    let files = instance.and_then(|row| data.session_files.get(&row.id));
+    let same = matches_session(&root, files);
+    let latest = same.then(|| safe_join(&root, "logs/latest.log").ok()).flatten().and_then(|path| {
         let metadata = path.metadata().ok()?;
         metadata.is_file().then_some((metadata.modified().ok()?, path))
     });
@@ -1027,11 +1092,11 @@ pub(crate) fn diagnose_instance_inner(
     let session_start = instance.and_then(launch_time);
     // The fallback cutoff already includes the allowance for coarse timestamps.
     let fallback_start = latest.as_ref().and_then(|(time, _)| time.checked_sub(ROUNDING));
-    let files = instance.and_then(|row| data.session_files.get(&row.id));
     let latest = latest.filter(|(time, path)| current_file(path, *time, true, session_start, session_end, files))
         .map(|(_, path)| path);
     let mut candidates = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(crashes) {
+    let crashes = same.then(|| safe_join(&root, "crash-reports")).transpose()?;
+    if let Some(entries) = crashes.and_then(|path| std::fs::read_dir(path).ok()) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().is_some_and(|e| e == "txt")
@@ -1063,7 +1128,7 @@ pub(crate) fn diagnose_instance_inner(
     };
     let (report, report_cut) = crash.as_deref().map(read).transpose()?.unwrap_or_default();
     let (log, log_cut) = latest.as_deref().map(read).transpose()?.unwrap_or_default();
-    let native = native_report(&root, session_start, session_end, files);
+    let native = same.then(|| native_report(&root, session_start, session_end, files)).flatten();
     let output = instance.and_then(|row| crate::java_output::read(&state.data_dir, &row.id, row.last_played.as_deref()?));
     let (native_text, output_text) = (native.as_ref().map_or("", |(_, text)| text), output.as_ref().map_or("", |(_, text)| text));
     let normal = |text: &str| crate::redaction::redact(&text.replace("\r\n", "\n"));
@@ -1305,7 +1370,11 @@ pub(crate) fn read_game_log_inner(
     let patched = instance.and_then(|row| row.last_patched_lwjgl.as_ref());
     let start = instance.and_then(launch_time);
     let files = instance.and_then(|row| data.session_files.get(&row.id));
-    let mut log = read_game_log_file(&root, start, next_shared_launch(&data, instance), files)?;
+    let mut log = if matches_session(&root, files) {
+        read_game_log_file(&root, start, next_shared_launch(&data, instance), files)?
+    } else {
+        GameLog::default()
+    };
     // latest.log belongs to Minecraft. Keep the header in the launcher's
     // view and copied log, including when Minecraft never opened that file.
     if let Some(build) = patched {

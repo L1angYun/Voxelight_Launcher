@@ -251,6 +251,7 @@ pub fn run() {
                 }
             };
             java_runtimes::recover_runtime_replacements(&state.data_dir);
+            java_output::clear_abandoned_parts(&state.data_dir);
             // Upgrade offline before the first settings draft takes a revision.
             // Recovery remains available from Lumen even if storage is busy.
             let _ = assistant::profiles::list(&state);
@@ -276,6 +277,7 @@ pub fn run() {
                     sessions.expire(std::time::Instant::now());
                     let Some(state) = launcher.upgrade() else { break };
                     state.request_ledger.expire();
+                    state.control.expire_launch_reservations(std::time::Instant::now());
                 }
             });
             state.control.bind_events(app.handle().clone());
