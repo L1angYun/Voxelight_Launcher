@@ -2082,3 +2082,43 @@ fn aurora_review_retry_stop_only_before_delivery() {
         }
     });
 }
+
+#[cfg(windows)]
+#[test]
+fn aurora_review_registered_server_with_pending_marker_is_recoverable() {
+    run(async {
+        let (dir, state, value) = settings_fixture();
+        let records = server_records(&state).unwrap();
+        let marker = crate::processes::spawn_reservation::reserve(&records, &value.id).unwrap();
+        let mut child = Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 60"])
+            .creation_flags(0x08000000).kill_on_drop(true).spawn().unwrap();
+        let record = ServerRecord {
+            server_id: value.id.clone(), directory: Some(dir.canonicalize().unwrap()),
+            pid: child.id().unwrap(), created: child_created(&child).unwrap(),
+            bind_address: "127.0.0.1".parse().unwrap(), port: 25570,
+        };
+        let path = records.join(format!("{}.json", value.id));
+        fs::write(&path, b"{").unwrap();
+        assert!(check_previous_server(&state, &value.id).is_err());
+        assert!(marker.exists());
+        let mut incomplete = serde_json::to_value(&record).unwrap();
+        for directory in [serde_json::Value::Null, serde_json::json!(dir.join("Aurora"))] {
+            incomplete["directory"] = directory;
+            fs::write(&path, serde_json::to_vec(&incomplete).unwrap()).unwrap();
+            assert_eq!(check_previous_server(&state, &value.id).unwrap_err(), PROCESS_UNVERIFIED);
+            assert!(marker.exists());
+        }
+        fs::write(&path, serde_json::to_vec(&record).unwrap()).unwrap();
+        let registry = ServerRegistry::default();
+        let info = server_info(&state, &registry, value.clone()).unwrap();
+        assert_eq!(info.pid, Some(record.pid));
+        assert!(!marker.exists());
+        stop_managed_server_for_state(None, &state, &registry, &value.id, true, None).await.unwrap();
+        child.wait().await.unwrap();
+        assert!(!path.exists());
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    });
+}

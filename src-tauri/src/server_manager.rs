@@ -160,12 +160,13 @@ fn server_records(state: &LauncherState) -> Result<PathBuf, String> {
 fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<ServerRecord>, String> {
     let path = safe_join(&server_records(state)?, &format!("{id}.json"))?;
     #[cfg(windows)]
-    if crate::processes::spawn_reservation::pending(&path.with_extension("pending")) {
-        return Err(PROCESS_UNVERIFIED.into());
-    }
+    let pending = crate::processes::spawn_reservation::pending(&path.with_extension("pending"));
+    #[cfg(not(windows))]
+    let pending = false;
     let mut data = Vec::new();
     match fs::File::open(&path) {
         Ok(file) => file.take(4097).read_to_end(&mut data).map_err(|_| "无法读取服务端配置")?,
+        Err(_) if pending => return Err(PROCESS_UNVERIFIED.into()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(_) => return Err("无法读取服务端配置".into()),
     };
@@ -186,16 +187,26 @@ fn live_record(state: &LauncherState, id: &str, cleanup: bool) -> Result<Option<
                 #[cfg(not(windows))]
                 let matches = *saved == dir;
                 if !matches {
-                    return Ok(None);
+                    return if pending { Err(PROCESS_UNVERIFIED.into()) } else { Ok(None) };
                 }
             }
             match liveness {
-                Liveness::Alive => return Ok(Some(record)),
+                Liveness::Alive => {
+                    // A crash may leave both files. Only a verified directory
+                    // and live process can complete the reservation.
+                    if pending {
+                        if record.directory.is_none() { return Err(PROCESS_UNVERIFIED.into()); }
+                        #[cfg(windows)]
+                        crate::processes::spawn_reservation::clear(&path.with_extension("pending"));
+                    }
+                    return Ok(Some(record));
+                }
                 Liveness::Unknown => return Err(PROCESS_UNVERIFIED.into()),
                 Liveness::Stale => {}
             }
         }
     }
+    if pending { return Err(PROCESS_UNVERIFIED.into()); }
     if cleanup {
         fs::remove_file(path).map_err(|_| "无法替换服务端配置")?;
     }
