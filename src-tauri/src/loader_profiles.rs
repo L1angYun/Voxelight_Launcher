@@ -264,6 +264,17 @@ pub(crate) fn write_profile(state: &LauncherState, root: &Path, profile: &Value)
                 return Ok(id.into());
             }
             repaired = Some(existing);
+        } else {
+            // Reuse and compatible artifact repairs preserve the parent.
+            // An incompatible replacement could strand a parked descendant.
+            let pending = crate::instance_guards::pending_version_profiles(state, &state.snapshot()?, root)?;
+            if !pending.is_empty() {
+                let parked: Vec<_> = pending.iter().map(|(name, _)| name.clone()).collect();
+                let affected = crate::instance_records::version_dependants_including(root, id, pending)?;
+                if affected.iter().any(|name| parked.contains(name)) {
+                    return Err(crate::errors::RESTORE_PENDING.into());
+                }
+            }
         }
         crate::instance_profiles::keep_profile_backup(
             &state.data_dir,

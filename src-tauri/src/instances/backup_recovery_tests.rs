@@ -6016,3 +6016,34 @@ fn aurora_review5_scan_during_failed_loader_commit_preserves_vanilla() {
     sync_version_instances(&state).unwrap();
     assert_eq!(current(&state, &pack.id).loader, "vanilla");
 }
+
+#[test]
+fn aurora_review6_installer_preserves_a_parked_childs_loader_parent() {
+    let (_holder, state, pack) = named_pack_fixture();
+    let root = PathBuf::from(&pack.game_folder);
+    let profile = |build: &str| json!({
+        "id":"AuroraParent", "inheritsFrom":"1.21.1", "mainClass":"loader.Main",
+        "launcherMetadata":{"loader":"fabric","loaderVersion":build},
+        "libraries":[{"name":format!("net.fabricmc:fabric-loader:{build}")}]
+    });
+    let parent = write_version(&root, &profile("0.15.11")).join("AuroraParent.json");
+    let original = fs::read(&parent).unwrap();
+    write_version(&root, &json!({"id":"AuroraMiddle", "inheritsFrom":"AuroraParent"}));
+    write_version(&root, &json!({"id":"Pack", "inheritsFrom":"AuroraMiddle"}));
+    let live = Path::new(&pack.game_directory);
+    for file in ["mods/a.jar", "config/old.txt"] {
+        fs::create_dir_all(live.join(file).parent().unwrap()).unwrap();
+        fs::write(live.join(file), b"old").unwrap();
+    }
+    blocking(&runtime(), move || {
+        let (stage, _) = c10_prepare_intent(&state, &pack);
+        fs::rename(&pack.game_directory, &stage.paths.previous).unwrap();
+        drop(stage);
+        let install = |build| crate::loader_profiles::write_profile(&state, &root, &profile(build));
+        install("0.15.11").unwrap();
+        assert_eq!(install("0.16.9").unwrap_err(), crate::errors::RESTORE_PENDING);
+        assert_eq!(fs::read(&parent).unwrap(), original);
+        recover_restore_inner(&state, &pack.id).unwrap();
+        install("0.16.9").unwrap();
+    });
+}
