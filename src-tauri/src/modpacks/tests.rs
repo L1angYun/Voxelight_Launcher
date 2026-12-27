@@ -4094,3 +4094,30 @@ fn aurora_final_pack_inventory_stops_on_the_first_cancelled_chunk() {
     assert_eq!(result.err().as_deref(), Some(crate::downloads::CANCELLED));
     assert!(!game.join("versions/Aurora").exists());
 }
+
+#[test]
+fn aurora_late_icon_skips_a_pending_restore() {
+    let holder = crate::staging::StagingDirectory::create(test_root()).unwrap();
+    let state = import_fixture(holder.path());
+    let config = state.snapshot().unwrap().config;
+    let dir = holder.path().join("game/versions/Aurora");
+    fs::create_dir_all(&dir).unwrap();
+    let instance = crate::instance_scan::build_version_instance(
+        "Aurora", "Aurora", &dir, &config.game_directory, "fabric", "0.16.9",
+    ).unwrap();
+    fs::write(dir.join(crate::pack_lock::LOCK), b"Aurora").unwrap();
+    let mut result = PackImportResult {
+        icon_url: None,
+        lock_sha256: Some(crate::storage::sha256_bytes(b"Aurora")),
+        instance: crate::instance_scan::register_version_instance(&state, instance).unwrap(),
+        downloaded: 0, skipped_optional: 0, warnings: Vec::new(),
+    };
+    let recovery = state.data_dir.join("instance-backups").join(&result.instance.id);
+    fs::create_dir_all(&recovery).unwrap();
+    fs::write(recovery.join("restore-in-progress.json"), b"unfinished").unwrap();
+    let server = RangeServer::new(vec![Scripted::ok(PACK_ICON_PNG, "fixture")]);
+    let request = client(&state, true).unwrap().get(local(&server));
+    block_on(keep_project_icon(&state, &mut result, Some(request)));
+    assert!(state.snapshot().unwrap().instances[0].icon_path.is_none());
+    assert!(!dir.join("icon.png").exists());
+}

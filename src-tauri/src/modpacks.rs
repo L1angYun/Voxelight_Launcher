@@ -115,6 +115,9 @@ async fn keep_project_icon(
     {
         return;
     }
+    if crate::instance_guards::stopped_game_root(state, directory, Some(&current.id)).is_err() {
+        return;
+    }
     let Some(expected) = result.lock_sha256.as_deref() else { return };
     if crate::pack_lock::installed_lock_matches(directory, expected) != Some(true) {
         return;
