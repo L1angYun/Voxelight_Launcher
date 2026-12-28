@@ -2463,6 +2463,62 @@ fn a_failed_process_registry_cannot_accidentally_allow_file_operations() {
 
 #[cfg(windows)]
 #[test]
+fn recovered_game_retires_only_its_own_interrupted_spawn() {
+    use std::fs;
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let fixture = crate::state::SameRootFixture::new();
+        let state = &fixture.state;
+        let id = uuid::Uuid::new_v4().to_string();
+        let root = state.data_dir.join("running-games");
+        let marker = spawn_reservation::reserve(&root, &id).unwrap();
+        let mut child = spawn_stop_fixture(&fixture.game);
+        let game = RunningGame::new(
+            &id, child.id().unwrap(), "1.21.1", Some(fixture.instance.id.clone()), &fixture.game, fixture.root(),
+        );
+        save_game(&state.data_dir, &game, &child, "Pack").unwrap();
+        // The original launcher is gone, but the recovered game still has its parent PID.
+        let owner = crate::process_identity::current().unwrap();
+        let stale = crate::process_identity::Identity { created: owner.created + 1, ..owner };
+        fs::write(&marker, serde_json::to_vec(&stale).unwrap()).unwrap();
+        let other = fixture.game.with_file_name("Other");
+        fs::create_dir(&other).unwrap();
+        let mut wait = None;
+        assert!(recover_records(state, |_| {}, |game_id, pid, actor| {
+            assert_eq!((game_id.as_str(), pid), (id.as_str(), game.pid));
+            wait = Some(tokio::spawn(actor.wait()));
+        }));
+        assert!(!marker.exists());
+        assert!(state.games.require_directory_stopped(&other, Some("other"), true).is_ok());
+        assert!(state.games.require_directory_stopped(&fixture.game, None, true).is_err());
+        assert!(state.games.require_instance_stopped(&fixture.instance.id).is_err());
+
+        // A different launch without a verified record still needs the global guard.
+        let starting = spawn_reservation::reserve(&root, &uuid::Uuid::new_v4().to_string()).unwrap();
+        assert!(!recover_records(state, |_| {}, |_, _, _| panic!("game restored twice")));
+        assert!(starting.exists());
+        assert_eq!(state.games.require_directory_stopped(&other, None, true).unwrap_err(), crate::errors::GAME_RECOVERY_PENDING);
+        spawn_reservation::clear(&starting);
+        assert!(recover_records(state, |_| {}, |_, _, _| panic!("game restored twice")));
+        fs::write(fixture.game.join("exit"), b"exit").unwrap();
+        assert!(child.wait().await.unwrap().success());
+        wait.unwrap().await.unwrap();
+        assert!(unregister(state, &id, |_| {}).unwrap());
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn interrupted_spawn_is_not_retired_by_a_record_with_a_reused_pid() {
+    let (fixture, game, path) = ended_session();
+    let state = &fixture.state;
+    let marker = spawn_reservation::reserve(path.parent().unwrap(), &game.game_id).unwrap();
+    assert!(!recover_records(state, |_| {}, |_, _, _| panic!("unverified game restored")));
+    assert!(marker.exists());
+    assert_eq!(state.games.require_instance_stopped("other").unwrap_err(), crate::errors::GAME_RECOVERY_PENDING);
+}
+
+#[cfg(windows)]
+#[test]
 fn aurora_interrupted_spawn_keeps_game_operations_closed() {
     let fixture = GameLogFixture::new(None);
     let state = &fixture.state;
