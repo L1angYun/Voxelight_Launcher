@@ -6053,6 +6053,53 @@ fn aurora_review4_recorded_build_does_not_supply_an_inherited_library() {
 }
 
 #[test]
+fn refresh_finishes_an_interrupted_loader_switch_after_reconnect() {
+    let (holder, state, pack) = named_pack_fixture();
+    let root = Path::new(&pack.game_folder);
+    write_version(root, &json!({"id":"1.21.1","mainClass":"net.minecraft.client.main.Main","libraries":[]}));
+    let parents = crate::loader_parents::LoaderParents::before_active_install(&state);
+    write_version(root, &json!({"id":"AuroraFabric","inheritsFrom":"1.21.1","mainClass":"loader.Main",
+        "libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}));
+    let interrupted = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let _operation = state.operation.try_lock().unwrap();
+        apply_instance_loader_update_using(
+            &state, &pack.id, "AuroraFabric", "fabric", "0.16.9", &parents,
+            || panic!("exit after profile publication"),
+        )
+    }));
+    assert!(interrupted.is_err());
+    let profile = root.join("versions/Pack/Pack.json");
+    let replacement = fs::read(&profile).unwrap();
+    let data_dir = state.data_dir.clone();
+    drop(state);
+
+    // The profile is still on the absent drive when startup tries recovery.
+    let offline = holder.path().join("offline");
+    fs::rename(root, &offline).unwrap();
+    let saved = data_dir.join("state.json");
+    let mut data: Persisted = serde_json::from_slice(&fs::read(&saved).unwrap()).unwrap();
+    assert!(!recover_loader_switches(&mut data));
+    let state = LauncherState::test_fixture(data_dir, data, crate::storage::test_client());
+    sync_version_instances(&state).unwrap();
+    assert!(state.snapshot().unwrap().pending_loader_switches.contains_key(&pack.id));
+    assert_eq!(current(&state, &pack.id).loader, "vanilla");
+
+    fs::rename(&offline, root).unwrap();
+    sync_version_instances(&state).unwrap();
+    let updated = current(&state, &pack.id);
+    assert_eq!((updated.loader.as_str(), updated.loader_version.as_str()), ("fabric", "0.16.9"));
+    assert_eq!(updated.derived_from.as_deref(), Some("AuroraFabric"));
+    let bytes = fs::read(&saved).unwrap();
+    let data: Persisted = serde_json::from_slice(&bytes).unwrap();
+    assert!(data.pending_loader_switches.is_empty());
+    assert!(profile_is_owned(&data, &profile));
+    assert!(data.instances.iter().any(|item| item.version_id == "AuroraFabric" && item.hidden));
+    sync_version_instances(&state).unwrap();
+    assert_eq!(fs::read(&saved).unwrap(), bytes);
+    assert_eq!(fs::read(profile).unwrap(), replacement);
+}
+
+#[test]
 fn aurora_review5_scan_during_failed_loader_commit_preserves_vanilla() {
     let (_holder, state, pack) = named_pack_fixture();
     let root = Path::new(&pack.game_folder);
@@ -6061,19 +6108,24 @@ fn aurora_review5_scan_during_failed_loader_commit_preserves_vanilla() {
         "libraries":[{"name":"net.fabricmc:fabric-loader:0.16.9"}]}));
     let path = root.join("versions/Pack/Pack.json");
     let original = fs::read(&path).unwrap();
+    // All loader switch entry points hold this lock through commit or rollback.
+    let operation = state.operation.try_lock().unwrap();
     let result = apply_instance_loader_update_using(
         &state, &pack.id, "AuroraFabric", "fabric", "0.16.9",
         &crate::loader_parents::LoaderParents::default(), || {
             assert!(state.snapshot().unwrap().pending_loader_switches.contains_key(&pack.id));
             sync_version_instances(&state).unwrap();
+            assert!(state.snapshot().unwrap().pending_loader_switches.contains_key(&pack.id));
+            assert_eq!(current(&state, &pack.id).loader, "vanilla");
             state.set_closing(true);
         },
     );
     assert_eq!(result.unwrap_err(), "Launcher is closing");
     state.set_closing(false);
     assert_eq!(fs::read(path).unwrap(), original);
-    state.update(|data| { recover_loader_switches(data); Ok(()) }).unwrap();
+    drop(operation);
     sync_version_instances(&state).unwrap();
+    assert!(state.snapshot().unwrap().pending_loader_switches.is_empty());
     assert_eq!(current(&state, &pack.id).loader, "vanilla");
 }
 
