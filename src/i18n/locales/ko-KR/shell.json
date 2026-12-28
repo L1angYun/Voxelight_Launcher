@@ -411,6 +411,7 @@
     "renderer.unavailable": "3D 미리보기를 사용할 수 없습니다. 그래픽 드라이버와 하드웨어 가속을 확인하세요.",
     "skin.loadFailed": "스킨을 불러오지 못했습니다. 다시 시도하세요.",
     "cape.loadFailed": "망토를 불러오지 못했습니다. 다시 시도하세요.",
+    "resource.importInterrupted": "로컬 파일 가져오기가 완료되지 않았습니다. 인스턴스 폴더를 확인한 후 런처를 다시 시작하거나 파일을 다시 가져오세요.",
     "resource.recoveryRequired": "리소스 변경이 중단되었습니다. 계속하기 전에 업데이트 기록에서 복구하세요.",
     "resource.historyUnreadable": "{{path}}의 업데이트 기록을 읽을 수 없어 변경이 차단되었습니다. 폴더를 확인하고 다시 시도하세요.",
     "resource.planChanged": "업데이트 준비 중 설치된 파일이 변경되었습니다. 업데이트를 다시 확인하세요.",

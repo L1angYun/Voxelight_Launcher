@@ -1352,6 +1352,7 @@ fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
 }
 
 pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
+    crate::local_import::require_idle(game)?;
     crate::resource_history::batch::require_idle(game)?;
     legacy_launch_ready(game)
 }
@@ -1384,6 +1385,7 @@ pub(crate) fn legacy_launch_ready(game: &Path) -> Result<(), String> {
 
 pub(crate) fn require_no_pending(directory: &Path) -> Result<(), String> {
     let game = directory.parent().ok_or("资源目录无效")?;
+    crate::local_import::require_idle(game)?;
     crate::resource_history::batch::require_idle(game)?;
     crate::resource_deletion::require_no_deletions(game)?;
     if read_history(directory, true)?.iter().any(|entry| entry.can_recover) {

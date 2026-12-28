@@ -413,6 +413,7 @@
     "renderer.unavailable": "La vista previa 3D no está disponible. Comprueba el controlador gráfico y la aceleración por hardware.",
     "skin.loadFailed": "No se pudo cargar la skin. Inténtalo de nuevo.",
     "cape.loadFailed": "No se pudo cargar la capa. Inténtalo de nuevo.",
+    "resource.importInterrupted": "Una importación local quedó incompleta. Revisa la carpeta de la instancia y reinicia el iniciador o vuelve a importar los archivos.",
     "resource.recoveryRequired": "Se interrumpió una operación con los recursos. Abre el historial de actualizaciones para recuperarla antes de continuar.",
     "resource.historyUnreadable": "No se permiten cambios porque no se pudo leer el registro de actualización en {{path}}. Revisa la carpeta y vuelve a intentarlo.",
     "resource.planChanged": "El archivo instalado cambió mientras se preparaba la actualización. Vuelve a buscar actualizaciones.",

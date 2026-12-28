@@ -1214,10 +1214,13 @@ fn aurora_import_keeps_a_replacement_during_rollback_retry() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
     let fixture = crate::state::SameRootFixture::new();
+    let world = fixture.game.join("saves/Survival");
+    fs::create_dir_all(world.join("datapacks")).unwrap();
+    fs::write(world.join("level.dat"), b"world").unwrap();
     let plan = ["Aurora.zip", "Night.zip"].map(|name| {
         let source = fixture.root().join(name);
         fs::write(&source, b"pack").unwrap();
-        LocalImport { source, destination: fixture.game.join(name), name: name.into(), size: 4 }
+        LocalImport { source, destination: world.join("datapacks").join(name), name: name.into(), size: 4 }
     });
     fs::write(&plan[1].destination, b"collision").unwrap();
     crate::local_import::PUBLISHED.set(Some(Box::new(|path| {
@@ -1240,10 +1243,13 @@ fn aurora_import_reports_unverifiable_files_left_after_a_conflict() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let _entered = runtime.enter();
     let fixture = crate::state::SameRootFixture::new();
+    let world = fixture.game.join("saves/Survival");
+    fs::create_dir_all(world.join("datapacks")).unwrap();
+    fs::write(world.join("level.dat"), b"world").unwrap();
     let plan = ["Aurora.zip", "Night.zip"].map(|name| {
         let source = fixture.root().join(name);
         fs::write(&source, b"pack").unwrap();
-        LocalImport { source, destination: fixture.game.join(name), name: name.into(), size: 4 }
+        LocalImport { source, destination: world.join("datapacks").join(name), name: name.into(), size: 4 }
     });
     let result = import_verified_files(&fixture.state, &plan, "datapack", |_| DATAPACK_EXISTS.into(), |item, temp| {
         if item.name == "Aurora.zip" {
@@ -1302,7 +1308,8 @@ fn local_import_cleans_temps_on_last_check_and_never_overwrites_a_racing_file() 
     let fixture = crate::state::SameRootFixture::new();
     let state = &fixture.state;
     let source = fixture.root().join("source.jar");
-    let target = fixture.game.join("target.jar");
+    let mods = fixture.game.join("mods");
+    let target = mods.join("target.jar");
     write_zip_file(&source, &[("example", b"data")]);
     let import = |destination: &Path, inspect: &dyn Fn(&Path)| {
         let plan = [LocalImport {
@@ -1324,17 +1331,17 @@ fn local_import_cleans_temps_on_last_check_and_never_overwrites_a_racing_file() 
     });
     assert_eq!(cancelled.unwrap_err(), crate::downloads::CANCELLED);
     state.control.finish(&id, Some(crate::downloads::CANCELLED));
-    assert_eq!(crate::parts::file_count(&fixture.game), 0);
+    assert_eq!(crate::parts::file_count(&mods), 0);
 
     let conflict = import(&target, &|_| {
         fs::write(&target, b"existing").unwrap();
     });
     assert_eq!(conflict.unwrap_err(), "exists");
     assert_eq!(fs::read(&target).unwrap(), b"existing");
-    assert_eq!(crate::parts::file_count(&fixture.game), 1);
+    assert_eq!(crate::parts::file_count(&mods), 1);
 
     let id = state.control.begin("local-resource-import", "World", "Import").unwrap();
-    let published = fixture.game.join("published.jar");
+    let published = mods.join("published.jar");
     import(&published, &|_| {}).unwrap();
     state.control.cancel(&id);
     state.control.finish(&id, None);

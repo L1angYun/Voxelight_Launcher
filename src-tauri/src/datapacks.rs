@@ -562,6 +562,7 @@ fn import_datapack_files(
     if paths.is_empty() || paths.len() > 100 {
         return Err(DATAPACK_INVALID.into());
     }
+    crate::local_import::recover(state, root)?;
     let datapacks = world_datapacks_dir(root, world_folder)?;
     sweep_removed_packs(root, world_folder);
     // The world can be replaced at the same path while ZIPs are being copied.
