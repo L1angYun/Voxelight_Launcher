@@ -220,16 +220,37 @@ pub(crate) async fn prepare_loader_profiles(
 /// replaces (possibly another launcher's) is kept in the launcher's data
 /// folder, never as a `.json.backup-*` beside the live profile.
 pub(crate) fn write_profile(state: &LauncherState, root: &Path, profile: &Value) -> Result<String, String> {
+    publish_profile(state, root, &plan_profile(state, root, profile)?)
+}
+
+/// Capture the exact bytes that will become the commit point. A compatible
+/// profile may keep its custom arguments or need no write at all.
+pub(crate) struct ProfilePlan {
+    pub(crate) id: String,
+    pub(crate) original: Option<String>,
+    pub(crate) bytes: Option<Vec<u8>>,
+}
+
+pub(crate) fn profile_hash(root: &Path, id: &str) -> Result<Option<String>, String> {
+    validate_id(id)?;
+    let path = safe_join(root, &format!("versions/{id}/{id}.json"))?;
+    if !path.try_exists().map_err(|e| e.to_string())? {
+        return Ok(None);
+    }
+    crate::storage::sha256(&path).map(Some)
+}
+
+pub(crate) fn plan_profile(state: &LauncherState, root: &Path, profile: &Value) -> Result<ProfilePlan, String> {
     let id = profile["id"].as_str().ok_or("加载器版本 ID 缺失")?;
     validate_id(id)?;
     crate::instance_guards::require_version_available(state, root, id)?;
     let destination = safe_join(root, &format!("versions/{id}/{id}.json"))?;
-    fs::create_dir_all(destination.parent().ok_or("版本路径无效")?).map_err(|e| e.to_string())?;
+    let mut plan = ProfilePlan { id: id.into(), original: profile_hash(root, id)?, bytes: None };
     let mut repaired = None;
-    if destination.is_file() {
+    if plan.original.is_some() {
         if let Some(mut existing) = existing_loader_profile(root, profile)? {
             if profile["launcherMetadata"]["loader"] != "optifine" {
-                return Ok(id.into());
+                return Ok(plan);
             }
             // Only generated entries must follow the files just published.
             let libraries = existing["libraries"].as_array_mut().ok_or("依赖列表无效")?;
@@ -261,7 +282,7 @@ pub(crate) fn write_profile(state: &LauncherState, root: &Path, profile: &Value)
                 }
             }
             if !changed {
-                return Ok(id.into());
+                return Ok(plan);
             }
             repaired = Some(existing);
         } else {
@@ -287,6 +308,26 @@ pub(crate) fn write_profile(state: &LauncherState, root: &Path, profile: &Value)
                 return Err(format!("{}{id}", crate::errors::PROFILE_CONFLICT_PREFIX));
             }
         }
+    }
+    plan.bytes = Some(serde_json::to_vec_pretty(repaired.as_ref().unwrap_or(profile)).map_err(|e| e.to_string())?);
+    Ok(plan)
+}
+
+pub(crate) fn publish_profile(state: &LauncherState, root: &Path, plan: &ProfilePlan) -> Result<String, String> {
+    use std::io::Write;
+    let id = &plan.id;
+    crate::instance_guards::require_version_available(state, root, id)?;
+    let destination = safe_join(root, &format!("versions/{id}/{id}.json"))?;
+    let check = || {
+        if profile_hash(root, id)? != plan.original {
+            return Err(crate::errors::STORAGE_STATE_CHANGED.to_owned());
+        }
+        Ok(())
+    };
+    check()?;
+    let Some(bytes) = &plan.bytes else { return Ok(id.clone()) };
+    fs::create_dir_all(destination.parent().ok_or("版本路径无效")?).map_err(|e| e.to_string())?;
+    if plan.original.is_some() {
         crate::instance_profiles::keep_profile_backup(
             &state.data_dir,
             id,
@@ -296,12 +337,22 @@ pub(crate) fn write_profile(state: &LauncherState, root: &Path, profile: &Value)
         .map_err(|e| format!("备份现有加载器配置失败：{e}"))?;
     }
     let temporary = destination.with_extension(format!("json-{}.tmp", uuid::Uuid::new_v4()));
-    let bytes = serde_json::to_vec_pretty(repaired.as_ref().unwrap_or(profile)).map_err(|e| e.to_string())?;
-    if let Err(error) = fs::write(&temporary, bytes).and_then(|_| fs::rename(&temporary, destination)) {
+    let mut file = fs::File::create_new(&temporary).map_err(|e| e.to_string())?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    let result = written.map_err(|e| e.to_string()).and_then(|()| {
+        check()?;
+        if plan.original.is_some() {
+            fs::rename(&temporary, &destination)
+        } else {
+            crate::storage::publish_archive_file(&temporary, &destination)
+        }.map_err(|e| e.to_string())
+    });
+    if let Err(error) = result {
         let _ = fs::remove_file(temporary);
-        return Err(error.to_string());
+        return Err(error);
     }
-    Ok(id.into())
+    Ok(id.clone())
 }
 
 pub(crate) fn validate_profile(profile: &Value, game_version: &str) -> Result<(), String> {
