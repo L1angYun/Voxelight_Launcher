@@ -224,10 +224,10 @@ fn aurora_startup_reverses_an_interrupted_single_undo_only_after_the_writer_exit
     let live = game.join("mods/Aurora.jar");
     publish_archive_file(&live, &fixture.transaction.join("after/mods/Aurora.jar")).unwrap();
     let held = hold(&batch_root(game).unwrap()).unwrap();
-    crate::resource_deletion::recover_interrupted_deletions(&state);
+    crate::resource_recovery::recover_interrupted_resources(&state);
     assert!(!live.exists());
     drop(held);
-    crate::resource_deletion::recover_interrupted_deletions(&state);
+    crate::resource_recovery::recover_interrupted_resources(&state);
     fixture.check(true);
     rollback(game, &fixture.batch.id, None).unwrap();
     fixture.check(false);

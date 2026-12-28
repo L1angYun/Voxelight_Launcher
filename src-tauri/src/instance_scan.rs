@@ -71,7 +71,7 @@ pub(crate) fn sync_version_instances_reporting(
 ) -> Result<InstanceScanReport, String> {
     // Startup may have missed a disconnected drive or a busy operation.
     if let Ok(_operation) = state.operation.try_lock() {
-        crate::resource_deletion::recover_interrupted_deletions(state);
+        crate::resource_recovery::recover_interrupted_resources(state);
     }
     let report = sync_version_instances_using(state, || ())?;
     state.control.refresh_deferred_packs(&state.snapshot()?);

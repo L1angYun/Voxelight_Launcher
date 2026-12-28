@@ -77,7 +77,7 @@ pub(crate) fn cleanup_stale_pack_staging_at_startup(state: &LauncherState) {
     cleanup_stale_pack_staging_unlocked(state);
     crate::instance_isolation::cleanup_stale_world_copies(state);
     crate::instance_profiles::cleanup_stale_profile_backups(state);
-    crate::resource_deletion::recover_interrupted_deletions(state);
+    crate::resource_recovery::recover_interrupted_resources(state);
 }
 
 /// Test-only record of the thread each startup sweep ran on, keyed by data
@@ -95,5 +95,5 @@ pub(crate) fn cleanup_stale_pack_staging(state: &LauncherState) {
     cleanup_stale_pack_staging_unlocked(state);
     crate::instance_isolation::cleanup_stale_world_copies(state);
     crate::instance_profiles::cleanup_stale_profile_backups(state);
-    crate::resource_deletion::recover_interrupted_deletions(state);
+    crate::resource_recovery::recover_interrupted_resources(state);
 }

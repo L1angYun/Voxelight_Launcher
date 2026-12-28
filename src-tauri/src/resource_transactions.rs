@@ -1351,8 +1351,17 @@ fn parked_transaction(directory: &Path, transaction: &Path) -> bool {
     .unwrap_or_else(|error| !matches!(error.kind(), ErrorKind::NotFound | ErrorKind::InvalidData))
 }
 
+pub(crate) const LOCAL_IMPORT_RECORD: &str = ".launcher-local-import.json";
+
+pub(crate) fn require_no_local_import(game: &Path) -> Result<(), String> {
+    match retry_transient_io(|| fs::symlink_metadata(game.join(LOCAL_IMPORT_RECORD))) {
+        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(()),
+        _ => Err(crate::errors::LOCAL_IMPORT_PENDING.into()),
+    }
+}
+
 pub(crate) fn require_launch_ready(game: &Path) -> Result<(), String> {
-    crate::local_import::require_idle(game)?;
+    require_no_local_import(game)?;
     crate::resource_history::batch::require_idle(game)?;
     legacy_launch_ready(game)
 }
@@ -1385,7 +1394,7 @@ pub(crate) fn legacy_launch_ready(game: &Path) -> Result<(), String> {
 
 pub(crate) fn require_no_pending(directory: &Path) -> Result<(), String> {
     let game = directory.parent().ok_or("资源目录无效")?;
-    crate::local_import::require_idle(game)?;
+    require_no_local_import(game)?;
     crate::resource_history::batch::require_idle(game)?;
     crate::resource_deletion::require_no_deletions(game)?;
     if read_history(directory, true)?.iter().any(|entry| entry.can_recover) {
