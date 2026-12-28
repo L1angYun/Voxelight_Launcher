@@ -885,17 +885,34 @@ pub(crate) fn publish_runtime(
     let version = target.file_name().and_then(|s| s.to_str()).ok_or("Missing runtime version")?;
     let previous = safe_join(&staging, &format!("previous/{component}/{version}"))?;
     let replacing = target.is_dir();
+    // A sync tool can recreate the destination while the original is parked.
+    // Neither tree then belongs to this attempt. Keep both outside the sweeps.
+    let conflict = (replacing && previous.try_exists().map_err(|e| e.to_string())?)
+        .then(uuid::Uuid::new_v4);
+    let parked = match conflict {
+        Some(id) => staging.join(format!("recreated-{id}")),
+        None => previous.clone(),
+    };
     if replacing {
-        fs::create_dir_all(previous.parent().unwrap()).map_err(|e| e.to_string())?;
-        rename_owned_directory(target, &previous).map_err(|e| e.to_string())?;
+        fs::create_dir_all(parked.parent().unwrap()).map_err(|e| e.to_string())?;
+        rename_owned_directory(target, &parked).map_err(|e| e.to_string())?;
     }
     if let Err(error) = stage.publish(target) {
         if replacing {
-            crate::storage::retry_transient_io(|| rename_owned_directory(&previous, target)).map_err(|e| e.to_string())?;
+            crate::storage::retry_transient_io(|| rename_owned_directory(&parked, target)).map_err(|e| e.to_string())?;
         }
         return Err(error.to_string());
     }
-    if replacing {
+    if let Some(id) = conflict {
+        // Only now can we take the original out of startup recovery. Leave an
+        // unrelated file occupying the backup name exactly where it was.
+        if previous.is_dir() {
+            let saved = staging.join(format!("original-{id}"));
+            if let Err(error) = crate::storage::retry_transient_io(|| rename_owned_directory(&previous, &saved)) {
+                eprintln!("[voxelight/runtimes] cannot set aside {component}/{version}: {error}");
+            }
+        }
+    } else if replacing {
         retire_previous_runtime(&staging, &previous);
     }
     Ok(())
