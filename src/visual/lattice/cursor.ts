@@ -215,9 +215,15 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   let accentGliding = false;
   let indicator = DEFAULT_ACCENT;
   let overturePlaying = false;
+  let resizePending = false;
   // Watches the target and every box around it: a control that keeps its size
   // still moves when the card it sits in grows.
-  const targetResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => relocated());
+  const targetResize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(() => {
+    // Switching targets observes the document again. Do it on the next
+    // paint, outside the current resize delivery.
+    resizePending = true;
+    schedule();
+  });
 
   function setState(state: string) {
     if (canvas.dataset.haloState !== state) canvas.dataset.haloState = state;
@@ -424,6 +430,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   function setTarget(next: HTMLElement | null) {
     if (target === next) { syncOwnedFrameVisibility(); return; }
     targetResize?.disconnect();
+    resizePending = false;
     releaseOwnership();
     target = next;
     bounds = null;
@@ -494,6 +501,7 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
       return;
     }
     if (!inside && !target) { clear(); return; }
+    if (resizePending) refreshTarget();
     // The ring takes each step of the accent's glide, like everything drawn in CSS.
     if (accentGliding) readPalette();
     updateOpacity(now);
@@ -726,14 +734,18 @@ export function mountCursorHalo(container: HTMLElement): CursorHalo | null {
   }
   /** The target may have moved under a resting pointer: measure it again and
       see what the pointer is on now. */
-  const relocated = () => {
-    if (!allowed()) return;
+  function refreshTarget() {
+    resizePending = false;
     measureTarget();
     if (inside && !keyboardElement && typeof document.elementFromPoint === "function") {
       pointerElement = document.elementFromPoint(px, py);
       syncOpacity();
       setTarget(pointerOverLens() ? null : resolveTarget(pointerElement, "pointer"));
     }
+  }
+  const relocated = () => {
+    if (!allowed()) return;
+    refreshTarget();
     schedule();
   };
 

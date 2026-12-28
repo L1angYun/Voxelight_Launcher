@@ -1081,6 +1081,52 @@ describe("Lattice cursor halo", () => {
     expect(context.fillStyle).toBe("#2a7de1");
   });
 
+  it("follows the new control under a resting pointer without observing its ancestors during resize delivery", () => {
+    const observed = new Map<Element, () => void>();
+    const nested: Element[] = [];
+    let delivering = false;
+    vi.stubGlobal("ResizeObserver", class {
+      constructor(private readonly callback: () => void) {}
+      observe(element: Element) {
+        if (delivering) nested.push(element);
+        observed.set(element, this.callback);
+      }
+      disconnect() { observed.clear(); }
+      unobserve(element: Element) { observed.delete(element); }
+    });
+    const row = document.createElement("div");
+    const first = document.createElement("button"), second = document.createElement("button");
+    row.append(first, second);
+    document.body.append(row);
+    box(first, 200, 200, 120, 40);
+    box(second, 200, 240, 120, 40);
+    let under = first;
+    Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => under });
+    try {
+      halo = mountCursorHalo(document.body);
+      pointer(first, 240, 220);
+      settle();
+      expect(observed.has(first)).toBe(true);
+      // A layout change moves another button under the pointer without any input.
+      box(first, 200, 160, 120, 40);
+      box(second, 200, 200, 120, 40);
+      under = second;
+      delivering = true;
+      observed.get(row)!();
+      delivering = false;
+      frame(now + 17);
+      expect(observed.has(second)).toBe(true);
+      expect(observed.has(first)).toBe(false);
+      expect(observed.has(document.documentElement)).toBe(true);
+      expect(nested).toHaveLength(0);
+      settle(now + 17);
+      expect(callbacks.size).toBe(0);
+    } finally {
+      Reflect.deleteProperty(document, "elementFromPoint");
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("leaves a control that moved away because the card around it grew", () => {
     const observed = new Map<Element, () => void>();
     vi.stubGlobal("ResizeObserver", class {
