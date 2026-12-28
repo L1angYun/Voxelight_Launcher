@@ -4,7 +4,7 @@
 use crate::{
     errors::{AppResult, expected, server_manager::{CONSOLE_TIMEOUT, EULA_NOT_RESTORED, IMPORTED_JAR_MISSING, IMPORTED_RECORD_INVALID, PROCESS_UNVERIFIED, SERVER_STILL_RUNNING, SETTINGS_NOT_RESTORED}},
     process_identity::{self, Identity, Liveness},
-    server_exit::{ExitPhase, FailedSpawn, SpawnCleanupTarget, cleanup_failed_spawn_after_start, finish_monitored_exit, query_child_exit, wait_for_confirmed_exit},
+    server_exit::{ExitPhase, FailedSpawn, MonitoredRecord, SpawnCleanupTarget, cleanup_failed_spawn_after_start, finish_monitored_exit, query_child_exit, wait_for_confirmed_exit},
     server_properties::{EULA_URL, MAX_PROPERTIES_BYTES, ServerSettings, StagedFile, atomic_write, eula_file_accepted, eula_files, eula_text, existing_eula, existing_properties, properties, recover_eula, restore_eula, set_aside_eula, settings_from_properties, update_properties, validate_settings},
     staging::StagingDirectory, state::LauncherState,
     storage::{safe_join, validate_id},
@@ -242,7 +242,7 @@ impl SpawnCleanupTarget for Child {
 struct OwnedServer {
     pid: u32,
     binding: SocketAddr,
-    record: Option<PathBuf>,
+    record: Option<MonitoredRecord>,
     alive: AtomicBool,
     stdin: tokio::sync::Mutex<Option<ChildStdin>>,
     kill: mpsc::Sender<()>,
@@ -612,6 +612,8 @@ impl ServerRegistry {
         #[cfg(windows)]
         let mut record_path = Some(crate::processes::spawn_reservation::reserve(records, &id)
             .map_err(FailedSpawn::error)?);
+        #[cfg(windows)]
+        let reservation = record_path.as_deref().and_then(|path| crate::launch_files::file_stamp(path, 1024));
         #[cfg(not(windows))]
         let record_path = None;
         let mut child = before_spawn()
@@ -623,7 +625,7 @@ impl ServerRegistry {
                 }
                 FailedSpawn::error(error)
             })?;
-        let setup = (|| -> Result<(u32, ChildStdin, Option<ChildStdout>, Option<ChildStderr>, Option<PathBuf>), String> {
+        let setup = (|| -> Result<(u32, ChildStdin, Option<ChildStdout>, Option<ChildStderr>, Option<MonitoredRecord>), String> {
             let pid = child.id().ok_or_else(|| "无法获取服务端进程 ID".to_owned())?;
             let stdin = child.stdin.take().ok_or_else(|| "无法打开服务端控制台输入".to_owned())?;
             let stdout = child.stdout.take();
@@ -640,11 +642,14 @@ impl ServerRegistry {
                     bind_address: binding.ip(),
                     port: binding.port(),
                 };
-                atomic_write(records, &name, &serde_json::to_vec(&data).map_err(|_| "服务端配置编码失败")?)?;
-                if let Some(pending) = record_path.replace(path.clone()) {
-                    crate::processes::spawn_reservation::clear(&pending);
-                }
-                Some(path)
+                let bytes = serde_json::to_vec(&data).map_err(|_| "服务端配置编码失败")?;
+                atomic_write(records, &name, &bytes)?;
+                let pending = record_path.replace(path.clone()).and_then(|marker| {
+                    crate::processes::spawn_reservation::clear(&marker);
+                    // A scanner can deny deletion for longer than the startup retries.
+                    reservation.filter(|_| !matches!(marker.try_exists(), Ok(false)))
+                });
+                Some(MonitoredRecord { path, bytes, pending })
             };
             #[cfg(not(windows))]
             let record = None;
@@ -820,7 +825,7 @@ impl ServerRegistry {
             },
             |failure| {
                 if self.current_session(&id, &entry) {
-                    let report = finish_monitored_exit(failure, entry.record.as_deref());
+                    let report = finish_monitored_exit(failure, entry.record.as_ref());
                     self.log(&id, &dir, "launcher", &report.message, &app);
                 }
             },
@@ -836,7 +841,8 @@ impl ServerRegistry {
             }
         }
         // Retire the record before a restart can publish another one at this path.
-        let report = finish_monitored_exit(&outcome, entry.record.as_deref());
+        let record = entry.record.as_ref().filter(|_| self.current_session(&id, &entry));
+        let report = finish_monitored_exit(&outcome, record);
         *entry.stdin.lock().await = None;
         if self.current_session(&id, &entry) {
             entry.transition_status(report.status);
