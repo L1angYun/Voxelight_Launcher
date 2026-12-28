@@ -3,13 +3,13 @@
 use crate::{
     errors::{AppError, AppResult},
     instance_guards::target_running,
-    models::{Instance, ResourceDependency},
+    models::{Instance, Persisted, ResourceDependency},
     resource_catalog::ResourceInstall,
     resource_request::{ResourceKind, ResourceRequest, ResourceTarget as ReservedTarget},
     state::LauncherState,
     version_context::{VersionSources, minecraft_context_in},
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{collections::HashSet, path::Path};
 
@@ -575,6 +575,61 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// A version folder's name and ID can both be reused. Match the pinned task,
+/// the registration that was actually saved, and the launcher-written profile.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ResourceCreation {
+    pub(crate) task_id: String,
+    instance_id: String,
+    identity: String,
+}
+
+impl ResourceCreation {
+    fn new(data: &Persisted, task: &str, request: &ResourceRequest, instance: &Instance) -> Self {
+        let profile = Path::new(&instance.game_directory).join(format!("{}.json", instance.version_id));
+        let owned = data.owned_profiles.get(&crate::loader_switch::owned_profile_key(&profile));
+        let identity = serde_json::json!([
+            task, request, instance.id, instance.created_at, instance.version_id,
+            instance.game_folder, instance.game_directory, owned,
+        ]);
+        Self {
+            task_id: task.into(),
+            instance_id: instance.id.clone(),
+            identity: crate::storage::sha256_bytes(identity.to_string().as_bytes()),
+        }
+    }
+
+    pub(crate) fn recover(
+        &self, data: &Persisted, folder: &str, request: ResourceRequest,
+    ) -> Option<ResourceRequest> {
+        let ReservedTarget::Create { name, .. } = &request.target else { return None };
+        let mut matches = data.instances.iter().filter(|item| item.id == self.instance_id);
+        let instance = matches.next()?;
+        if matches.next().is_some() || !instance.is_version_folder() || !instance.isolated
+            || instance.hidden || instance.folder_missing_since.is_some() || instance.version_id != name.trim()
+            || Self::new(data, &self.task_id, &request, instance).identity != self.identity
+            || !data.config.game_folder_roots().contains(&instance.game_folder)
+        {
+            return None;
+        }
+        // Resolve from the configured folder only. The journal's path is a
+        // comparison guard and can never select a directory to read or write.
+        let root = crate::storage::configured_game_root(Path::new(&instance.game_folder)).ok()?;
+        if root != Path::new(folder) {
+            return None;
+        }
+        let directory = crate::storage::safe_join(&root, &format!("versions/{}", instance.version_id)).ok()?;
+        if directory != Path::new(&instance.game_directory) {
+            return None;
+        }
+        let profile = crate::storage::safe_join(&directory, &format!("{}.json", instance.version_id)).ok()?;
+        let bytes = crate::storage::read_local_profile(&profile, &instance.version_id).ok()?;
+        crate::instance_records::profile_hash_matches(&data.owned_profiles, &profile, &bytes)
+            .then(|| into_instance(request, instance))
+    }
+}
+
 /// `derived_from` is the loader folder the create's own install produced; it
 /// is hidden behind the new instance like the window's create flow does.
 pub(crate) async fn create_resource_instance_then_install<F, Fut>(
@@ -593,15 +648,20 @@ where
     state.control.checkpoint().await?;
     // Create a standard version folder with its own profile, exactly like the
     // window's create flow, instead of a launcher-managed instances/<uuid>.
-    let instance = crate::instance_creation::create_instance_from_version_impl(
+    let retry = state.control.retry_of(task);
+    let instance = crate::instance_creation::create_instance_from_version_with_registration(
         state,
         Some(name),
         version_id,
         derived_from,
+        |data, instance| {
+            if let Some(crate::downloads::RetryRequest::Resource { request }) = &retry {
+                data.pending_resource_creation = Some(ResourceCreation::new(data, task, request, instance));
+            }
+        },
     )?;
-    // From here a retry, also one after a crash, installs into this instance
-    // instead of creating a second one. The journal is saved at once.
-    if let Some(crate::downloads::RetryRequest::Resource { request }) = state.control.retry_of(task) {
+    crate::test_points::at(&state.data_dir, "resource-registered");
+    if let Some(crate::downloads::RetryRequest::Resource { request }) = retry {
         let request = into_instance(request, &instance);
         crate::resource_catalog::bind_install_target(state, task, &request, true)
             .map_err(|error| after_create_error(error, Some(&instance)))?;

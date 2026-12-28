@@ -201,6 +201,28 @@ impl DownloadJob {
         }
     }
 
+    fn reconcile_resource_creation(&mut self, data: &crate::models::Persisted) {
+        if self.status != "interrupted" || self.kind != "resource" {
+            return;
+        }
+        let Some(receipt) = data.pending_resource_creation.as_ref().filter(|item| item.task_id == self.id) else {
+            return;
+        };
+        let Ok(RetryRequest::Resource { request }) = retry_payload(self) else { return };
+        if !matches!(request.target, ResourceTarget::Create { .. }) {
+            return;
+        }
+        // This task already registered an instance. If its identity can no
+        // longer be verified, require a fresh choice instead of creating again.
+        let recovered = self.retry_folder().and_then(|folder| receipt.recover(data, folder, request));
+        self.retry = None;
+        self.resource_destination = None;
+        let Some(request) = recovered else { return };
+        let Ok(destination) = crate::resource_catalog::install_destination(data, &request) else { return };
+        self.resource_destination = Some(destination);
+        self.retry = Some(RetryRequest::Resource { request }.stored());
+    }
+
     fn reconcile_pack(&mut self, data: &crate::models::Persisted) {
         let Some(pack) = &self.pack_installation else { return };
         if self.status != "interrupted" || self.kind != "modpack" {
@@ -721,6 +743,7 @@ impl DownloadControl {
                             job.message = "Task interrupted".into();
                         }
                         job.reconcile_pack(data);
+                        job.reconcile_resource_creation(data);
                     }
                     state.jobs = jobs;
                 }

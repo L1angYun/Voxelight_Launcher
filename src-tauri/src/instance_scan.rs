@@ -534,10 +534,19 @@ pub(crate) fn register_version_instance(
     state: &LauncherState,
     value: Instance,
 ) -> Result<Instance, String> {
+    register_version_instance_with(state, value, |_, _| {})
+}
+
+/// Commit any associated receipt in the very same state replacement as the row.
+pub(crate) fn register_version_instance_with(
+    state: &LauncherState,
+    value: Instance,
+    registered: impl FnOnce(&mut crate::models::Persisted, &Instance),
+) -> Result<Instance, String> {
     require_no_pending_conversion(state, &value)?;
     state.update(|data| {
         require_version_owner(&data.instances, &value.id, &value.game_folder, &value.version_id)?;
-        if let Some(existing) = data.instances.iter_mut().find(|item| {
+        let instance = if let Some(existing) = data.instances.iter_mut().find(|item| {
             matches_version_folder(item, &value.game_folder, &value.version_id)
         }) {
             data.pending_named_isolations.remove(&existing.id);
@@ -560,17 +569,16 @@ pub(crate) fn register_version_instance(
             existing.game_folder.clone_from(&value.game_folder);
             existing.isolated = true;
             existing.derived_from.clone_from(&value.derived_from);
-            return Ok(existing.clone());
-        }
-        if data
-            .instances
-            .iter()
-            .any(|item| item.game_directory == value.game_directory)
-        {
-            return Err("实例已经登记，已保留其目录".into());
-        }
-        data.instances.push(value.clone());
-        Ok(value)
+            existing.clone()
+        } else {
+            if data.instances.iter().any(|item| item.game_directory == value.game_directory) {
+                return Err("实例已经登记，已保留其目录".into());
+            }
+            data.instances.push(value.clone());
+            value
+        };
+        registered(data, &instance);
+        Ok(instance)
     })
 }
 

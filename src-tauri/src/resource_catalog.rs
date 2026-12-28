@@ -282,17 +282,21 @@ pub(crate) fn resource_context(
 pub(crate) fn bind_install_target(
     state: &LauncherState, task: &str, request: &ResourceRequest, created: bool,
 ) -> AppResult<()> {
+    let destination = install_destination(&state.snapshot()?, request)?;
+    state.control.bind_resource_destination(task, destination, created.then(|| request.clone()))?;
+    Ok(())
+}
+
+pub(crate) fn install_destination(data: &crate::models::Persisted, request: &ResourceRequest) -> AppResult<String> {
     let ReservedTarget::Existing { version_id, instance_id, .. } = &request.target else {
         return Err(crate::downloads::RETRY_UNSUPPORTED.into());
     };
-    let data = state.snapshot()?;
-    let instance = crate::instance_paths::target_instance(&data, version_id, instance_id.as_deref())?;
+    let instance = crate::instance_paths::target_instance(data, version_id, instance_id.as_deref())?;
     let registration = instance.map(|item| (&item.id, &item.created_at));
     let kind = ResourceKind::parse(&request.resource_type)?;
-    let directory = resource_directory(&data, version_id, instance_id.as_deref(), kind)?;
+    let directory = resource_directory(data, version_id, instance_id.as_deref(), kind)?;
     let identity = serde_json::to_vec(&(directory, registration)).map_err(|error| error.to_string())?;
-    state.control.bind_resource_destination(task, crate::storage::sha256_bytes(&identity), created.then(|| request.clone()))?;
-    Ok(())
+    Ok(crate::storage::sha256_bytes(&identity))
 }
 
 /// The file a request for the latest one resolved to.
