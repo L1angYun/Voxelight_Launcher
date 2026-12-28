@@ -11,7 +11,8 @@ use crate::{
     resource_tasks::finish_resource_task, resource_transactions,
     resource_updates::{CheckOwner, check_resource_updates_for_state, check_target, curseforge_part, recover_resource_update_inner},
     resources::*, storage::validate_id,
-    version_context::{count_enabled_mods, detect_loader, loader_version, resource_directory, version_context},
+    resource_paths::resource_directory,
+    version_context::{count_enabled_mods, detect_loader, loader_version, version_context},
 };
 use sha2::{Digest, Sha512};
 use std::{collections::HashSet, fs, io::Read, path::{Path, PathBuf}, time::Duration};
@@ -3686,7 +3687,7 @@ fn registered_create_keeps_the_retained_id_and_curseforge_file() {
     let retry = state.control.queue_retry(&task);
     drop(state);
     cleanup_fixture(root);
-    assert_eq!(retry.unwrap().1, RetryRequest::Resource { request: crate::resource_targets::into_instance(request, &instance) });
+    assert_eq!(retry.unwrap().1, RetryRequest::Resource { request: crate::resource_paths::into_instance(request, &instance) });
 }
 
 fn interrupt_registered_create() -> (PathBuf, Arc<LauncherState>, String, String) {
@@ -3722,7 +3723,7 @@ fn registered_create_restarts_into_its_own_instance_and_keeps_the_pin() {
     assert_eq!(task_row(&state, &other).retry_request(), Some(RetryRequest::Resource { request: pinned.clone() }));
     assert_eq!(row.status, "interrupted");
     assert!(row.retryable);
-    let expected = crate::resource_targets::into_instance(pinned, &instance);
+    let expected = crate::resource_paths::into_instance(pinned, &instance);
     drop(state);
     // A second restart must use the reconciled journal too.
     let state = Arc::new(LauncherState::load_from(root.clone()).unwrap());

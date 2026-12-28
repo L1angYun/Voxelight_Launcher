@@ -6,7 +6,7 @@ use crate::{
     resource_catalog::{MAX_RESOURCE_BYTES, ResourceProgress},
     resource_request::ResourceKind, state::LauncherState,
     storage::{safe_join, validate_id},
-    version_context::reject_links,
+    resource_paths::reject_links,
 };
 use futures_util::StreamExt;
 use sha2::{Digest, Sha512};

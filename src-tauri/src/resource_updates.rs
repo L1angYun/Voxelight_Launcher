@@ -7,7 +7,7 @@ use crate::{
     resource_catalog::{ResourceInstall, local_resource_without_metadata, resource_target},
     resource_history::batch,
     resource_deletion::require_resource_stopped, resource_request::ResourceKind, state::LauncherState,
-    version_context::resource_directory,
+    resource_paths::resource_directory,
 };
 use serde::Serialize;
 use std::{fs, path::{Path, PathBuf}, sync::Arc};
@@ -282,7 +282,7 @@ pub(crate) async fn update_resources_for_state(
     if updates.is_empty() {
         return Err("Empty resource update".into());
     }
-    let game = crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())?;
+    let game = crate::resource_paths::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())?;
     let total = updates.len();
     let task = state.control.begin("resource-update", &format!("batch:{total}"), "更新资源及必需前置")?;
     let result = stage_updates(state, &task, &version_id, instance_id.as_deref(), &game, updates).await;

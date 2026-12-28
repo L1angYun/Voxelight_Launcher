@@ -261,7 +261,7 @@ pub(crate) fn memory_overview_from_snapshot(
             .ok()
             .and_then(|root| crate::version_context::version_context(&root, &instance.version_id).ok())
             .and_then(|(_, loader)| loader);
-        let mods = crate::version_context::resource_directory(data, &instance.version_id,
+        let mods = crate::resource_paths::resource_directory(data, &instance.version_id,
             Some(&instance.id), crate::resource_request::ResourceKind::Mod)
             .and_then(|directory| crate::version_context::count_enabled_mods(&directory));
         (overview_loader(&instance.loader, installed), mods)

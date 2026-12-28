@@ -18,6 +18,18 @@ pub(crate) fn owned_profile_key(path: &Path) -> String {
     }
 }
 
+/// Whether these bytes are exactly the profile Voxelight wrote at this path.
+/// Used by the launch resolver to trust its own named instance profiles.
+pub(crate) fn profile_hash_matches(
+    owned: &std::collections::BTreeMap<String, String>,
+    path: &Path,
+    bytes: &[u8],
+) -> bool {
+    owned
+        .get(&owned_profile_key(path))
+        .is_some_and(|expected| *expected == sha256_bytes(bytes))
+}
+
 pub(crate) fn set_loader_parent(data: &mut Persisted, index: usize, derived_from: Option<String>) {
     let value = &mut data.instances[index];
     if value.derived_from != derived_from {

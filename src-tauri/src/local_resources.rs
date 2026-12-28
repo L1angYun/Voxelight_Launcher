@@ -7,7 +7,7 @@ use crate::{
     resource_deletion::{delete_batch_using, require_resource_stopped},
     resource_downloads::same_name_error, resource_request::ResourceKind, state::LauncherState,
     storage::{safe_join, validate_id},
-    version_context::{reject_links, resource_directory},
+    resource_paths::{reject_links, resource_directory},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::Arc};

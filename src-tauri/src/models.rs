@@ -542,6 +542,16 @@ impl Instance {
     }
 }
 
+/// A version folder's name and ID can both be reused. Match the pinned task,
+/// the registration that was actually saved, and the launcher-written profile.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ResourceCreation {
+    pub(crate) task_id: String,
+    pub(crate) instance_id: String,
+    pub(crate) identity: String,
+}
+
 /// Identity of a managed directory the user confirmed for deletion.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -575,7 +585,7 @@ pub struct Persisted {
     /// Resource creation is serialized by the operation lock. Only the current
     /// registration can be ahead of its download journal.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) pending_resource_creation: Option<crate::resource_targets::ResourceCreation>,
+    pub(crate) pending_resource_creation: Option<ResourceCreation>,
     /// Disabling the patch invalidates outstanding failure reports from earlier launches.
     pub patched_lwjgl_generation: u64,
     /// First subsequent start in the same directory, by instance ID.

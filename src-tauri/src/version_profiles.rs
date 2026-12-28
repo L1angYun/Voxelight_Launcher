@@ -113,7 +113,7 @@ pub(crate) fn resolve_local_chain_owned(
         let local_bytes = read_local_profile(&path, &current);
         let owned = owned_profiles.is_some_and(|owned| {
             local_bytes.as_deref().is_ok_and(|bytes| {
-                crate::instance_records::profile_hash_matches(owned, &path, bytes)
+                crate::loader_switch::profile_hash_matches(owned, &path, bytes)
             })
         });
         if matches!(&local_bytes, Err(error) if error == VERSION_PROFILE_TOO_LARGE) {
@@ -405,7 +405,7 @@ pub(crate) async fn resolve_metadata_at_roots(
         let trusted_owned = parent.is_none()
             && !names_parent
             && bytes.as_deref().is_some_and(|bytes| {
-                crate::instance_records::profile_hash_matches(&owned_profiles, &path, bytes)
+                crate::loader_switch::profile_hash_matches(&owned_profiles, &path, bytes)
             })
             && !read_cached_manifests(state, source)
                 .await?
