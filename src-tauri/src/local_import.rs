@@ -31,6 +31,17 @@ pub(crate) fn import_verified_files<T>(
     exists: impl Fn(&str) -> String,
     inspect: impl Fn(&LocalImport, &Path) -> Result<T, String>,
 ) -> Result<Vec<T>, (String, Vec<String>)> {
+    import_verified_files_checked(state, plan, kind, exists, inspect, || Ok(()))
+}
+
+pub(crate) fn import_verified_files_checked<T>(
+    state: &LauncherState,
+    plan: &[LocalImport],
+    kind: &str,
+    exists: impl Fn(&str) -> String,
+    inspect: impl Fn(&LocalImport, &Path) -> Result<T, String>,
+    before_publish: impl Fn() -> Result<(), String>,
+) -> Result<Vec<T>, (String, Vec<String>)> {
     let mut staged = Vec::with_capacity(plan.len());
     let mut published = 0;
     let result = (|| -> Result<Vec<T>, String> {
@@ -52,6 +63,8 @@ pub(crate) fn import_verified_files<T>(
         }
         for (item, (temporary, _)) in plan.iter().zip(&staged) {
             crate::file_inventory::sync_checkpoint(state)?;
+            // Resuming from a pause may have changed the destination.
+            before_publish()?;
             crate::storage::publish_archive_file(temporary, &item.destination).map_err(|e| {
                 if item.destination.exists() { exists(&item.name) } else { e.to_string() }
             })?;

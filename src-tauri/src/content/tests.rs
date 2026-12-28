@@ -30,7 +30,7 @@ fn a4_world_writers_check_running_before_writing_and_after_taking_the_lock() {
         ("pub async fn ", "backup_world"),
         ("pub async fn ", "import_world"),
         ("pub async fn ", "import_local_resources"),
-        ("pub async fn ", "import_world_datapacks"),
+        ("pub(crate) async fn ", "import_world_datapacks_for_state"),
         ("pub(crate) async fn ", "toggle_world_datapack_for_state"),
         ("pub async fn ", "delete_world_datapack"),
     ] {
@@ -38,23 +38,34 @@ fn a4_world_writers_check_running_before_writing_and_after_taking_the_lock() {
         let (body, _) = body.split_once("\n}").unwrap();
         let body = &crate::storage::executable_source(body);
         // A named binding keeps the lock held; `let _ =` would drop it at once.
-        let lock = body.find("let _guard = state.operation.lock().await;").expect(command);
-        let resolve = body
-            .find("game_root(&state, &version_id")
-            .or_else(|| body.find("game_root(state, &version_id"))
-            .expect(command);
+        let acquire = match command {
+            "import_world_datapacks_for_state" => "let operation = state.operation.clone().lock_owned()",
+            "toggle_world_datapack_for_state" | "delete_world_datapack" => "let operation = state.local_game_operation(",
+            _ => "let _guard = state.operation.lock()",
+        };
+        let lock = body.find(acquire).expect(command);
+        let held = lock + body[lock..].find(".await;").expect(command);
+        let resolve = body.find("let (root, instance_id) = game_root(").expect(command);
         let guard = body
             .find("let root = stopped_game_root(&state, &root, instance_id.as_deref())?;")
             .or_else(|| body.find("let root = stopped_game_root(state, &root, instance_id.as_deref())?;"))
             .expect(command);
         let spawn = body.find("tokio::task::spawn_blocking").expect(command);
-        assert!(lock < resolve && resolve < guard && guard < spawn, "{command}");
-        assert!(body.contains("let (root, instance_id) = game_root("), "{command}");
+        assert!(held < resolve && resolve < guard && guard < spawn, "{command}");
+        if command == "import_world_datapacks_for_state" {
+            assert!(body[guard..spawn].contains("state.private_game_work(operation, &root)"));
+            assert!(body[spawn..].contains("let _guard = work;"));
+        } else if command == "toggle_world_datapack_for_state" || command == "delete_world_datapack" {
+            assert!(body[spawn..].contains("let _guard = operation;"));
+        }
         if command == "import_world" {
             let validate = body.find("checked_absolute(Path::new(&path))").unwrap();
             assert!(resolve < validate && validate < guard, "ZIP validation precedes detection");
         }
     }
+    let (_, import_cmd) = source.split_once("pub async fn import_world_datapacks(").unwrap();
+    let (import_cmd, _) = import_cmd.split_once("\n}").unwrap();
+    assert!(import_cmd.contains("import_world_datapacks_for_state("));
     let (_, toggle_cmd) = source.split_once("pub async fn toggle_world_datapack(").unwrap();
     let (toggle_cmd, _) = toggle_cmd.split_once("\n}").unwrap();
     assert!(toggle_cmd.contains("toggle_world_datapack_for_state("));
@@ -1329,6 +1340,132 @@ fn local_import_cleans_temps_on_last_check_and_never_overwrites_a_racing_file() 
     state.control.finish(&id, None);
     assert_eq!(state.control.list().into_iter().find(|job| job.id == id).unwrap().status, "completed");
     assert_eq!(fs::read(published).unwrap(), fs::read(source).unwrap());
+}
+
+#[test]
+fn datapack_import_allows_another_instance_to_toggle_but_waits_on_the_same_game() {
+    use crate::datapacks::{import_world_datapacks_for_state, toggle_world_datapack_for_state};
+    use std::time::Duration;
+    use tokio::time::timeout;
+
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let fixture = crate::state::SameRootFixture::new();
+        let other = fixture.game.with_file_name("Other");
+        let packs = |game: &Path| game.join("saves/World/datapacks");
+        for game in [&fixture.game, &other] {
+            fs::create_dir_all(packs(game)).unwrap();
+            fs::write(game.join("saves/World/level.dat"), b"level").unwrap();
+            write_zip_file(&packs(game).join("Existing.zip"), &[("pack.mcmeta", br#"{"pack":{}}"#)]);
+        }
+        let source = fixture.root().join("Incoming.zip");
+        write_zip_file(&source, &[("pack.mcmeta", br#"{"pack":{}}"#)]);
+        let state = Arc::new(fixture.state);
+        state.update(|data| {
+            let mut instance = fixture.instance.clone();
+            instance.id = "alias".into();
+            data.instances.push(instance.clone());
+            instance.id = "other".into();
+            instance.game_directory = other.display().to_string();
+            data.instances.push(instance);
+            Ok(())
+        }).unwrap();
+        let (reached, staged) = tokio::sync::oneshot::channel();
+        let (resume, waiting) = std::sync::mpsc::channel();
+        crate::test_points::hook(&source, "datapack-verified", move || {
+            reached.send(()).unwrap();
+            waiting.recv_timeout(Duration::from_secs(20)).unwrap();
+        });
+        let worker = state.clone();
+        let version = fixture.instance.version_id.clone();
+        let id = fixture.instance.id.clone();
+        let input = source.display().to_string();
+        let import = tokio::spawn(async move {
+            import_world_datapacks_for_state(
+                &worker, version, Some(id), "World".into(), vec![input],
+            ).await
+        });
+        timeout(Duration::from_secs(10), staged).await.unwrap().unwrap();
+        let task = state.control.list().into_iter().find(|task| task.status == "running").unwrap();
+        state.control.set_paused(&task.id, true);
+        let toggle = |id: &str| toggle_world_datapack_for_state(
+            &state, fixture.instance.version_id.clone(), Some(id.into()), "World".into(), "Existing.zip".into(),
+        );
+        let mut same = Box::pin(toggle("alias"));
+        let blocked = timeout(Duration::from_millis(100), &mut same).await.is_err();
+        let queued = state.control.enqueue("resource", "other", "Queued").unwrap();
+        let next = || state.control.wait_for_turn(&state.operation, &queued);
+        let reserved = timeout(Duration::from_millis(100), next()).await.is_err();
+        let independent = timeout(Duration::from_secs(3), toggle("other")).await;
+        state.control.cancel(&task.id);
+        resume.send(()).unwrap();
+        let result = import.await.unwrap();
+        assert!(!independent.expect("a separate game directory must be usable during ZIP staging").unwrap().enabled);
+        assert!(packs(&other).join("Existing.zip.disabled").is_file());
+        assert!(blocked, "a second ID for the importing directory must wait");
+        assert!(!timeout(Duration::from_secs(3), same).await.unwrap().unwrap().enabled);
+        assert_eq!(result.unwrap_err().code, "download.cancelled");
+        assert_eq!(crate::parts::file_count(packs(&fixture.game)), 1);
+        assert!(packs(&fixture.game).join("Existing.zip.disabled").is_file());
+        assert!(reserved, "the next download must not inherit this import's cancellation");
+        {
+            let _operation = timeout(Duration::from_secs(3), next()).await.unwrap().unwrap();
+            assert!(state.control.activate(&queued));
+            state.control.task_cancellation().check().unwrap();
+            state.control.finish(&queued, None);
+        }
+        assert!(state.control.is_idle());
+        let retried = import_world_datapacks_for_state(
+            &state, fixture.instance.version_id.clone(), Some(fixture.instance.id.clone()),
+            "World".into(), vec![source.display().to_string()],
+        ).await.unwrap();
+        assert_eq!(retried[0].file_name, "Incoming.zip");
+        assert_eq!(fs::read(packs(&fixture.game).join("Incoming.zip")).unwrap(), fs::read(source).unwrap());
+    });
+}
+
+#[test]
+fn datapack_import_rechecks_world_game_and_instance_before_publication() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for change in ["world", "replaced", "running", "reassigned", "restore"] {
+        let fixture = crate::state::SameRootFixture::new();
+        let world = fixture.game.join("saves/World");
+        fs::create_dir_all(&world).unwrap();
+        fs::write(world.join("level.dat"), b"level").unwrap();
+        let source = fixture.root().join("Incoming.zip");
+        write_zip_file(&source, &[("pack.mcmeta", br#"{"pack":{}}"#)]);
+        let state = Arc::new(fixture.state);
+        let active = state.clone();
+        let game = fixture.game.clone();
+        let id = fixture.instance.id.clone();
+        crate::test_points::hook(&source, "datapack-verified", move || match change {
+            "world" => fs::remove_file(game.join("saves/World/level.dat")).unwrap(),
+            "replaced" => fs::write(game.join("saves/World/level.dat"), b"new level").unwrap(),
+            "running" => active.games.fixture_running_directory(&game, Some("other")),
+            "restore" => {
+                let recovery = crate::instance_guards::backup_folder(&active, &id).unwrap();
+                fs::create_dir_all(&recovery).unwrap();
+                fs::write(recovery.join(crate::instance_guards::RESTORE_INTENT), b"pending").unwrap();
+            }
+            _ => active.update(|data| {
+                data.instances[0].game_directory = game.with_file_name("Other").display().to_string();
+                Ok(())
+            }).unwrap(),
+        });
+        let result = runtime.block_on(crate::datapacks::import_world_datapacks_for_state(
+            &state, fixture.instance.version_id, Some(fixture.instance.id), "World".into(),
+            vec![source.display().to_string()],
+        ));
+        let error = result.expect_err(change);
+        match change {
+            "running" => assert_eq!(error.code, "instance.running"),
+            "restore" => assert_eq!(error.code, "instance.restorePending"),
+            "reassigned" | "replaced" => assert_eq!(error.code, "storage.stateChanged"),
+            _ => {}
+        }
+        assert_eq!(crate::parts::file_count(world.join("datapacks")), 0);
+        assert!(!fixture.game.with_file_name("Other").exists());
+        assert!(state.control.is_idle());
+    }
 }
 
 #[test]

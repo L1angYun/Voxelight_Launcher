@@ -4,7 +4,7 @@ use crate::{
     content::{game_root, reject_path_links},
     errors::{AppResult, content::{DATAPACK_EXISTS, DATAPACK_INVALID, DATAPACK_MANIFEST_CONFLICT, DATAPACK_NOT_FOUND}, expected},
     instance_guards::stopped_game_root,
-    local_import::{LocalImport, import_verified_files},
+    local_import::{LocalImport, import_verified_files_checked},
     path_grants::PathGrants, state::LauncherState,
     storage::{publish_archive_file, remove_emptied_dir, rename_owned_directory, retry_transient_io, safe_join, sha256_bytes, validate_id},
 };
@@ -54,10 +54,13 @@ pub(crate) async fn toggle_world_datapack_for_state(
     world_folder: String,
     file_name: String,
 ) -> Result<WorldDatapack, String> {
-    let _guard = state.operation.lock().await;
+    let operation = state.local_game_operation(|| {
+        game_root(state, &version_id, instance_id.as_deref()).map(|(root, _)| root)
+    }).await;
     let (root, instance_id) = game_root(state, &version_id, instance_id.as_deref())?;
     let root = stopped_game_root(state, &root, instance_id.as_deref())?;
     tokio::task::spawn_blocking(move || {
+        let _guard = operation;
         toggle_world_datapack_in_root(&root, &world_folder, &file_name)
     })
     .await
@@ -525,14 +528,25 @@ pub(crate) fn datapack_zip_name(file_name: &str) -> Result<String, String> {
     Ok(format!("{stem}.zip"))
 }
 
+#[cfg(test)]
 pub(crate) fn import_world_datapacks_in_root(
     state: &LauncherState,
     root: &Path,
     world_folder: &str,
     paths: Vec<String>,
 ) -> AppResult<Vec<WorldDatapack>> {
+    import_world_datapacks_checked(state, root, world_folder, paths, || Ok(()))
+}
+
+fn import_world_datapacks_checked(
+    state: &LauncherState,
+    root: &Path,
+    world_folder: &str,
+    paths: Vec<String>,
+    recheck_game: impl Fn() -> Result<(), String>,
+) -> AppResult<Vec<WorldDatapack>> {
     let task = state.control.begin("local-resource-import", world_folder, "导入本地资源")?;
-    let result = import_datapack_files(state, root, world_folder, paths);
+    let result = import_datapack_files(state, root, world_folder, paths, recheck_game);
     let failure = result.as_ref().err().map(|error| error.detail.as_deref().unwrap_or(&error.code));
     state.control.finish(&task, failure);
     result
@@ -543,12 +557,20 @@ fn import_datapack_files(
     root: &Path,
     world_folder: &str,
     paths: Vec<String>,
+    recheck_game: impl Fn() -> Result<(), String>,
 ) -> AppResult<Vec<WorldDatapack>> {
     if paths.is_empty() || paths.len() > 100 {
         return Err(DATAPACK_INVALID.into());
     }
     let datapacks = world_datapacks_dir(root, world_folder)?;
     sweep_removed_packs(root, world_folder);
+    // The world can be replaced at the same path while ZIPs are being copied.
+    let level_stamp = || {
+        fs::symlink_metadata(datapacks.with_file_name("level.dat"))
+            .map(|meta| (meta.len(), meta.modified().ok(), meta.created().ok()))
+            .map_err(|e| e.to_string())
+    };
+    let original_level = level_stamp()?;
     if datapacks.exists() {
         let meta = fs::symlink_metadata(&datapacks).map_err(|e| e.to_string())?;
         if crate::storage::linked(&meta) || !meta.is_dir() {
@@ -598,13 +620,21 @@ fn import_datapack_files(
     }
     fs::create_dir_all(&datapacks).map_err(|e| e.to_string())?;
     reject_path_links(&datapacks)?;
-    import_verified_files(
+    import_verified_files_checked(
         state, &plan, "datapack", |_| DATAPACK_EXISTS.into(),
         |item, temporary| {
             if read_zip_pack_mcmeta(temporary)?.is_none() {
                 return Err(DATAPACK_INVALID.into());
             }
+            crate::test_points::at(&item.source, "datapack-verified");
             read_datapack_entry(temporary, &item.name)?.ok_or_else(|| DATAPACK_INVALID.to_string())
+        },
+        || {
+            recheck_game()?;
+            if world_datapacks_dir(root, world_folder)? != datapacks || level_stamp()? != original_level {
+                return Err(crate::errors::STORAGE_STATE_CHANGED.into());
+            }
+            cancellation.check()
         },
     ).map_err(|(error, imported)| expected(error).with_param("imported", imported))
 }
@@ -772,17 +802,37 @@ pub async fn import_world_datapacks(
                 .into_iter()
                 .map(|path| crate::storage::display_profile_path(&path))
                 .collect::<Vec<_>>();
-            let _guard = state.operation.lock().await;
-            let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
-            let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-            let shared = state.inner().clone();
-            tokio::task::spawn_blocking(move || {
-                import_world_datapacks_in_root(&shared, &root, &world_folder, paths)
-            })
-            .await
-            .map_err(|e| expected(e.to_string()))?
+            import_world_datapacks_for_state(&state, version_id, instance_id, world_folder, paths).await
         })
         .await
+}
+
+pub(crate) async fn import_world_datapacks_for_state(
+    state: &Arc<LauncherState>,
+    version_id: String,
+    requested_id: Option<String>,
+    world_folder: String,
+    paths: Vec<String>,
+) -> AppResult<Vec<WorldDatapack>> {
+    let operation = state.operation.clone().lock_owned().await;
+    let (root, instance_id) = game_root(state, &version_id, requested_id.as_deref())?;
+    let root = stopped_game_root(state, &root, instance_id.as_deref())?;
+    // Keep the single Downloads slot while unrelated local edits use their
+    // own game directory. A detached blocking worker still owns this guard.
+    let work = state.private_game_work(operation, &root);
+    let shared = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let _guard = work;
+        import_world_datapacks_checked(&shared, &root, &world_folder, paths, || {
+            let (current, current_id) = game_root(&shared, &version_id, requested_id.as_deref())?;
+            if current_id != instance_id || stopped_game_root(&shared, &current, current_id.as_deref())? != root {
+                return Err(crate::errors::STORAGE_STATE_CHANGED.into());
+            }
+            Ok(())
+        })
+    })
+    .await
+    .map_err(|e| expected(e.to_string()))?
 }
 
 #[tauri::command]
@@ -816,10 +866,13 @@ pub async fn delete_world_datapack(
     state
         .request_ledger
         .once(request_id.as_deref(), async {
-            let _guard = state.operation.lock().await;
+            let operation = state.local_game_operation(|| {
+                game_root(&state, &version_id, instance_id.as_deref()).map(|(root, _)| root)
+            }).await;
             let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
             let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
             tokio::task::spawn_blocking(move || {
+                let _guard = operation;
                 delete_world_datapack_in_root(&root, &world_folder, &file_name)
             })
             .await
