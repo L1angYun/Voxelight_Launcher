@@ -71,6 +71,7 @@ mod loader_commands;
 mod loader_installer;
 mod loader_parents;
 mod loader_profiles;
+mod loader_publication;
 mod loader_switch;
 mod loader_versions;
 mod loaders;

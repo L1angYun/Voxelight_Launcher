@@ -211,6 +211,7 @@ async fn install_with_effective_source_resolved_inner(
     validate_id(id)?;
     let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
     let root = root.as_path();
+    crate::loader_publication::recover(state, root)?;
     crate::instance_guards::require_version_available(state, root, id)?;
     fs::create_dir_all(root).map_err(|e| e.to_string())?;
     state.control.checkpoint().await?;

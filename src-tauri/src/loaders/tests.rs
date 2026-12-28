@@ -818,6 +818,9 @@ fn fake_patcher_output(stage: &Path, info: &OptifineJarInfo) {
     }
 }
 
+#[path = "publication_tests.rs"]
+mod publication_tests;
+
 fn local_library(name: &str, path: &str, bytes: &[u8]) -> Value {
     json!({"name":name,"downloads":{"artifact":{
         "path":path,"url":"","size":bytes.len(),"sha1":format!("{:x}",Sha1::digest(bytes))

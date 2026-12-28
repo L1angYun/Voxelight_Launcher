@@ -1,7 +1,8 @@
 //! Running the installers of Forge and NeoForge and checking what they produce.
 
 use crate::{
-    loader_profiles::{LibraryProgress, check_declared_loader_destination, controlled_loader_fetch, generated_artifact, library_progress, prepare_loader_profiles, set_library_artifact, sha1_file, validate_profile, write_profile},
+    loader_profiles::{LibraryProgress, check_declared_loader_destination, controlled_loader_fetch, generated_artifact, library_progress, plan_profile, prepare_loader_profiles, publish_profile as write_profile, set_library_artifact, sha1_file, validate_profile},
+    loader_publication::{Library, Publication},
     loader_versions::{loader_display_name, unavailable_version},
     state::LauncherState,
     storage::{safe_join, validate_id},
@@ -225,39 +226,6 @@ pub(crate) async fn run_installer(
     ).await
 }
 
-#[derive(Default)]
-pub(crate) struct PublishedLibraries(Vec<(PathBuf, Option<PathBuf>)>);
-
-impl PublishedLibraries {
-    fn rollback(&mut self) -> Result<(), String> {
-        let mut failed = None;
-        for (path, backup) in self.0.drain(..).rev() {
-            let restored = crate::storage::retry_transient_io(|| match &backup {
-                Some(backup) => fs::rename(backup, &path),
-                None => fs::remove_file(&path),
-            });
-            if let Err(error) = restored {
-                if backup.is_none() && error.kind() == std::io::ErrorKind::NotFound {
-                    continue;
-                }
-                let mut message = format!("{}{error}", crate::errors::LOADER_ROLLBACK_FAILED_PREFIX);
-                if let Some(backup) = backup {
-                    message.push_str(crate::errors::LOADER_ROLLBACK_BACKUP_SEPARATOR);
-                    message.push_str(&backup.to_string_lossy());
-                }
-                failed.get_or_insert(message);
-            }
-        }
-        failed.map_or(Ok(()), Err)
-    }
-}
-
-impl Drop for PublishedLibraries {
-    fn drop(&mut self) {
-        let _ = self.rollback();
-    }
-}
-
 /// Only libraries under the new, launcher-owned stage can be committed. Saves,
 /// options, profiles and unrelated files from the real game directory are untouched.
 pub(crate) async fn commit_staged_libraries(
@@ -268,6 +236,8 @@ pub(crate) async fn commit_staged_libraries(
     mut files: Vec<Download>,
     publisher_profiles: &[&Value],
 ) -> Result<String, String> {
+    state.games.require_root_stopped(root)?;
+    crate::loader_publication::recover(state, root)?;
     let source_root = safe_join(stage, "libraries")?;
     if !source_root.is_dir() {
         return Err("官方安装器未产出依赖库目录".into());
@@ -365,48 +335,40 @@ pub(crate) async fn commit_staged_libraries(
         }
     }
 
-    let mut published = PublishedLibraries::default();
+    state.control.checkpoint().await?;
+    let plan = plan_profile(state, root, profile)?;
+    if pending.is_empty() {
+        state.control.checkpoint().await?;
+        return write_profile(state, root, &plan);
+    }
+
+    let mut copies = Vec::with_capacity(pending.len());
+    for (source, live) in pending {
+        state.control.checkpoint().await?;
+        let relative = live.path.strip_prefix(&destination_root).map_err(|_| "加载器依赖路径越界")?
+            .to_string_lossy().replace('\\', "/");
+        let folder = root.to_owned();
+        let (part, staged) = tokio::task::spawn_blocking(move || Library::copy(&folder, &source, live, relative))
+            .await.map_err(|e| e.to_string())??;
+        state.control.checkpoint().await?;
+        if !crate::verified_downloads::file_valid(&staged).await? {
+            return Err("SHA-1 或文件大小校验失败".into());
+        }
+        copies.push(part);
+    }
+
+    state.control.checkpoint().await?;
+    let published = Publication::begin(state, root, &plan, copies)?;
     let result = async {
-        for (source, live) in pending {
+        for part in published.files() {
             state.control.checkpoint().await?;
-            let destination = live.path;
-            fs::create_dir_all(destination.parent().ok_or("依赖路径无效")?).map_err(|e| e.to_string())?;
-            let temporary = destination.with_extension(format!("launcher-{}.tmp", uuid::Uuid::new_v4()));
-            let path = temporary.clone();
-            let part = tokio::task::spawn_blocking(move || {
-                let part = crate::download_io::DownloadPart::create(path.clone())?;
-                fs::copy(source, path)?;
-                Ok::<_, std::io::Error>(part)
-            }).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-            state.control.checkpoint().await?;
-            if !crate::verified_downloads::file_valid(&Download { path: temporary, ..live }).await? {
-                return Err("SHA-1 或文件大小校验失败".into());
-            }
-            state.control.checkpoint().await?;
-            let backup = if destination.is_file() {
-                let backup = destination.with_extension(format!("launcher-{}.bak", uuid::Uuid::new_v4()));
-                fs::rename(&destination, &backup).map_err(|e| e.to_string())?;
-                Some(backup)
-            } else {
-                None
-            };
-            published.0.push((destination.clone(), backup));
-            part.publish(&destination).map_err(|e| e.to_string())?;
+            part.publish(root)?;
             crate::test_points::at(root, "library");
         }
         state.control.checkpoint().await?;
-        write_profile(state, root, profile)
+        write_profile(state, root, &plan)
     }.await;
-    if result.is_err() {
-        published.rollback()?;
-    } else {
-        for (_, backup) in published.0.drain(..) {
-            if let Some(backup) = backup {
-                let _ = crate::storage::retry_transient_io(|| fs::remove_file(&backup));
-            }
-        }
-    }
-    result
+    published.finish(result)
 }
 
 /// The checked artifacts to prefetch, plus how many declared a remote URL that
