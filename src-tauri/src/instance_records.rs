@@ -2,7 +2,7 @@
 
 use crate::{
     game_folders::{probe_folders, probe_present_folder},
-    instance_guards::normalized_folder_identity, loader_switch::owned_profile_key,
+    instance_guards::normalized_folder_identity, loader_switch::{owned_profile_key, profile_hash_matches},
     models::{Instance, Persisted},
     state::LauncherState,
     storage::{retry_transient_io, safe_join, sha256_bytes},
@@ -53,18 +53,6 @@ pub(crate) fn profile_is_owned(data: &Persisted, path: &Path) -> bool {
     fs::read(path)
         .map(|bytes| profile_hash_matches(&data.owned_profiles, path, &bytes))
         .unwrap_or(false)
-}
-
-/// Whether these bytes are exactly the profile Voxelight wrote at this path.
-/// Used by the launch resolver to trust its own named instance profiles.
-pub(crate) fn profile_hash_matches(
-    owned: &std::collections::BTreeMap<String, String>,
-    path: &Path,
-    bytes: &[u8],
-) -> bool {
-    owned
-        .get(&owned_profile_key(path))
-        .is_some_and(|expected| *expected == sha256_bytes(bytes))
 }
 
 /// The instances the library shows: never a hidden record, and never one whose

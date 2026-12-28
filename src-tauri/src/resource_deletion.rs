@@ -6,7 +6,7 @@ use crate::{
     resource_request::{ResourceKind, resource_file_name},
     state::LauncherState,
     storage::{linked, remove_emptied_dir, retry_transient_io, validate_id},
-    version_context::reject_links,
+    resource_paths::reject_links,
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, io::Read, path::{Path, PathBuf}};

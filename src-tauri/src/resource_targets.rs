@@ -3,13 +3,14 @@
 use crate::{
     errors::{AppError, AppResult},
     instance_guards::target_running,
-    models::{Instance, Persisted, ResourceDependency},
+    models::{Instance, ResourceDependency},
     resource_catalog::ResourceInstall,
-    resource_request::{ResourceKind, ResourceRequest, ResourceTarget as ReservedTarget},
+    resource_paths::{creation_receipt, into_instance},
+    resource_request::ResourceKind,
     state::LauncherState,
     version_context::{VersionSources, minecraft_context_in},
 };
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::{collections::HashSet, path::Path};
 
@@ -575,61 +576,6 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
-/// A version folder's name and ID can both be reused. Match the pinned task,
-/// the registration that was actually saved, and the launcher-written profile.
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct ResourceCreation {
-    pub(crate) task_id: String,
-    instance_id: String,
-    identity: String,
-}
-
-impl ResourceCreation {
-    fn new(data: &Persisted, task: &str, request: &ResourceRequest, instance: &Instance) -> Self {
-        let profile = Path::new(&instance.game_directory).join(format!("{}.json", instance.version_id));
-        let owned = data.owned_profiles.get(&crate::loader_switch::owned_profile_key(&profile));
-        let identity = serde_json::json!([
-            task, request, instance.id, instance.created_at, instance.version_id,
-            instance.game_folder, instance.game_directory, owned,
-        ]);
-        Self {
-            task_id: task.into(),
-            instance_id: instance.id.clone(),
-            identity: crate::storage::sha256_bytes(identity.to_string().as_bytes()),
-        }
-    }
-
-    pub(crate) fn recover(
-        &self, data: &Persisted, folder: &str, request: ResourceRequest,
-    ) -> Option<ResourceRequest> {
-        let ReservedTarget::Create { name, .. } = &request.target else { return None };
-        let mut matches = data.instances.iter().filter(|item| item.id == self.instance_id);
-        let instance = matches.next()?;
-        if matches.next().is_some() || !instance.is_version_folder() || !instance.isolated
-            || instance.hidden || instance.folder_missing_since.is_some() || instance.version_id != name.trim()
-            || Self::new(data, &self.task_id, &request, instance).identity != self.identity
-            || !data.config.game_folder_roots().contains(&instance.game_folder)
-        {
-            return None;
-        }
-        // Resolve from the configured folder only. The journal's path is a
-        // comparison guard and can never select a directory to read or write.
-        let root = crate::storage::configured_game_root(Path::new(&instance.game_folder)).ok()?;
-        if root != Path::new(folder) {
-            return None;
-        }
-        let directory = crate::storage::safe_join(&root, &format!("versions/{}", instance.version_id)).ok()?;
-        if directory != Path::new(&instance.game_directory) {
-            return None;
-        }
-        let profile = crate::storage::safe_join(&directory, &format!("{}.json", instance.version_id)).ok()?;
-        let bytes = crate::storage::read_local_profile(&profile, &instance.version_id).ok()?;
-        crate::instance_records::profile_hash_matches(&data.owned_profiles, &profile, &bytes)
-            .then(|| into_instance(request, instance))
-    }
-}
-
 /// `derived_from` is the loader folder the create's own install produced; it
 /// is hidden behind the new instance like the window's create flow does.
 pub(crate) async fn create_resource_instance_then_install<F, Fut>(
@@ -656,7 +602,7 @@ where
         derived_from,
         |data, instance| {
             if let Some(crate::downloads::RetryRequest::Resource { request }) = &retry {
-                data.pending_resource_creation = Some(ResourceCreation::new(data, task, request, instance));
+                data.pending_resource_creation = Some(creation_receipt(data, task, request, instance));
             }
         },
     )?;
@@ -674,22 +620,6 @@ where
     let install = result.map_err(|error| after_create_error(error, Some(&instance)))?;
     state.control.record_instance(task, &instance);
     Ok(ResourceInstanceResult { instance, install })
-}
-
-/// A Create request as an install into the instance it made (other requests unchanged).
-pub(crate) fn into_instance(request: ResourceRequest, instance: &Instance) -> ResourceRequest {
-    match request.target {
-        ReservedTarget::Create { file_id, resource_version_id, .. } => ResourceRequest {
-            target: ReservedTarget::Existing {
-                version_id: instance.version_id.clone(),
-                instance_id: Some(instance.id.clone()),
-                file_id,
-                resource_version_id,
-            },
-            ..request
-        },
-        target => ResourceRequest { target, ..request },
-    }
 }
 
 #[cfg(test)]

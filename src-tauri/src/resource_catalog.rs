@@ -4,10 +4,11 @@ use crate::{
     errors::{AppError, AppResult, expected, resources::{DISCOVER_REQUEST_INVALID, SEARCH_PAGE_LIMIT, VERSION_PAGE_LIMIT}},
     models::{ResourceProjectDetails, ResourceVersion},
     modrinth_api::is_zero,
+    resource_paths::{install_destination, resource_directory},
     resource_request::{ResourceKind, ResourceRequest, ResourceTarget as ReservedTarget, resource_file_name},
     state::LauncherState,
     storage::{linked, validate_id},
-    version_context::{context_for_version_for, resource_directory},
+    version_context::context_for_version_for,
 };
 use serde::Serialize;
 use std::{fs, path::PathBuf};
@@ -282,21 +283,14 @@ pub(crate) fn resource_context(
 pub(crate) fn bind_install_target(
     state: &LauncherState, task: &str, request: &ResourceRequest, created: bool,
 ) -> AppResult<()> {
-    let destination = install_destination(&state.snapshot()?, request)?;
-    state.control.bind_resource_destination(task, destination, created.then(|| request.clone()))?;
-    Ok(())
-}
-
-pub(crate) fn install_destination(data: &crate::models::Persisted, request: &ResourceRequest) -> AppResult<String> {
     let ReservedTarget::Existing { version_id, instance_id, .. } = &request.target else {
         return Err(crate::downloads::RETRY_UNSUPPORTED.into());
     };
-    let instance = crate::instance_paths::target_instance(data, version_id, instance_id.as_deref())?;
-    let registration = instance.map(|item| (&item.id, &item.created_at));
-    let kind = ResourceKind::parse(&request.resource_type)?;
-    let directory = resource_directory(data, version_id, instance_id.as_deref(), kind)?;
-    let identity = serde_json::to_vec(&(directory, registration)).map_err(|error| error.to_string())?;
-    Ok(crate::storage::sha256_bytes(&identity))
+    let destination = install_destination(
+        &state.snapshot()?, version_id, instance_id.as_deref(), &request.resource_type,
+    )?;
+    state.control.bind_resource_destination(task, destination, created.then(|| request.clone()))?;
+    Ok(())
 }
 
 /// The file a request for the latest one resolved to.

@@ -8,49 +8,6 @@ use crate::{
 use serde_json::Value;
 use std::{collections::HashSet, fs, path::{Path, PathBuf}};
 
-/// Uses the same version/instance selection as JVM launching.
-pub(crate) fn resource_directory(
-    data: &Persisted,
-    version_id: &str,
-    instance_id: Option<&str>,
-    kind: ResourceKind,
-) -> Result<PathBuf, String> {
-    safe_join(&resource_game(data, version_id, instance_id)?, kind.folder())
-}
-
-pub(crate) fn resource_game(
-    data: &Persisted, version_id: &str, instance_id: Option<&str>,
-) -> Result<PathBuf, String> {
-    validate_id(version_id)?;
-    // A request that names only a version still means the instance of that
-    // version, exactly like launch. Otherwise a shared instance would receive
-    // files in the version folder (or the reverse) depending on a global flag.
-    let instance = crate::instance_paths::target_instance(data, version_id, instance_id)?;
-    if let Some(instance) = instance {
-        if instance.version_id != version_id {
-            return Err("所选实例和 Minecraft 版本不一致，请重新选择".into());
-        }
-    }
-    let game_directory = crate::instance_paths::game_directory(&data.config, version_id, instance)?;
-    reject_links(&game_directory)?;
-    Ok(game_directory)
-}
-
-/// Reject reparse points as well as ordinary links, including a linked game root.
-pub(crate) fn reject_links(path: &Path) -> Result<(), String> {
-    if !path.is_absolute() {
-        return Err("游戏目录必须为绝对路径".into());
-    }
-    for component in path.ancestors() {
-        if let Ok(metadata) = fs::symlink_metadata(component) {
-            if linked(&metadata) {
-                return Err("资源目录包含符号链接或目录联接，拒绝访问外部目标".into());
-            }
-        }
-    }
-    Ok(())
-}
-
 /// The version folder the inheritance of `selected` ends in, and its loader.
 /// That folder can be a complete version under another name: use
 /// `minecraft_context` where the Minecraft version itself matters.

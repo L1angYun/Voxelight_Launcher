@@ -122,6 +122,7 @@ mod resource_catalog;
 mod resource_deletion;
 mod resource_downloads;
 mod resource_history;
+mod resource_paths;
 mod resource_projects;
 mod resource_recovery;
 mod resource_request;

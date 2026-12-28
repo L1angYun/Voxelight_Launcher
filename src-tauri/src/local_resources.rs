@@ -7,7 +7,7 @@ use crate::{
     resource_deletion::{delete_batch_using, require_resource_stopped},
     resource_downloads::same_name_error, resource_request::ResourceKind, state::LauncherState,
     storage::{safe_join, validate_id},
-    version_context::{reject_links, resource_directory},
+    resource_paths::{reject_links, resource_directory},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::Arc};
@@ -67,7 +67,7 @@ pub(crate) async fn toggle_resource_for_state(
     validate_id(&file_name)?;
     let target = {
         let _operation = state.local_game_operation(|| {
-            crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())
+            crate::resource_paths::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())
         }).await;
         require_resource_stopped(state, &version_id, instance_id.as_deref())
             .map_err(|error| error.detail.unwrap_or(error.code))?;
@@ -185,7 +185,7 @@ pub async fn toggle_resource(
             validate_id(&file_name)?;
             let target = {
                 let _operation = state.local_game_operation(|| {
-                    crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())
+                    crate::resource_paths::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())
                 }).await;
                 // Enabling or disabling is a write to the game directory.
                 require_resource_stopped(&state, &version_id, instance_id.as_deref())?;

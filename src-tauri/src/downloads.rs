@@ -214,11 +214,12 @@ impl DownloadJob {
         }
         // This task already registered an instance. If its identity can no
         // longer be verified, require a fresh choice instead of creating again.
-        let recovered = self.retry_folder().and_then(|folder| receipt.recover(data, folder, request));
+        let recovered = self.retry_folder().and_then(|folder| {
+            crate::resource_paths::recover_creation(receipt, data, folder, request)
+        });
         self.retry = None;
         self.resource_destination = None;
-        let Some(request) = recovered else { return };
-        let Ok(destination) = crate::resource_catalog::install_destination(data, &request) else { return };
+        let Some((request, destination)) = recovered else { return };
         self.resource_destination = Some(destination);
         self.retry = Some(RetryRequest::Resource { request }.stored());
     }

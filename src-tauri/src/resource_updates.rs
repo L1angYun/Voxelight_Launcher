@@ -8,7 +8,7 @@ use crate::{
     resource_history::batch,
     resource_transactions::{InstallTarget, WorkingFolder},
     resource_deletion::require_resource_stopped, resource_request::ResourceKind, state::LauncherState,
-    version_context::resource_directory,
+    resource_paths::resource_directory,
 };
 use serde::Serialize;
 use std::{fs, path::{Path, PathBuf}, sync::Arc};
@@ -287,7 +287,7 @@ pub(crate) async fn update_resources_for_state(
     if updates.is_empty() {
         return Err("Empty resource update".into());
     }
-    let game = crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())?;
+    let game = crate::resource_paths::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())?;
     let total = updates.len();
     let task = state.control.begin("resource-update", &format!("batch:{total}"), "更新资源及必需前置")?;
     let owner = state.private_game_work(operation, &game);
@@ -415,7 +415,7 @@ async fn stage_updates(
                 let publication = batch.publish(
                     &game, &transaction, crate::resource_transactions::require_no_pending, &|| cancel.check(),
                     || {
-                        if crate::version_context::resource_game(&state.snapshot()?, &version, instance.as_deref())? != game {
+                        if crate::resource_paths::resource_game(&state.snapshot()?, &version, instance.as_deref())? != game {
                             return Err(crate::errors::RESOURCE_PLAN_CHANGED.into());
                         }
                         require_resource_stopped(&state, &version, instance.as_deref())?;
@@ -452,7 +452,7 @@ pub(crate) async fn history_for_state(
     state: &Arc<LauncherState>, version_id: String, instance_id: Option<String>, kind: ResourceKind,
 ) -> Result<Vec<crate::resource_transactions::ResourceHistory>, String> {
     let operation = state.local_game_operation(|| {
-        crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())
+        crate::resource_paths::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())
     }).await;
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
