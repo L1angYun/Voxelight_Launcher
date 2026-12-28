@@ -154,12 +154,15 @@ test("one real cursor point pool migrates from pointer onto the whole card and b
   const prior = await arcs();
   await card.locator(".vx-instance-card__select").hover();
   await expect(card).toHaveAttribute("data-halo-owned", "true");
-  await page.waitForTimeout(100);
-  const moving = await arcs();
+  // Ownership can change before the first frame with a visible displacement.
+  let moving: number[][] = [];
+  await expect.poll(async () => {
+    moving = await arcs();
+    return moving.some((point, index) => Math.hypot(point[0] - prior[index % 30][0], point[1] - prior[index % 30][1]) > 2);
+  }).toBe(true);
   await page.screenshot({ path: resolve(evidence, "cursor-02-migrating-card.png") });
   expect(moving.length).toBeGreaterThanOrEqual(12);
   expect(moving.length).toBeLessThanOrEqual(64);
-  expect(moving.some((point, index) => Math.hypot(point[0] - prior[index % 30][0], point[1] - prior[index % 30][1]) > 2)).toBe(true);
   await page.waitForTimeout(1100);
   const bounds = (await card.boundingBox())!;
   const snapshot = await page.evaluate(() => {
