@@ -2,7 +2,7 @@
 
 use crate::{
     errors::{AppResult, expected},
-    instance_profiles::{copy_profile_base, copy_profile_metadata, default_instance_name, folder_name_taken, official_version_name, prepare_isolated_folders, profile_backup_token, require_non_official_folder_name, unique_version_folder_name, validate_instance_name, vanilla_terminal_profile, write_instance_profile},
+    instance_profiles::{copy_profile_base, copy_profile_metadata, default_instance_name, folder_name_taken, official_version_name, prepare_isolated_folders, profile_backup_token, require_non_official_folder_name, unique_unreserved_version_folder_name, validate_instance_name, vanilla_terminal_profile, write_instance_profile},
     loader_parents::LoaderParents, minecraft, models::Instance,
     state::{LauncherState, Shared},
     storage::{safe_join, validate_id, validate_version_folder_name},
@@ -372,11 +372,15 @@ pub(crate) async fn copy_instance_inner(
     let root = crate::storage::configured_game_root(Path::new(&source.game_folder))?;
     let name = match name.filter(|name| !name.trim().is_empty()) {
         Some(name) => validate_version_folder_name(name)?,
-        None => unique_version_folder_name(&root, &format!("{} Copy", source.name), &source.version_id),
+        None => unique_unreserved_version_folder_name(
+            state, &data.instances, &source.game_folder, &root, &format!("{} Copy", source.name), &source.version_id,
+        ),
     };
     require_non_official_folder_name(state, &data.config, &name)?;
     crate::instance_guards::require_version_available(state, &root, &name)?;
-    if folder_name_taken(&root, &name) {
+    if folder_name_taken(&root, &name)
+        || crate::instance_profiles::version_folder_name_registered(&data.instances, &source.game_folder, &name)
+    {
         return Err(crate::errors::INSTANCE_FOLDER_NAME_TAKEN.into());
     }
     state.games.require_instance_stopped(instance_id)?;
@@ -435,8 +439,7 @@ fn copy_and_register(
         crate::instance_scan::require_version_owner(
             &data.instances, &id, &source_for_record.game_folder, &name_for_record,
         )?;
-        // A stale record for a folder that vanished keeps this id for its
-        // 30-day grace period. Replace it instead of storing a duplicate id.
+        // A scan may already have registered the newly published copy.
         data.instances.retain(|instance| instance.id != id);
         data.owned_profiles.insert(owned_key.clone(), profile_hash.clone());
         let instance = Instance {

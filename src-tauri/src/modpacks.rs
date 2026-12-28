@@ -369,26 +369,10 @@ pub(crate) fn import_folder_name(
     desired: &str,
     fallback: &str,
 ) -> Result<String, String> {
-    // A scan can see the published folder before registration. Do not let
-    // it revive a missing instance with its old shared game directory.
     let data = state.snapshot()?;
-    let reserved = |name: &str| {
-        // Match the scanner's case folding before the new directory exists.
-        let same_name = |saved: &str| saved.chars().flat_map(char::to_uppercase)
-            .eq(name.chars().flat_map(char::to_uppercase));
-        if data.instances.iter().any(|instance| {
-            crate::models::same_game_folder_path(&instance.game_folder, &config.game_directory)
-                && ((instance.is_version_folder() && same_name(&instance.version_id))
-                    || instance.derived_from.as_deref().is_some_and(same_name))
-        }) {
-            return true;
-        }
-        // An unfinished restore or pack update keeps its parked folder's name.
-        crate::instance_guards::require_version_available(state, root, name).is_err_and(|error| {
-            matches!(error.as_str(), crate::errors::RESTORE_PENDING | crate::errors::CONVERSION_PENDING)
-        })
-    };
-    let allocate = |label: &str| crate::instance_profiles::unique_version_folder_name_unless(root, label, fallback, reserved);
+    let allocate = |label: &str| crate::instance_profiles::unique_unreserved_version_folder_name(
+        state, &data.instances, &config.game_directory, root, label, fallback,
+    );
     let mut name = allocate(desired);
     // A numeric suffix still looks like a Fabric or Quilt installer id.
     if crate::instance_profiles::installer_shaped_folder_name(&name) {
