@@ -804,6 +804,60 @@ fn picking_a_managed_runtime_refreshes_the_last_used_marker() {
 }
 
 #[test]
+fn runtime_repair_preserves_occupied_backup_and_recreated_files_across_retry() {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    for backup_is_directory in [true, false] {
+        let fixture = RuntimeSweepFixture::new();
+        let staging = fixture.data.join("runtime-staging");
+        let backup = staging.join("previous/java-runtime-gamma/17");
+        let live = fixture.data.join("runtimes/java-runtime-gamma/17");
+        let executable = Path::new("bin").join(JAVA_EXECUTABLE);
+        let original = if backup_is_directory { backup.join(&executable) } else { backup.clone() };
+        fs::create_dir_all(original.parent().unwrap()).unwrap();
+        fs::write(&original, b"original").unwrap();
+        fs::create_dir_all(live.join("conf")).unwrap();
+        fs::write(live.join("conf/local.txt"), b"personal").unwrap();
+        crate::java_runtimes::recover_runtime_replacements(&fixture.data);
+
+        let mut stage = create_runtime_stage(&fixture.data).unwrap();
+        let manifest = json!({"files": {(format!("bin/{JAVA_EXECUTABLE}")): {
+            "type": "file", "downloads": {"raw": {
+                "url": "", "size": 3, "sha1": format!("{:x}", Sha1::digest(b"new"))
+            }}
+        }}});
+        fs::create_dir(stage.path().join("bin")).unwrap();
+        fs::write(stage.path().join(&executable), b"new").unwrap();
+        fs::write(stage.path().join("runtime-manifest.json"), manifest.to_string()).unwrap();
+        assert!(runtime.block_on(managed_runtime_intact(stage.path())));
+
+        // The verified source disappears just before its final rename.
+        let unavailable = staging.join("unavailable");
+        fs::rename(stage.path(), &unavailable).unwrap();
+        assert!(publish_runtime(&mut stage, &live).is_err());
+        assert_eq!(fs::read(&original).unwrap(), b"original");
+        assert_eq!(fs::read(live.join("conf/local.txt")).unwrap(), b"personal");
+        fs::rename(&unavailable, stage.path()).unwrap();
+
+        publish_runtime(&mut stage, &live).unwrap();
+        crate::java_runtimes::recover_runtime_replacements(&fixture.data);
+        clean_runtime_stages(&staging, std::time::SystemTime::now() + Duration::from_secs(25 * 3600));
+        sweep_runtimes(&fixture.state(|_| {}));
+        assert!(runtime.block_on(managed_runtime_intact(&live)));
+        assert_eq!(fs::read(live.join(&executable)).unwrap(), b"new");
+        assert!(!live.join("conf/local.txt").exists());
+        assert!(fs::read_dir(&staging).unwrap().flatten()
+            .any(|entry| fs::read(entry.path().join("conf/local.txt")).is_ok_and(|bytes| bytes == b"personal")));
+        if backup_is_directory {
+            let mut copies = Vec::new();
+            crate::java_runtimes::find_java(&staging, 8, &mut copies);
+            assert!(copies.iter().any(|path| fs::read(path).is_ok_and(|bytes| bytes == b"original")));
+        } else {
+            assert_eq!(fs::read(&original).unwrap(), b"original");
+        }
+    }
+}
+
+#[test]
 fn aurora_restart_restores_only_unpublished_java_replacements() {
     let fixture = RuntimeSweepFixture::new();
     let backup = fixture.data.join("runtime-staging/previous/java-runtime-gamma");
