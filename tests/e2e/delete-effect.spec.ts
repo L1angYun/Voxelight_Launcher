@@ -55,12 +55,23 @@ const rows = (page: Page) => page.locator(".vx-resource-file-row");
 const row = (page: Page, name: string) => rows(page).filter({ hasText: name });
 const effect = (page: Page) => page.evaluate(() => (window as unknown as { crumble: { canvases: number; highest: number; limit: number; besideNotices: boolean } }).crumble);
 
+async function confirmDelete(page: Page, inspectFrame: boolean) {
+  if (inspectFrame) {
+    // A round trip through the browser can outlast the effect. Advance through
+    // real canvas paints, then hold a frame while the test inspects the row.
+    await page.clock.install();
+    await page.clock.pauseAt(new Date(await page.evaluate(() => Date.now()) + 1000));
+  }
+  await page.locator("dialog[open]").getByRole("button", { name: "Confirm" }).click();
+  if (inspectFrame) await page.clock.runFor(160);
+}
+
 /** Deletes one file from its own menu and says where its row stood. */
-async function deleteOne(page: Page, name: string) {
+async function deleteOne(page: Page, name: string, inspectFrame = false) {
   await row(page, name).locator(".vx-content-more").click();
   await page.getByRole("menuitem", { name: "Delete" }).click();
   const place = (await row(page, name).boundingBox())!.y;
-  await page.locator("dialog[open]").getByRole("button", { name: "Confirm" }).click();
+  await confirmDelete(page, inspectFrame);
   return place;
 }
 
@@ -83,9 +94,10 @@ for (const theme of ["light", "dark"] as const) {
 test("a deleted row falls apart, out of reach, and its place closes", async ({ page }) => {
   await openPacks(page, { effects: "full" });
   const below = row(page, "aurora-03");
-  const place = await deleteOne(page, "aurora-02");
+  const place = await deleteOne(page, "aurora-02", true);
   await expect(page.locator(".vx-crumble")).toHaveCount(1);
   await expect(row(page, "aurora-02")).toHaveAttribute("inert", "");
+  await page.clock.resume();
   await expect(rows(page)).toHaveCount(PACKS.length - 1);
   await expect(page.locator(".vx-crumble")).toHaveCount(0);
   await expect.poll(async () => Math.abs((await below.boundingBox())!.y - place)).toBeLessThan(1);
@@ -151,8 +163,9 @@ test("the pieces of rows half under the tabs stay below them", async ({ page }) 
     scroller.scrollBy({ top: middle.top + middle.height / 2 - document.querySelector(".vx-instance-tabstrip")!.getBoundingClientRect().bottom, behavior: "instant" });
   });
   await page.locator(".vx-fluid-tray").getByRole("button", { name: "Delete" }).click();
-  await page.locator("dialog[open]").getByRole("button", { name: "Confirm" }).click();
+  await confirmDelete(page, true);
   await expect(page.locator(".vx-crumble")).toHaveCount(1);
+  await page.clock.resume();
   await expect(rows(page)).toHaveCount(0);
   await expect(page.locator(".vx-crumble")).toHaveCount(0);
   const { highest, limit } = await effect(page);
