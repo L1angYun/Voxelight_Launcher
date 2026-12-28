@@ -1,5 +1,10 @@
 //! Backing up a world and bringing one in.
 
+mod direct_copy;
+#[cfg(test)]
+mod tests;
+
+use direct_copy::PendingCopy;
 use crate::{
     content::{MAX_WORLD_BYTES, MAX_WORLD_FILES, World, copy_content, copy_content_checked, game_root, hash, world_info},
     instance_guards::stopped_game_root,
@@ -318,13 +323,19 @@ pub(crate) fn copy_world_fallback(
             staged.preserve();
             return Ok(());
         }
+        // Directory moves can fail even when individual files can be published.
+        // Reuse the verified copy so no partial file ever occupies its final name.
+        return PendingCopy::start(state, staged.path(), destination, files);
     }
 
-    // Some Windows volumes refuse directory renames even for a fresh staging directory.
-    let mut owned = crate::staging::StagingDirectory::create(destination.to_owned())?;
-    copy_world_files(state, source, owned.path(), files)?;
-    owned.preserve();
-    Ok(())
+    // If the outer stage itself was refused, keep level.dat one folder below
+    // the scratch directory so that Minecraft cannot mistake it for a save.
+    let saves = destination.parent().ok_or("世界目录无效")?;
+    let scratch = safe_join(saves, &format!(".world-import-{}", uuid::Uuid::new_v4()))?;
+    let staged = crate::staging::StagingDirectory::create(scratch)?;
+    let payload = safe_join(staged.path(), "files")?;
+    copy_world_files(state, source, &payload, files)?;
+    PendingCopy::start(state, &payload, destination, files)
 }
 
 pub(crate) fn import_world_inner(
@@ -361,7 +372,9 @@ pub(crate) fn import_world_inner(
     if folder.starts_with(".world-import-") {
         return Err(crate::errors::content::WORLD_RESERVED_NAME.into());
     }
-    if safe_join(&saves, &folder)?.exists() {
+    let requested = safe_join(&saves, &folder)?;
+    let pending = PendingCopy::find(&requested);
+    if pending.is_none() && requested.exists() {
         if name.as_deref().is_some_and(|name| !name.trim().is_empty()) {
             return Err("同名世界已存在，请使用新的世界目录名".into());
         }
@@ -445,6 +458,11 @@ pub(crate) fn import_world_inner(
     }
     crate::file_inventory::sync_checkpoint(state)?;
     fs::create_dir_all(&saves).map_err(|e| e.to_string())?;
+    if let Some(pending) = pending {
+        let files = crate::file_inventory::collect_files_controlled(staged.path(), Some(state))?;
+        pending.finish(state, staged.path(), &destination, &files)?;
+        return Ok(world);
+    }
     if destination.exists() {
         staged.preserve();
         return Err("导入期间出现同名世界，未覆盖；暂存副本保留".into());
