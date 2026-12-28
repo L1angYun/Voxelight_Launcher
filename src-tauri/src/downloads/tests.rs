@@ -1768,11 +1768,106 @@ fn aurora_expiration_keeps_claimed_launches_and_unrelated_tasks() {
     let claimed = control.reserve_launch("Aurora2", None).unwrap();
     control.claim_launch(&claimed, "Aurora2", None).unwrap();
     let other = control.enqueue("install", "1.21", "Aurora").unwrap();
-    control.expire_launch_reservations(Instant::now() + Duration::from_secs(180));
+    control.expire_unclaimed_reservations(Instant::now() + Duration::from_secs(180));
     assert_eq!(job(&control, &abandoned).status, "cancelled");
     assert_eq!(job(&control, &claimed).status, "queued");
     assert_eq!(job(&control, &other).status, "queued");
     control.cancel(&claimed);
     control.cancel(&other);
     assert!(control.is_idle());
+}
+
+fn discover_state(journal: &Journal) -> LauncherState {
+    let game = journal.0.join("game");
+    fs::create_dir(&game).unwrap();
+    let mut data = crate::models::Persisted::default();
+    data.config.game_directory = game.to_string_lossy().into_owned();
+    data.config.game_folders.clear();
+    let mut state = LauncherState::test_fixture(journal.0.clone(), data, crate::storage::test_client());
+    state.control = journal.load();
+    state.control.set_retry_folder(&game.to_string_lossy());
+    state
+}
+
+fn discover_request(instance: &str) -> ResourceRequest {
+    ResourceRequest {
+        source: ResourceSource::Modrinth,
+        project_id: "AANobbMI".into(),
+        resource_type: "mod".into(),
+        target: ResourceTarget::Existing {
+            version_id: "1.21.1".into(),
+            instance_id: Some(instance.into()),
+            file_id: None,
+            resource_version_id: None,
+        },
+    }
+}
+
+#[test]
+fn discover_reservation_timeout_releases_the_update_gate_after_reload() {
+    let journal = Journal::new(serde_json::Value::Null);
+    let state = discover_state(&journal);
+    let control = &state.control;
+    let busy = || {
+        let activity = crate::updates::activity(&state, &Default::default(), &Default::default()).unwrap();
+        crate::updates::install::busy_reason(activity)
+    };
+    let id = control.reserve_resource(discover_request("Aurora")).unwrap();
+    let now = Instant::now();
+    control.expire_unclaimed_reservations(now + Duration::from_secs(90));
+    assert_eq!(busy(), Some("update.tasksRunning"));
+    assert_eq!(job(control, &id).status, "queued");
+
+    control.expire_unclaimed_reservations(now + Duration::from_secs(180));
+    assert_eq!(busy(), None, "the abandoned reservation still blocks launcher updates");
+    assert_eq!(job(control, &id).status, "cancelled");
+    assert_eq!(job(&journal.load(), &id).status, "cancelled");
+}
+
+#[test]
+fn discover_reservation_timeout_rejects_a_late_claim_before_the_next_sweep() {
+    let control = DownloadControl::default();
+    let request = discover_request("Aurora");
+    let old = control.reserve_resource(request.clone()).unwrap();
+    control.scheduler.lock().unwrap().live.get_mut(&old).unwrap().claim_deadline = Some(Instant::now());
+    let fresh = control.reserve_resource(request.clone()).unwrap();
+
+    assert_eq!(control.claim_resource(&old, request.clone()).unwrap_err(), CANCELLED);
+    assert!(!control.activate(&old));
+    assert_eq!(job(&control, &old).status, "cancelled");
+    control.claim_resource(&fresh, request).unwrap();
+    assert!(control.activate(&fresh));
+    control.finish(&fresh, None);
+    assert!(control.is_idle());
+}
+
+#[test]
+fn discover_reservation_timeout_keeps_other_instances_running_and_waiting() {
+    tauri::async_runtime::block_on(async {
+        let journal = Journal::new(serde_json::Value::Null);
+        let state = discover_state(&journal);
+        let control = &state.control;
+        let guard = state.operation.lock().await;
+        let active = control.reserve_resource(discover_request("Active")).unwrap();
+        control.claim_resource(&active, discover_request("Active")).unwrap();
+        assert!(control.activate(&active));
+        let abandoned = control.reserve_resource(discover_request("Gone")).unwrap();
+        let waiting = control.reserve_resource(discover_request("Waiting")).unwrap();
+        let task = crate::resource_tasks::with_reserved_resource_task(
+            &state, &waiting, discover_request("Waiting"), async { Ok(()) },
+        );
+        tokio::pin!(task);
+        assert!(futures_util::poll!(&mut task).is_pending());
+
+        control.expire_unclaimed_reservations(Instant::now() + Duration::from_secs(180));
+        assert_eq!(job(control, &abandoned).status, "cancelled");
+        assert_eq!(job(control, &active).status, "running");
+        assert_eq!(job(control, &waiting).status, "queued");
+        control.finish(&active, None);
+        assert!(!control.is_idle());
+        drop(guard);
+        task.await.unwrap();
+        assert_eq!(job(control, &waiting).status, "completed");
+        assert!(control.is_idle());
+    });
 }
