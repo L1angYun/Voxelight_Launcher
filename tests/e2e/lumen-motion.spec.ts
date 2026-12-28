@@ -87,6 +87,55 @@ async function sample(page: Page, act: string, probe: string, ms: number): Promi
   }), [act, probe, ms] as const);
 }
 
+/** Drive the same timers, RAF callbacks and native transitions even if the GPU skips a whole fade. */
+async function pacedSamples(page: Page, { native, layout, cssOnly }: { native?: string; layout?: boolean; cssOnly?: boolean } = {}) {
+  if (!cssOnly) {
+    // Pause once for the whole interaction. Start the virtual clock before the target
+    // so that a delayed browser round trip cannot make pauseAt go backwards.
+    const start = new Date();
+    await page.clock.install({ time: new Date(start.getTime() - 60_000) });
+    await page.clock.pauseAt(start);
+  }
+  const cdp = native && await page.context().newCDPSession(page);
+  if (cdp) await cdp.send("Animation.enable");
+  return async (act: string, probe: string, ms: number) => {
+    // Hold the document timeline only until we capture the new native transitions.
+    if (cdp) await cdp.send("Animation.setPlaybackRate", { playbackRate: 0 });
+    const draw = await page.evaluateHandle(([act, probe, native, layout]) => {
+      const read = new Function("return (" + probe + ")") as () => Omit<Sample, "t">;
+      let running: Animation[] | undefined;
+      new Function(act)();
+      return async (t: number) => {
+        if (native && t > 0) {
+          // Keep the browser's original duration, delay and easing. Advance only running effects.
+          running ??= [...document.querySelectorAll(native)].flatMap((node) => node.getAnimations())
+            .filter((animation) => animation.playState === "running" && animation.playbackRate === 1);
+          running = running.filter((animation) => {
+            const active = t < Number(animation.effect?.getComputedTiming().endTime);
+            animation.playbackRate = active ? 0 : 1;
+            animation.currentTime = t;
+            return active;
+          });
+        }
+        // Let the browser lay out the changing report and paint the composer's native placeholder.
+        if (layout) await new Promise<void>((done) => {
+          const observer = new ResizeObserver(() => { observer.disconnect(); done(); });
+          observer.observe(document.querySelector("dialog.vx-assistant-dialog")!);
+        });
+        return { t, ...read() } as Sample;
+      };
+    }, [act, probe, native, layout] as const);
+    // Include the actual starting size. A fast ease can already be a third of the way at 16 ms.
+    const frames = [await draw.evaluate((read) => read(0))];
+    for (let t = 0; t < ms; t += 16) {
+      if (!cssOnly) await page.clock.runFor(16);
+      frames.push(await draw.evaluate((read, time) => read(time), t + 16));
+      if (cdp && t === 0) await cdp.send("Animation.setPlaybackRate", { playbackRate: 1 });
+    }
+    return frames;
+  };
+}
+
 const DIALOG = `document.querySelector("dialog.vx-assistant-dialog")`;
 const SLOT = `${DIALOG}.querySelector(".vx-threads__slot:not([inert])")`;
 const VIEW = `${SLOT}.querySelector(".vx-assistant-transcript")`;
@@ -110,14 +159,9 @@ test("Aurora checks that Lumen's glass keeps its frost while the window fades in
     return { own: Number(getComputedStyle(surface).opacity), around };
   })()`;
   const key = `document.activeElement.dispatchEvent(new KeyboardEvent("keydown", { key: "K", code: "KeyK", ctrlKey: true, shiftKey: true, bubbles: true }))`;
-  // Sample the same CSS transitions at quarter speed. A busy compositor
-  // can otherwise present only two frames before the closing sheet is gone.
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send("Animation.enable");
-  const rate = 0.25;
-  await cdp.send("Animation.setPlaybackRate", { playbackRate: rate });
+  const measure = await pacedSamples(page, { native: "dialog.vx-assistant-dialog, .vx-assistant-surface", cssOnly: true });
   for (const [name, act] of [["open", key], ["close", press("Close dialog")]] as const) {
-    const frames = (await sample(page, act, probe, 500 / rate)).filter((frame) => frame.own >= 0);
+    const frames = (await measure(act, probe, 500)).filter((frame) => frame.own >= 0);
     expect(frames.length, name).toBeGreaterThan(2);
     expect(Math.min(...frames.map((frame) => frame.around)), `${name}: opacity around the glass`).toBe(1);
     expect(frames.some((frame) => frame.own > 0.02 && frame.own < 0.98), `${name}: the glass itself fades`).toBe(true);
@@ -131,7 +175,8 @@ test("Lumen lets the welcome go and carries the message up from the composer", a
   const field = page.locator(".vx-assistant-composer textarea");
   await field.fill("Why does Aurora stutter?");
   const from = (await field.boundingBox())!;
-  const frames = await sample(page, `${DIALOG}.querySelector(".vx-assistant-composer button[type=submit]").click()`, `(() => {
+  const measure = await pacedSamples(page, { native: ".vx-assistant-leaving", layout: true });
+  const frames = await measure(`${DIALOG}.querySelector(".vx-assistant-composer button[type=submit]").click()`, `(() => {
     const leaving = ${DIALOG}.querySelector(".vx-assistant-leaving");
     const flying = ${DIALOG}.querySelector(".vx-assistant-sent");
     const bubble = ${DIALOG}.querySelector(".vx-assistant-message--user");
@@ -167,7 +212,8 @@ test("Lumen glides to a finished answer instead of jumping", async ({ page }) =>
   await ask(page, "First");
   await expect.poll(() => page.evaluate(() => typeof (window as unknown as { __reply?: unknown }).__reply)).toBe("function");
   await page.waitForTimeout(700);
-  const frames = await sample(page, "window.__reply()",
+  const measure = await pacedSamples(page);
+  const frames = await measure("window.__reply()",
     `({ top: ${VIEW}.scrollTop, rest: ${VIEW}.scrollHeight - ${VIEW}.clientHeight - ${VIEW}.scrollTop,
       jump: Number(getComputedStyle(${SLOT}.querySelector(".vx-assistant-jump")).opacity) })`, 1200);
   const end = frames.at(-1)!;
@@ -260,8 +306,9 @@ test("Aurora checks that Lumen's approval card opens its own space and keeps the
   })()`;
   const field = page.locator(".vx-assistant-composer textarea");
   await field.fill("Change the notes");
-  const opened = await sample(page, `${DIALOG}.querySelector(".vx-assistant-composer button[type=submit]").click()`, probe, 1200);
-  const closed = await sample(page, `[...${SLOT}.querySelectorAll(".vx-assistant-approval button")].at(-1).click()`, probe, 1200);
+  const measure = await pacedSamples(page, { native: ".vx-assistant-approval, .vx-assistant-locked" });
+  const opened = await measure(`${DIALOG}.querySelector(".vx-assistant-composer button[type=submit]").click()`, probe, 1200);
+  const closed = await measure(`[...${SLOT}.querySelectorAll(".vx-assistant-approval button")].at(-1).click()`, probe, 1200);
   for (const [name, frames] of [["open", opened], ["close", closed]] as const) {
     const full = Math.max(...frames.map((frame) => frame.card));
     expect(full, name).toBeGreaterThan(100);
@@ -283,7 +330,8 @@ test("Lumen glides to a report's details as they open", async ({ page }) => {
   await ask(page, "Second");
   await expect(page.locator(".vx-assistant-child__toggle")).toHaveCount(2);
   await settled(page);
-  const frames = await sample(page, `[...${SLOT}.querySelectorAll(".vx-assistant-child__toggle")].at(-1).click()`, `(() => {
+  const measure = await pacedSamples(page, { layout: true });
+  const frames = await measure(`[...${SLOT}.querySelectorAll(".vx-assistant-child__toggle")].at(-1).click()`, `(() => {
     const top = ${VIEW}.scrollTop;
     return { top, inside: [...${SLOT}.querySelectorAll(".vx-assistant-child__toggle")].at(-1).getBoundingClientRect().top - ${VIEW}.getBoundingClientRect().top };
   })()`, 900);
@@ -310,10 +358,11 @@ test("Lumen dissolves from one sub-agent step to the next", async ({ page }) => 
   await page.evaluate(() => (window as unknown as { __child(state: string): void }).__child("queued"));
   await expect(page.locator(".vx-assistant-thinking__child")).toHaveCount(1);
   await settled(page);
-  const swap = await sample(page, `window.__child("running", "get_game_log")`, probe, 500);
+  const measure = await pacedSamples(page, { native: ".vx-assistant-thinking__child" });
+  const swap = await measure(`window.__child("running", "get_game_log")`, probe, 500);
   expect(swap.some((frame) => frame.count === 2 && frame.first > 0.02 && frame.first < 0.98), "the old line fades out").toBe(true);
   expect(swap.at(-1)).toMatchObject({ count: 1, last: 1 });
-  const leave = await sample(page, `window.__child("completed")`, probe, 500);
+  const leave = await measure(`window.__child("completed")`, probe, 500);
   expect(leave.some((frame) => frame.last > 0.02 && frame.last < 0.98), "the last line fades out").toBe(true);
   expect(leave.at(-1)!.count).toBe(0);
   await page.evaluate(() => (window as unknown as { __reply(): void }).__reply());
