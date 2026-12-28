@@ -503,6 +503,20 @@ impl Drop for FileWrite {
     }
 }
 
+// Downloads share a single active task and its cancellation signal. A private
+// stage can lend the operation lock only to short, non-download commands on a
+// separate game. Keep those commands serialized with each other as well.
+pub(crate) struct PrivateGameWork {
+    game: Option<PathBuf>,
+    operation: Arc<tokio::sync::OwnedMutexGuard<()>>,
+    local: Arc<tokio::sync::Mutex<()>>,
+}
+
+pub(crate) struct LocalGameOperation {
+    _operation: Arc<tokio::sync::OwnedMutexGuard<()>>,
+    _local: Option<tokio::sync::OwnedMutexGuard<()>>,
+}
+
 pub struct LauncherState {
     file_writes: Arc<FileWrites>,
     active: Mutex<ActiveState>,
@@ -510,7 +524,8 @@ pub struct LauncherState {
     pub data_dir: PathBuf,
     client: Result<reqwest::Client, String>,
     mirror_client: Result<reqwest::Client, String>,
-    pub operation: tokio::sync::Mutex<()>,
+    pub operation: Arc<tokio::sync::Mutex<()>>,
+    private_work: Mutex<std::sync::Weak<PrivateGameWork>>,
     assistant_watcher: std::sync::OnceLock<AssistantWatcher>,
     pub control: crate::downloads::DownloadControl,
     /// Replayed IPC commands share the first run by request id.
@@ -530,6 +545,40 @@ pub struct LauncherState {
 }
 
 impl LauncherState {
+    pub(crate) fn private_game_work(
+        &self, operation: tokio::sync::OwnedMutexGuard<()>, game: &Path,
+    ) -> Arc<PrivateGameWork> {
+        let work = Arc::new(PrivateGameWork {
+            game: crate::storage::canonical_game_directory(game).ok(),
+            operation: Arc::new(operation),
+            local: Default::default(),
+        });
+        *self.private_work.lock().unwrap_or_else(|error| error.into_inner()) = Arc::downgrade(&work);
+        work
+    }
+
+    /// The owner alone admits new work. A command already admitted keeps
+    /// the operation lock until it finishes, even if the owner is cancelled.
+    pub(crate) async fn local_game_operation(
+        &self, resolve: impl FnOnce() -> Result<PathBuf, String>,
+    ) -> LocalGameOperation {
+        use crate::storage::{canonical_game_directory, directory_tail};
+        let window = self.private_work.lock().unwrap_or_else(|error| error.into_inner()).clone();
+        if let Some(local) = window.upgrade().map(|work| work.local.clone()) {
+            let guard = local.lock_owned().await;
+            if let Some(work) = window.upgrade() {
+                if let (Some(active), Ok(other)) = (&work.game, resolve().and_then(|game| canonical_game_directory(&game))) {
+                    if directory_tail(&other, active).is_none() && directory_tail(active, &other).is_none() {
+                        return LocalGameOperation { _operation: work.operation.clone(), _local: Some(guard) };
+                    }
+                }
+            }
+        }
+        // Never hold the local lock while queueing for the active game.
+        let operation = self.operation.clone().lock_owned().await;
+        LocalGameOperation { _operation: Arc::new(operation), _local: None }
+    }
+
     pub fn load() -> Result<Self, ProfileLoadError> {
         Self::load_selected(
             explicit_data_directory(
@@ -724,7 +773,8 @@ impl LauncherState {
             data_dir,
             client,
             mirror_client,
-            operation: tokio::sync::Mutex::new(()),
+            operation: Default::default(),
+            private_work: Default::default(),
             assistant_watcher: Default::default(),
             control,
             request_ledger: Default::default(),
