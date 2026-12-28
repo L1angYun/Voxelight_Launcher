@@ -631,7 +631,7 @@ fn insert_job(state: &mut Scheduler, id: &str, job: NewJob<'_>, folder: Option<&
             result_instance: None,
             admission: None,
             start_deadline: None,
-            claim_deadline: matches!(&job.reservation, Some(Reservation::Launch { .. }))
+            claim_deadline: job.reservation.is_some()
                 .then(|| Instant::now() + Duration::from_secs(120)),
             signal: Arc::new(watch::channel(RunSignal::Ready).0),
             reservation: job.reservation,
@@ -1264,15 +1264,14 @@ impl DownloadControl {
         version: &str,
         instance: Option<&str>,
     ) -> Result<(), String> {
-        self.expire_launch_reservations(Instant::now());
         self.claim(id, "launch", version, &Reservation::Launch {
             instance_id: instance.map(str::to_owned),
         })
     }
 
-    /// A renderer can disappear between reserving a launch and claiming it.
-    /// Expire under the claim lock so a queued launch with a caller survives.
-    pub(crate) fn expire_launch_reservations(&self, now: Instant) {
+    /// A renderer can disappear between reserving a launch or resource and claiming it.
+    /// A claimed task waiting for the operation lock still has a caller.
+    pub(crate) fn expire_unclaimed_reservations(&self, now: Instant) {
         self.mutate(true, |state| {
             let mut changed = false;
             for job in &mut state.jobs {
@@ -1325,6 +1324,13 @@ impl DownloadControl {
         let live = state.live.get_mut(id).ok_or("任务不存在")?;
         if live.reservation.as_ref() != Some(reservation) || live.claimed {
             return Err("任务不存在".into());
+        }
+        // A claim can arrive between sweeps or wait past its deadline for this lock.
+        let now = Instant::now();
+        if live.claim_deadline.is_some_and(|end| end <= now) {
+            drop(state);
+            self.expire_unclaimed_reservations(now);
+            return Err(CANCELLED.into());
         }
         live.claimed = true;
         Ok(())

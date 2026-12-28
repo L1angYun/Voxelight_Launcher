@@ -277,7 +277,7 @@ pub fn run() {
                     sessions.expire(std::time::Instant::now());
                     let Some(state) = launcher.upgrade() else { break };
                     state.request_ledger.expire();
-                    state.control.expire_launch_reservations(std::time::Instant::now());
+                    state.control.expire_unclaimed_reservations(std::time::Instant::now());
                 }
             });
             state.control.bind_events(app.handle().clone());
