@@ -158,40 +158,9 @@ pub(crate) fn delete_batch_using(
     Ok(())
 }
 
-/// Under the operation lock, put back a batch that stopped before it committed and
-/// finish the cleanup of one that committed. Whatever cannot be reclaimed is
-/// kept in its stage and logged.
-pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
-    let Ok(data) = state.snapshot() else { return };
-    let mut games = HashSet::new();
-    for folder in data.config.game_folder_roots() {
-        let Ok(root) = crate::storage::configured_game_root(Path::new(&folder)) else { continue };
-        if let Ok(entries) = fs::read_dir(root.join("versions")) {
-            games.extend(entries.flatten().map(|entry| entry.path()));
-        }
-        games.insert(root);
-    }
-    for item in &data.instances {
-        if let Ok(directory) = crate::instance_paths::game_directory(&data.config, &item.version_id, Some(item)) {
-            games.insert(directory);
-        }
-    }
-    for game in games {
-        if let Err(error) = crate::resource_history::batch::recover_interrupted(state, &game) {
-            deletion_warning(&state.data_dir.join("logs"), &format!("{}: {error}", game.display()));
-            continue;
-        }
-        let _ = recover_game_deletions(state, &game);
-        if let Err(error) = crate::local_import::recover(state, &game) {
-            deletion_warning(&state.data_dir.join("logs"), &format!("{}: {error}", game.display()));
-        }
-        remove_empty_stages(&game);
-    }
-}
-
 /// A scanner can hold the folders of a deletion longer than it waited. Without a record they are
 /// only empty, and none that holds something is ever removed.
-fn remove_empty_stages(game: &Path) {
+pub(crate) fn remove_empty_stages(game: &Path) {
     let folders = [ResourceKind::Mod, ResourceKind::ResourcePack, ResourceKind::Shader].map(ResourceKind::folder);
     for directory in folders.map(|folder| game.join(folder)) {
         if reject_links(&directory).is_err() {

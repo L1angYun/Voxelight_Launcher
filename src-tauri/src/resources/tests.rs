@@ -5,7 +5,8 @@ use crate::{
     models::{Instance, Persisted},
     modrinth_api::{Dependency, FileHashes, ResourceFile, TEST_ENDPOINTS, TestEndpoints, cdn_url},
     parts::range_server::{RangeServer, Scripted},
-    resource_deletion::{DELETE_COMMITTED, DELETE_INTENT, DELETE_STAGE_PREFIX, DeleteEntry, DeleteIntent, delete_batch_using, recover_deletion, recover_interrupted_deletions, require_no_deletions, write_delete_intent},
+    resource_deletion::{DELETE_COMMITTED, DELETE_INTENT, DELETE_STAGE_PREFIX, DeleteEntry, DeleteIntent, delete_batch_using, recover_deletion, require_no_deletions, write_delete_intent},
+    resource_recovery::recover_interrupted_resources,
     resource_downloads::{download_verified_progress, refused, resource_parts},
     resource_projects::modrinth_details, resource_targets::PREPARED_INSTALL,
     resource_tasks::finish_resource_task, resource_transactions,
@@ -428,20 +429,20 @@ fn deletion_publishes_only_complete_intents_and_reclaims_empty_stages() {
     assert!(!intent.exists());
     require_no_deletions(&fixture.game).unwrap();
     fs::write(stage.join("mods/A.jar"), b"user").unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert_eq!(fs::read(stage.join("mods/A.jar")).unwrap(), b"user");
     fs::remove_file(stage.join("mods/A.jar")).unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert!(!stage.exists());
 
     // Earlier versions wrote directly to the final name.
     fs::create_dir_all(stage.join("mods")).unwrap();
     fs::write(&intent, b"{").unwrap();
     fs::write(stage.join("mods/A.jar"), b"original").unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert!(intent.exists() && stage.join("mods/A.jar").is_file());
     fs::remove_file(stage.join("mods/A.jar")).unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     require_no_deletions(&fixture.game).unwrap();
     assert!(!stage.exists());
 
@@ -450,7 +451,7 @@ fn deletion_publishes_only_complete_intents_and_reclaims_empty_stages() {
     let other = directory.join(format!("{DELETE_STAGE_PREFIX}{}", uuid::Uuid::new_v4()));
     fs::create_dir_all(other.join("mods")).unwrap();
     fs::write(other.join("note.txt"), b"user").unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert!(!stage.exists());
     assert!(other.join("mods").is_dir() && other.join("note.txt").is_file());
     fs::remove_dir_all(&other).unwrap();
@@ -517,7 +518,7 @@ fn c10_the_startup_recovery_leaves_a_running_batch_deletion_alone() {
     delete_batch_using(&fixture.state.data_dir.join("logs"), &paths, &names, &HashSet::from(["mods"]), |from, to| {
         if to.ends_with("B.jar") {
             // Another launcher starts while this batch runs.
-            recover_interrupted_deletions(&fixture.state);
+            recover_interrupted_resources(&fixture.state);
             assert!(!directory.join("A.jar").exists(), "a running batch is not put back");
         }
         crate::storage::publish_archive_file(from, to)
@@ -566,10 +567,10 @@ fn committed_deletion_waits_for_restore_recovery() {
         "token":uuid::Uuid::new_v4(), "before":{"gameDirectory":fixture.game},
         "after":{"gameDirectory":fixture.game}, "selected":{"id":uuid::Uuid::new_v4(),"manifestSha256":"test"}
     }).to_string()).unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert!(stage.join("mods/A.jar").is_file());
     fs::remove_file(path).unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert!(!stage.exists());
 }
 

@@ -13,7 +13,18 @@ use zip::ZipArchive;
 
 mod journal;
 mod owned;
-pub(crate) use journal::{recover, require_idle};
+
+/// Called under the existing operation lock, at startup or before a retry.
+pub(crate) fn recover(state: &LauncherState, game: &Path) -> Result<(), String> {
+    if crate::resource_transactions::require_no_local_import(game).is_ok() {
+        return Ok(());
+    }
+    crate::instance_guards::require_directory_available(state, game)?;
+    state.games.require_directory_stopped(game, None, false)?;
+    crate::resource_history::batch::require_idle(game)?;
+    crate::resource_transactions::legacy_launch_ready(game)?;
+    journal::recover_record(game).map_err(|_| crate::errors::LOCAL_IMPORT_PENDING.to_owned())
+}
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]

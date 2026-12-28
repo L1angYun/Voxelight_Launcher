@@ -123,6 +123,7 @@ mod resource_deletion;
 mod resource_downloads;
 mod resource_history;
 mod resource_projects;
+mod resource_recovery;
 mod resource_request;
 mod resource_search;
 mod resource_targets;

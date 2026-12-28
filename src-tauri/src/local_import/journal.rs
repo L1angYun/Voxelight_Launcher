@@ -8,7 +8,7 @@ use super::{
 use crate::{
     content::reject_path_links,
     errors::LOCAL_IMPORT_PENDING,
-    state::LauncherState,
+    resource_transactions::{require_no_local_import, LOCAL_IMPORT_RECORD},
     storage::{linked, publish_archive_file, retry_transient_io, safe_join, sha256_bytes, validate_id},
 };
 use serde::{Deserialize, Serialize};
@@ -19,7 +19,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const RECORD: &str = ".launcher-local-import.json";
 const LIMIT: u64 = 128 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -113,7 +112,7 @@ impl Journal {
             _ => return Err(LOCAL_IMPORT_PENDING.into()),
         };
         reject_path_links(game)?;
-        require_idle(game)?;
+        require_no_local_import(game)?;
         let mut record = Record { version: 1, world, entries: Vec::with_capacity(plan.len()), checksum: String::new() };
         for (item, (temporary, copy)) in plan.iter().zip(staged) {
             record.entries.push(Entry {
@@ -129,7 +128,7 @@ impl Journal {
             }
         }
 
-        let path = game.join(RECORD);
+        let path = game.join(LOCAL_IMPORT_RECORD);
         let part = game.join(format!(".launcher-local-import-{}.part", uuid::Uuid::new_v4()));
         let mut file = owned::open(&part, true, true).map_err(|e| e.to_string())?;
         let result = (|| -> io::Result<()> {
@@ -155,28 +154,9 @@ impl Journal {
     }
 }
 
-pub(crate) fn require_idle(game: &Path) -> Result<(), String> {
-    match retry_transient_io(|| fs::symlink_metadata(game.join(RECORD))) {
-        Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::NotADirectory) => Ok(()),
-        _ => Err(LOCAL_IMPORT_PENDING.into()),
-    }
-}
-
-/// Called under the existing operation lock, at startup or before a retry.
-pub(crate) fn recover(state: &LauncherState, game: &Path) -> Result<(), String> {
-    if require_idle(game).is_ok() {
-        return Ok(());
-    }
-    crate::instance_guards::require_directory_available(state, game)?;
-    state.games.require_directory_stopped(game, None, false)?;
-    crate::resource_history::batch::require_idle(game)?;
-    crate::resource_transactions::legacy_launch_ready(game)?;
-    recover_record(game).map_err(|_| LOCAL_IMPORT_PENDING.to_owned())
-}
-
-fn recover_record(game: &Path) -> Result<(), String> {
+pub(super) fn recover_record(game: &Path) -> Result<(), String> {
     reject_path_links(game)?;
-    let path = safe_join(game, RECORD)?;
+    let path = safe_join(game, LOCAL_IMPORT_RECORD)?;
     let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
     if !meta.is_file() || linked(&meta) || meta.len() > LIMIT {
         return Err(LOCAL_IMPORT_PENDING.into());

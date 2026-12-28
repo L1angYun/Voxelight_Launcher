@@ -1,6 +1,6 @@
 use super::*;
 use crate::{
-    datapacks::import_world_datapacks_in_root, resource_deletion::recover_interrupted_deletions,
+    datapacks::import_world_datapacks_in_root, resource_recovery::recover_interrupted_resources,
     resource_transactions::require_launch_ready, state::SameRootFixture,
 };
 use std::{
@@ -45,8 +45,8 @@ fn interrupted_selection_blocks_launch_until_restart_reverses_the_whole_import()
     let fixture = SameRootFixture::new();
     let paths = interrupted_resources(&fixture);
     assert!(require_launch_ready(&fixture.game).is_err());
-    recover_interrupted_deletions(&fixture.state);
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     require_launch_ready(&fixture.game).unwrap();
     for folder in ["mods", "resourcepacks"] {
         assert_eq!(crate::parts::file_count(fixture.game.join(folder)), 0);
@@ -56,12 +56,12 @@ fn interrupted_selection_blocks_launch_until_restart_reverses_the_whole_import()
     interrupt(|| {
         let _ = copy_local_imports(&fixture.state, plan);
     });
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     require_launch_ready(&fixture.game).unwrap();
     let plan = plan_local_imports(&fixture.game, &paths, "auto").unwrap();
     assert_eq!(copy_local_imports(&fixture.state, plan).unwrap().len(), 3);
     require_launch_ready(&fixture.game).unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert_eq!(crate::parts::file_count(fixture.game.join("mods")), 2);
     assert!(fixture.game.join("resourcepacks/Clouds.zip").is_file());
 }
@@ -81,7 +81,7 @@ fn interrupted_selection_preserves_identical_replacements_and_unpublished_collis
         let personal = if identical { fs::read(&paths[0]).unwrap() } else { b"my file".to_vec() };
         fs::write(&first, &personal).unwrap();
         fs::copy(&paths[1], &later).unwrap();
-        recover_interrupted_deletions(&fixture.state);
+        recover_interrupted_resources(&fixture.state);
         assert_eq!(fs::read(&first).unwrap(), personal);
         assert_eq!(fs::read(&later).unwrap(), fs::read(&paths[1]).unwrap());
         assert_eq!(crate::parts::file_count(fixture.game.join("mods")), 2);
@@ -97,7 +97,7 @@ fn interrupted_selection_does_not_recover_into_a_running_game() {
     let fixture = SameRootFixture::new();
     interrupted_resources(&fixture);
     fixture.mark_running();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert!(fixture.game.join("mods/Aurora.jar").is_file());
     assert!(require_launch_ready(&fixture.game).is_err());
 }
@@ -145,7 +145,7 @@ fn recovery_keeps_personal_staged_files_and_does_not_sweep_by_name() {
     fs::copy(&paths[2], &part).unwrap();
     let first = fixture.game.join("mods/Aurora.jar");
     fs::write(&first, b"edited in place").unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     let expected = fs::read(&paths[2]).unwrap();
     assert_eq!(fs::read(&part).unwrap(), expected);
     assert_eq!(fs::read(&other).unwrap(), expected);
@@ -165,12 +165,12 @@ fn recovery_waits_for_an_active_import_and_leaves_committed_files_alone() {
     let state = Arc::new(fixture.state);
     let other = state.clone();
     PUBLISHED.set(Some(Box::new(move |first| {
-        recover_interrupted_deletions(&other);
+        recover_interrupted_resources(&other);
         assert!(first.is_file());
         assert!(require_launch_ready(&game).is_err());
     })));
     assert_eq!(copy_local_imports(&state, plan).unwrap().len(), 2);
-    recover_interrupted_deletions(&state);
+    recover_interrupted_resources(&state);
     assert_eq!(crate::parts::file_count(fixture.game.join("mods")), 2);
     require_launch_ready(&fixture.game).unwrap();
 }
@@ -201,7 +201,7 @@ fn rollback_rechecks_file_identity_when_a_scanner_releases_a_same_content_replac
     assert!(crate::storage::ON_SHARING_VIOLATION.take().is_none());
     assert_eq!(fs::read(&first).unwrap(), fs::read(&paths[0]).unwrap());
     assert_eq!(error.params["imported"], serde_json::json!(["Aurora.jar"]));
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert!(first.is_file());
 }
 
@@ -217,7 +217,7 @@ fn invalid_import_record_stays_untouched_and_only_blocks_its_game() {
     let plan = plan_local_imports(&fixture.game, &paths, "mod").unwrap();
     let failure = copy_local_imports(&fixture.state, plan).err().unwrap();
     assert_eq!(failure.code, "resource.importInterrupted");
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert_eq!(fs::read(&journal).unwrap(), personal);
     assert!(!fixture.game.join("mods/Aurora.jar").exists());
     assert!(require_launch_ready(&fixture.game).is_err());
@@ -234,11 +234,11 @@ fn interrupted_selection_retries_after_a_published_file_was_in_use() {
     interrupted_resources(&fixture);
     let first = fixture.game.join("mods/Aurora.jar");
     let held = fs::OpenOptions::new().read(true).share_mode(1).open(&first).unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert!(require_launch_ready(&fixture.game).is_err());
     assert!(first.is_file());
     drop(held);
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     require_launch_ready(&fixture.game).unwrap();
     assert_eq!(crate::parts::file_count(fixture.game.join("mods")), 0);
     assert_eq!(crate::parts::file_count(fixture.game.join("resourcepacks")), 0);
@@ -258,14 +258,14 @@ fn a_changed_import_record_cannot_redirect_cleanup_or_release_launch() {
     fs::copy(&paths[0], &my_file).unwrap();
     for new_name in ["Personal.jar", "../Personal.jar"] {
         fs::write(&journal, original.replace("Aurora.jar", new_name)).unwrap();
-        recover_interrupted_deletions(&fixture.state);
+        recover_interrupted_resources(&fixture.state);
         assert!(require_launch_ready(&fixture.game).is_err());
         assert!(crate::resource_transactions::require_no_pending(&fixture.game.join("mods")).is_err());
         assert!(fixture.game.join("mods/Aurora.jar").is_file());
         assert_eq!(fs::read(&my_file).unwrap(), fs::read(&paths[0]).unwrap());
     }
     fs::write(&journal, original).unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     require_launch_ready(&fixture.game).unwrap();
     assert!(!fixture.game.join("mods/Aurora.jar").exists());
     assert!(my_file.is_file());
@@ -281,7 +281,7 @@ fn recovery_keeps_a_new_link_to_a_file_the_player_has_kept_elsewhere() {
     let personal = fixture.root().join("my-mod.jar");
     fs::rename(&original, &personal).unwrap();
     fs::hard_link(&personal, &original).unwrap();
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     for path in [&original, &personal] {
         assert_eq!(fs::read(path).unwrap(), fs::read(&paths[0]).unwrap());
     }
@@ -303,7 +303,7 @@ fn recovery_keeps_an_identical_archive_saved_over_the_published_file() {
     let file = fs::OpenOptions::new().write(true).open(&destination).unwrap();
     file.set_modified(UNIX_EPOCH + Duration::from_secs(1_680_000_000)).unwrap();
     drop(file);
-    recover_interrupted_deletions(&fixture.state);
+    recover_interrupted_resources(&fixture.state);
     assert_eq!(fs::read(&destination).unwrap(), bytes);
     assert_eq!(crate::parts::file_count(fixture.game.join("mods")), 1);
     require_launch_ready(&fixture.game).unwrap();
