@@ -728,6 +728,8 @@ impl LauncherState {
             &data,
         )
         .map_err(unavailable)?;
+        // DownloadControl::load has durably replaced the reconciled journal.
+        needs_write |= data.pending_resource_creation.take().is_some();
         control.set_concurrency(data.config.download_concurrency);
         let mut state = Self::new(data_dir, data, revision, client, mirror_client, control, profile_lock);
         state.active.get_mut().map_err(unavailable)?.retained_fields = retained_fields;

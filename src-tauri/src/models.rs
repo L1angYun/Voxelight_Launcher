@@ -572,6 +572,10 @@ pub struct Persisted {
     /// Retained registration ID to the staged profile hash, until publication is registered.
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub(crate) pending_named_isolations: std::collections::BTreeMap<String, String>,
+    /// Resource creation is serialized by the operation lock. Only the current
+    /// registration can be ahead of its download journal.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) pending_resource_creation: Option<crate::resource_targets::ResourceCreation>,
     /// Disabling the patch invalidates outstanding failure reports from earlier launches.
     pub patched_lwjgl_generation: u64,
     /// First subsequent start in the same directory, by instance ID.
@@ -617,6 +621,7 @@ impl Default for Persisted {
             credited_game_seconds: Default::default(),
             pending_managed_deletions: Default::default(),
             pending_named_isolations: Default::default(),
+            pending_resource_creation: None,
             pending_loader_switches: Default::default(),
             owned_profiles: Default::default(),
             update_highest_seen: None,

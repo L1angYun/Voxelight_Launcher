@@ -122,7 +122,8 @@ fn a4_pinned_create_writers_keep_reservation_preflight_and_same_root_order() {
         "resource_transactions::require_no_pending(", "install_prepared(",
     ]);
     ordered(&section(mr, "async fn create_resource_instance_then_install<"), &[
-        "state.control.checkpoint().await", "create_instance_from_version_impl(", "into_instance(request, &instance)",
+        "state.control.checkpoint().await", "create_instance_from_version_with_registration(",
+        "data.pending_resource_creation =", "into_instance(request, &instance)",
         "bind_install_target(state, task,", "state.control.checkpoint().await", "install(instance.clone()).await",
     ]);
 }
@@ -3646,6 +3647,141 @@ fn aurora_changed_target(change: &str) {
     assert_eq!(api.count(), 2, "changed target must be rejected before lookup");
     assert_eq!(result.err().unwrap().code, "download.retryUnsupported");
     assert!(!row.retryable);
+}
+
+// Stop after the instance state is on disk, while the journal still says Create.
+fn interrupt_after_registration<T>(state: &LauncherState, install: impl FnOnce() -> T) {
+    crate::test_points::hook(&state.data_dir, "resource-registered", || panic!("after registration"));
+    let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(install));
+    assert_eq!(stopped.err().unwrap().downcast_ref::<&str>(), Some(&"after registration"));
+}
+
+#[test]
+fn registered_create_keeps_the_retained_id_and_curseforge_file() {
+    use crate::downloads::RetryRequest;
+    let (root, fixture) = resource_fixture();
+    fixture.update(|data| {
+        data.instances.push(Instance {
+            id: "retained".into(), version_id: "Fixture".into(), kind: "version".into(),
+            game_folder: data.config.game_directory.clone(), game_directory: data.config.game_directory.clone(),
+            hidden: true, created_at: "2025-01-02T00:00:00Z".into(),
+            ..Default::default()
+        });
+        Ok(())
+    }).unwrap();
+    drop(fixture);
+    let state = LauncherState::load_from(root.clone()).unwrap();
+    let request = create_request(ResourceSource::Curseforge, "mod", Some(123), None);
+    let task = state.control.begin_recorded("resource", "456", "Install", None,
+        RetryRequest::Resource { request: request.clone() }).unwrap();
+    interrupt_after_registration(&state, || tauri::async_runtime::block_on(create_resource_instance_then_install(
+        &state, &task, "Fixture".into(), "fabric-test".into(), None,
+        |_| async { panic!("install must not start") },
+    )));
+    let instance = state.snapshot().unwrap().instances.remove(0);
+    assert_eq!(instance.id, "retained");
+    assert!(!instance.hidden && instance.isolated);
+    drop(state);
+    let state = LauncherState::load_from(root.clone()).unwrap();
+    let retry = state.control.queue_retry(&task);
+    drop(state);
+    cleanup_fixture(root);
+    assert_eq!(retry.unwrap().1, RetryRequest::Resource { request: crate::resource_targets::into_instance(request, &instance) });
+}
+
+fn interrupt_registered_create() -> (PathBuf, Arc<LauncherState>, String, String) {
+    let (root, fixture) = resource_fixture();
+    fixture.save().unwrap();
+    drop(fixture);
+    let state = Arc::new(LauncherState::load_from(root.clone()).unwrap());
+    let cdn = RangeServer::new(vec![]);
+    let version = modrinth_version("chosen", 2, &cdn, b"chosen");
+    let api = RangeServer::new(vec![modrinth_project(), json(serde_json::json!([version]))]);
+    let _endpoints = Endpoints::set(&state, &api, &cdn).preparing("fabric-test");
+    let create = create_request(ResourceSource::Modrinth, "mod", None, None);
+    let task = state.control.reserve_resource(create.clone()).unwrap();
+    let pinned = create_request(ResourceSource::Modrinth, "mod", None, Some("chosen"));
+    let other = state.control.reserve_resource(pinned.clone()).unwrap();
+    interrupt_after_registration(&state, || run(&state, &task, create));
+    assert_eq!(cdn.count(), 0);
+    assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+    assert_eq!(task_row(&state, &task).retry_request(), Some(crate::downloads::RetryRequest::Resource { request: pinned }));
+    (root, state, task, other)
+}
+
+#[test]
+fn registered_create_restarts_into_its_own_instance_and_keeps_the_pin() {
+    use crate::downloads::RetryRequest;
+    let (root, state, task, other) = interrupt_registered_create();
+    let instance = state.snapshot().unwrap().instances.remove(0);
+    drop(state);
+    let state = LauncherState::load_from(root.clone()).unwrap();
+    let row = task_row(&state, &task);
+    assert!(state.snapshot().unwrap().pending_resource_creation.is_none());
+    let pinned = create_request(ResourceSource::Modrinth, "mod", None, Some("chosen"));
+    assert_eq!(task_row(&state, &other).retry_request(), Some(RetryRequest::Resource { request: pinned.clone() }));
+    assert_eq!(row.status, "interrupted");
+    assert!(row.retryable);
+    let expected = crate::resource_targets::into_instance(pinned, &instance);
+    drop(state);
+    // A second restart must use the reconciled journal too.
+    let state = Arc::new(LauncherState::load_from(root.clone()).unwrap());
+    let (retry, planned) = state.control.queue_retry(&task).unwrap();
+    assert_eq!(planned, RetryRequest::Resource { request: expected.clone() });
+    let cdn = RangeServer::new(vec![Scripted::ok(b"chosen", "\"m\"")]);
+    let api = RangeServer::new(vec![modrinth_project(), json(modrinth_version("chosen", 2, &cdn, b"chosen"))]);
+    let _endpoints = Endpoints::set(&state, &api, &cdn);
+    run(&state, &retry, expected).unwrap().installed().unwrap();
+    assert_eq!(fs::read(instance_mods(&state, &instance.id).join("chosen.jar")).unwrap(), b"chosen");
+    assert!(!root.join("mods").exists());
+    assert_eq!(state.snapshot().unwrap().instances.len(), 1);
+    drop(state);
+    cleanup_fixture(root);
+}
+
+#[test]
+fn registered_create_refuses_a_different_file_in_the_old_journal() {
+    let (root, state, task, _) = interrupt_registered_create();
+    let request = create_request(ResourceSource::Modrinth, "mod", None, Some("different"));
+    state.control.set_retry(&task, Some(crate::downloads::RetryRequest::Resource { request }));
+    drop(state);
+    let state = LauncherState::load_from(root.clone()).unwrap();
+    let row = task_row(&state, &task);
+    drop(state);
+    cleanup_fixture(root);
+    assert!(!row.retryable);
+}
+
+#[test]
+fn registered_create_does_not_adopt_an_unrelated_profile_in_the_same_directory() {
+    let (root, state, task, _) = interrupt_registered_create();
+    drop(state);
+    fs::write(root.join("versions/Fixture/Fixture.json"), br#"{"id":"Fixture","inheritsFrom":"1.21.1"}"#).unwrap();
+    let state = LauncherState::load_from(root.clone()).unwrap();
+    let row = task_row(&state, &task);
+    drop(state);
+    cleanup_fixture(root);
+    assert!(!row.retryable);
+}
+
+#[test]
+fn registered_create_refuses_a_reused_registration_before_restart() {
+    let (root, state, task, _) = interrupt_registered_create();
+    let original = state.snapshot().unwrap().instances.remove(0);
+    fs::rename(&original.game_directory, root.join("previous")).unwrap();
+    let replacement = crate::instance_creation::create_instance_from_version_inner(
+        &state, Some(original.version_id.clone()), "fabric-test".into(),
+    ).unwrap();
+    assert_eq!(original.id, replacement.id);
+    assert_ne!(original.created_at, replacement.created_at);
+    drop(state);
+    let state = LauncherState::load_from(root.clone()).unwrap();
+    let row = task_row(&state, &task);
+    let retry = state.control.queue_retry(&task);
+    drop(state);
+    cleanup_fixture(root);
+    assert!(!row.retryable);
+    assert_eq!(retry.unwrap_err(), crate::downloads::RETRY_UNSUPPORTED);
 }
 
 #[test]

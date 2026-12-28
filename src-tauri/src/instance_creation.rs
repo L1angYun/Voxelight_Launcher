@@ -279,6 +279,17 @@ pub(crate) fn create_instance_from_version_impl(
     version_id: String,
     derived_from: Option<String>,
 ) -> Result<Instance, String> {
+    create_instance_from_version_with_registration(state, name, version_id, derived_from, |_, _| {})
+}
+
+/// The registration callback sees the final ID even when a retained row is revived.
+pub(crate) fn create_instance_from_version_with_registration(
+    state: &LauncherState,
+    name: Option<String>,
+    version_id: String,
+    derived_from: Option<String>,
+    registered: impl FnOnce(&mut crate::models::Persisted, &Instance),
+) -> Result<Instance, String> {
     validate_id(&version_id)?;
     let config = state.snapshot()?.config;
     let root = crate::storage::configured_game_root(Path::new(&config.game_directory))?;
@@ -321,7 +332,7 @@ pub(crate) fn create_instance_from_version_impl(
         derived_from: derived_from.filter(|parent| !parent.eq_ignore_ascii_case(&name)),
         ..Default::default()
     };
-    crate::instance_scan::register_version_instance(state, instance)
+    crate::instance_scan::register_version_instance_with(state, instance, registered)
 }
 
 /// PCL's "copy version": copy the version folder to a new folder, rename the
