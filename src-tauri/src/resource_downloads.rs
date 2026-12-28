@@ -17,10 +17,17 @@ pub(crate) fn file_sha512(path: &Path) -> Result<String, String> {
     resource_sha512(fs::File::open(path).map_err(|_| "无法读取本地资源文件")?)
 }
 
-pub(crate) fn resource_sha512(mut file: fs::File) -> Result<String, String> {
+pub(crate) fn resource_sha512(file: fs::File) -> Result<String, String> {
+    resource_sha512_checked(file, &|| Ok(()))
+}
+
+pub(crate) fn resource_sha512_checked(
+    mut file: fs::File, checkpoint: &dyn Fn() -> Result<(), String>,
+) -> Result<String, String> {
     let mut hash = Sha512::new();
     let mut bytes = [0_u8; 128 * 1024];
     loop {
+        checkpoint()?;
         let count = file
             .read(&mut bytes)
             .map_err(|_| "计算本地资源校验值失败")?;

@@ -1700,9 +1700,9 @@ fn installed_already(directory: &Path, file: &CfFile) -> Result<bool, String> {
 /// rolled back. The file being updated (`current`) and every other enabled copy
 /// of the same mod move aside; disabled copies and unknown jars stay. With
 /// `enabled: false` the new file is installed disabled.
-pub(crate) async fn replace_with_file(
+pub(crate) async fn replace_with_file<'a>(
     state: &Arc<LauncherState>,
-    directory: &Path,
+    target: impl Into<resource_transactions::InstallTarget<'a>>,
     kind: ResourceKind,
     project: &Project,
     file: &CfFile,
@@ -1710,6 +1710,8 @@ pub(crate) async fn replace_with_file(
     enabled: bool,
 ) -> Result<ResourceInstall, String> {
     validate_id(&file.file_name)?;
+    let target = target.into();
+    let directory = target.path;
     crate::resource_transactions::require_no_pending(directory)?;
     let installed_name = if enabled { file.file_name.clone() } else { format!("{}.disabled", file.file_name) };
     let projects = vec![format!("cf:{}", project.id)];
@@ -1717,9 +1719,10 @@ pub(crate) async fn replace_with_file(
     let parts = crate::resource_downloads::resource_parts(state, directory).map(crate::part_store::Reuse::new);
     let reuse = parts.as_ref();
     let expected = expected_hashes(file)?;
+    let target = target.with_destinations(std::iter::once(installed_name.clone()));
     let (id, (written, replaced)) = resource_transactions::stage_commit_checked(
         state,
-        directory,
+        target,
         &project.name,
         projects,
         None,

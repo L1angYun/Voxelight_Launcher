@@ -6,6 +6,7 @@ use crate::{
     instance_guards::target_running,
     resource_catalog::{ResourceInstall, local_resource_without_metadata, resource_target},
     resource_history::batch,
+    resource_transactions::{InstallTarget, WorkingFolder},
     resource_deletion::require_resource_stopped, resource_request::ResourceKind, state::LauncherState,
     version_context::resource_directory,
 };
@@ -221,10 +222,14 @@ pub(crate) async fn update_resource_for_state(
 
 async fn update_file(
     state: &Arc<LauncherState>, version_id: &str, instance_id: Option<&str>, kind: ResourceKind,
-    request: &UpdateRequest, staged: Option<&Path>,
+    request: &UpdateRequest, staged: Option<InstallTarget<'_>>,
 ) -> AppResult<ResourceInstall> {
     let target = resource_target(state, version_id, instance_id, kind)?;
-    let directory = staged.unwrap_or(&target.directory);
+    let live_game = staged.as_ref().and_then(|_| target.directory.parent());
+    let directory = match staged {
+        Some(working) => working,
+        None => target.directory.as_path().into(),
+    };
     match request.source.as_deref() {
         None | Some("modrinth") => crate::resource_transactions::update_one(
             state, directory, &target.minecraft, target.loader.as_deref(), kind,
@@ -234,7 +239,7 @@ async fn update_file(
             state, directory, &target.minecraft, target.loader.as_deref(), target.detected_loader.as_deref(),
             kind, &request.resource_type, &request.file_name,
             request.new_file_id.ok_or_else(|| expected("CurseForge 文件标识无效"))?,
-            staged.and_then(|_| target.directory.parent()),
+            live_game,
         ).await,
         Some(_) => Err(expected("资源来源无效")),
     }
@@ -277,7 +282,7 @@ pub(crate) async fn update_resources_for_state(
     instance_id: Option<String>,
     updates: Vec<UpdateRequest>,
 ) -> AppResult<UpdateResult> {
-    let _operation = state.operation.lock().await;
+    let operation = state.operation.clone().lock_owned().await;
     require_resource_stopped(state, &version_id, instance_id.as_deref())?;
     if updates.is_empty() {
         return Err("Empty resource update".into());
@@ -285,7 +290,8 @@ pub(crate) async fn update_resources_for_state(
     let game = crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())?;
     let total = updates.len();
     let task = state.control.begin("resource-update", &format!("batch:{total}"), "更新资源及必需前置")?;
-    let result = stage_updates(state, &task, &version_id, instance_id.as_deref(), &game, updates).await;
+    let owner = state.private_game_work(operation, &game);
+    let result = stage_updates(state, &task, &version_id, instance_id.as_deref(), &game, updates, &owner).await;
     let failure = match &result {
         Ok(done) => done.failure.as_ref(),
         Err(error) => Some(error),
@@ -297,7 +303,7 @@ pub(crate) async fn update_resources_for_state(
 
 async fn prepare_folder(
     state: &Arc<LauncherState>, game: &Path, work: &Path, kind: ResourceKind,
-) -> AppResult<()> {
+) -> AppResult<WorkingFolder> {
     let from = crate::storage::safe_join(game, kind.folder())?;
     crate::resource_transactions::require_no_pending(&from)?;
     let control = state.clone();
@@ -307,7 +313,8 @@ async fn prepare_folder(
     tokio::task::spawn_blocking(move || {
         let files = crate::file_inventory::collect_files_controlled(&from, Some(&control))?;
         crate::file_inventory::copy_snapshot_controlled(&from, &scratch, &files, Some(&control))?;
-        fs::rename(scratch, target).map_err(|error| error.to_string())
+        fs::rename(scratch, target).map_err(|error| error.to_string())?;
+        Ok::<_, String>(WorkingFolder::new(files))
     }).await.map_err(|error| error.to_string())?.map_err(|error| {
         if error == CANCELLED { expected(error) } else { AppError::new("resource.unavailable").with_detail(error) }
     })
@@ -318,6 +325,7 @@ async fn prepare_folder(
 /// successful changes have one durable record and their originals still match.
 async fn stage_updates(
     state: &Arc<LauncherState>, task: &str, version: &str, instance: Option<&str>, game: &Path, updates: Vec<UpdateRequest>,
+    owner: &Arc<crate::state::PrivateGameWork>,
 ) -> AppResult<UpdateResult> {
     use crate::resource_history::{self, batch};
     let root = batch::batch_root(game)?;
@@ -339,21 +347,22 @@ async fn stage_updates(
         if let std::collections::btree_map::Entry::Vacant(slot) = prepared.entry(folder) {
             slot.insert(prepare_folder(state, game, &work, kind).await);
         }
-        let attempt = match &prepared[folder] {
-            Ok(()) => update_file(state, version, instance, kind, item, Some(&directory)).await,
-            Err(error) => Err(error.clone()),
+        let working = match prepared.get_mut(folder).ok_or(crate::errors::RESOURCE_PLAN_CHANGED)? {
+            Ok(working) => working,
+            Err(error) => {
+                state.control.checkpoint().await?;
+                failures.push((index, error.clone()));
+                continue;
+            }
         };
-        match attempt {
+        let target = InstallTarget::private(&directory, working);
+        match update_file(state, version, instance, kind, item, Some(target)).await {
             Ok(install) => {
-                if let Some(id) = install.update_id {
-                    let root = resource_history::history_root(&directory)?;
-                    let path = resource_history::journal_path(&root, &id)?;
-                    let journal = resource_history::read_journal(&path, &directory)?;
-                    if !batch.record(folder, &item.file_name, &install.name, journal.projects,
-                        install.batch_plan, install.kept_files, &journal.before, &journal.after)?
-                    {
-                        // Never publish a working copy we could not restore.
-                        crate::resource_transactions::rollback(&directory, &id)?;
+                if install.update_id.is_some() {
+                    if !working.record(&directory, |projects, before, after| {
+                        batch.record(folder, &item.file_name, &install.name, projects,
+                            install.batch_plan, install.kept_files, before, after)
+                    })? {
                         failures.push((index, expected(crate::errors::RESOURCE_PLAN_CHANGED)));
                         continue;
                     }
@@ -366,6 +375,7 @@ async fn stage_updates(
             }
             Err(error) => {
                 state.control.checkpoint().await?;
+                working.discard(&directory)?;
                 failures.push((index, error));
             }
         }
@@ -385,22 +395,44 @@ async fn stage_updates(
     }
     if !batch.items.is_empty() {
         state.control.checkpoint().await?;
-        batch.prepare(&transaction)?;
-        loop {
-            state.control.checkpoint().await?;
-            let mut paused = false;
-            let publication = batch.publish(game, &transaction, crate::resource_transactions::require_no_pending, || {
-                state.control.claim_start(task, &mut paused)?;
-                stage.preserve();
-                Ok(())
-            });
-            if !paused {
-                publication?;
-                break;
+        // Hashing complete folders must not block the async runtime. Keep
+        // both reservations through the durable transaction, even if the
+        // caller goes away while this worker is publishing.
+        let operation = owner.clone();
+        let state = state.clone();
+        let task = task.to_owned();
+        let game = game.to_owned();
+        let version = version.to_owned();
+        let instance = instance.map(str::to_owned);
+        let checkpoint = state.control.blocking_checkpoint();
+        let cancel = state.control.task_cancellation();
+        result.cleanup_pending = tokio::task::spawn_blocking(move || -> AppResult<bool> {
+            let (_operation, _history) = (operation, _held);
+            batch.prepare(&transaction, &checkpoint)?;
+            loop {
+                checkpoint()?;
+                let mut paused = false;
+                let publication = batch.publish(
+                    &game, &transaction, crate::resource_transactions::require_no_pending, &|| cancel.check(),
+                    || {
+                        if crate::version_context::resource_game(&state.snapshot()?, &version, instance.as_deref())? != game {
+                            return Err(crate::errors::RESOURCE_PLAN_CHANGED.into());
+                        }
+                        require_resource_stopped(&state, &version, instance.as_deref())?;
+                        state.control.claim_start(&task, &mut paused)?;
+                        stage.preserve();
+                        Ok(())
+                    },
+                );
+                if !paused {
+                    publication?;
+                    break;
+                }
             }
-        }
-        result.cleanup_pending = batch.cleanup_pending(game);
-        resource_history::tidy_batches(game);
+            let pending = batch.cleanup_pending(&game);
+            resource_history::tidy_batches(&game);
+            Ok(pending)
+        }).await.map_err(|error| error.to_string())??;
     }
     Ok(result)
 }
@@ -413,8 +445,20 @@ pub async fn list_resource_update_history(
     resource_type: String,
 ) -> Result<Vec<crate::resource_transactions::ResourceHistory>, String> {
     let kind = ResourceKind::parse(&resource_type)?;
-    let _operation = state.operation.lock().await;
-    history_for_target(&state, &version_id, instance_id.as_deref(), kind)
+    history_for_state(&state, version_id, instance_id, kind).await
+}
+
+pub(crate) async fn history_for_state(
+    state: &Arc<LauncherState>, version_id: String, instance_id: Option<String>, kind: ResourceKind,
+) -> Result<Vec<crate::resource_transactions::ResourceHistory>, String> {
+    let operation = state.local_game_operation(|| {
+        crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())
+    }).await;
+    let state = state.clone();
+    tokio::task::spawn_blocking(move || {
+        let _guard = operation;
+        history_for_target(&state, &version_id, instance_id.as_deref(), kind)
+    }).await.map_err(|error| error.to_string())?
 }
 
 // Older versions allowed a switch to Shared with a single update still

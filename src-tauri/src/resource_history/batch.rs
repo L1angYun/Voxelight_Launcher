@@ -2,20 +2,15 @@
 //! history bucket so older launchers never treat part of it as a single-folder
 //! update. The usual status header still governs backup, carry-over and cleanup.
 
-use super::{MAX_JOURNAL_BYTES, RESOURCE_HISTORY, collect_files, hold, journal_path, save_record};
+use super::{MAX_JOURNAL_BYTES, RESOURCE_HISTORY, hold, journal_path, save_record};
 use crate::{
     errors::{AppError, AppResult, RESOURCE_RECOVERY_REQUIRED},
-    file_inventory::{FileRecord, journal_field, journal_head},
+    file_inventory::{FileRecord, InventoryScope, collect_with_checkpoint, journal_field, journal_head},
     resource_request::{ResourceKind, resource_file_name},
-    storage::{checked_absolute, retry_transient_io, safe_join, sha256, validate_id},
+    storage::{checked_absolute, retry_transient_io, safe_join, sha256_controlled, validate_id},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{self, BufReader, Read, Write}, path::{Path, PathBuf}};
-
-#[cfg(test)]
-thread_local! {
-    pub(crate) static DURING_PUBLICATION: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
-}
 
 pub(crate) const PREFIX: &str = "batch/";
 const INVALID: &str = "Invalid resource update history";
@@ -84,7 +79,9 @@ fn io_error(error: io::Error) -> String {
 }
 
 fn unavailable(error: impl ToString) -> AppError {
-    AppError::new("resource.unavailable").with_detail(error.to_string())
+    let error = error.to_string();
+    if error == crate::downloads::CANCELLED { return crate::errors::expected(error); }
+    AppError::new("resource.unavailable").with_detail(error)
 }
 
 // beta.7 treats a non-directory "before" as unsafe to launch. Without a
@@ -206,17 +203,19 @@ impl Batch {
         Ok((batch, path.parent().ok_or(INVALID)?.to_owned()))
     }
 
-    /// Before publishing, extract just the changed downloads. The private game
-    /// and its per-item scratch histories never become part of the live instance.
-    pub(crate) fn prepare(&mut self, transaction: &Path) -> Result<(), String> {
+    /// Verify the entire private game once before extracting changed files.
+    pub(crate) fn prepare(
+        &mut self, transaction: &Path, checkpoint: &dyn Fn() -> Result<(), String>,
+    ) -> Result<(), String> {
         let work = safe_join(transaction, "work")?;
         for (folder, state) in &self.folders {
             let source = safe_join(&work, folder)?;
-            if collect_files(&source)? != state.after {
+            if collect_with_checkpoint(&source, InventoryScope::All, checkpoint)? != state.after {
                 return Err(crate::errors::RESOURCE_PLAN_CHANGED.into());
             }
             let paths = changed(&state.before, &state.after);
             for file in state.after.iter().filter(|file| paths.contains(&file.relative)) {
+                checkpoint()?;
                 let path = safe_join(&source, &file.relative)?;
                 fs::File::options().write(true).open(&path).and_then(|file| file.sync_all()).map_err(io_error)?;
                 let target = safe_join(transaction, &format!("after/{folder}/{}", file.relative))?;
@@ -267,7 +266,9 @@ impl Batch {
 
     /// As for single updates, a later edit anywhere in an affected folder
     /// refuses undo. Already undone items contribute their original files.
-    fn verify_live(&self, game: &Path, updating: bool) -> AppResult<()> {
+    fn verify_live(
+        &self, game: &Path, updating: bool, checkpoint: &dyn Fn() -> Result<(), String>,
+    ) -> AppResult<()> {
         let undone: BTreeSet<_> = self.items.iter().filter(|item| item.undone).flat_map(|item| &item.paths).collect();
         let mut conflicts = BTreeSet::new();
         for (folder, state) in &self.folders {
@@ -276,7 +277,7 @@ impl Batch {
                 .chain(state.after.iter().filter(|file| !original(file))).cloned().collect();
             let directory = safe_join(game, folder)?;
             let actual = if directory.try_exists().map_err(unavailable)? {
-                collect_files(&directory).map_err(unavailable)?
+                collect_with_checkpoint(&directory, InventoryScope::All, checkpoint).map_err(unavailable)?
             } else {
                 conflicts.insert(folder.clone());
                 Vec::new()
@@ -323,19 +324,22 @@ impl Batch {
     pub(crate) fn publish(
         &mut self, game: &Path, transaction: &Path,
         require_no_pending: impl Fn(&Path) -> Result<(), String>,
-        begin_commit: impl FnOnce() -> Result<(), String>,
+        checkpoint: &dyn Fn() -> Result<(), String>,
+        begin_commit: impl FnOnce() -> AppResult<()>,
     ) -> AppResult<()> {
-        self.apply(game, transaction, None, require_no_pending, begin_commit, move_file)
+        self.apply(game, transaction, None, require_no_pending, checkpoint, begin_commit, move_file)
     }
 
     pub(crate) fn restored_files(&self) -> usize {
         self.restored
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn apply(
         &mut self, game: &Path, transaction: &Path, selected: Option<usize>,
         require_no_pending: impl Fn(&Path) -> Result<(), String>,
-        begin_commit: impl FnOnce() -> Result<(), String>,
+        checkpoint: &dyn Fn() -> Result<(), String>,
+        begin_commit: impl FnOnce() -> AppResult<()>,
         mut rename: impl FnMut(&Path, &Path) -> io::Result<()>,
     ) -> AppResult<()> {
         let undo = match self.status.as_str() {
@@ -355,7 +359,7 @@ impl Batch {
                 require_no_pending(&safe_join(game, folder)?)?;
             }
         }
-        self.verify_live(game, !undo)?;
+        self.verify_live(game, !undo, checkpoint)?;
         self.selected = selected;
         let moves = self.moves(game, transaction, undo)?;
         for step in &moves {
@@ -364,7 +368,7 @@ impl Batch {
                     return Err(INVALID.into());
                 }
             } else {
-                step.verify(self, &step.saved)?;
+                step.verify(self, &step.saved, checkpoint)?;
             }
         }
         begin_commit()?;
@@ -374,8 +378,7 @@ impl Batch {
         self.save(transaction)?;
         let commit = || -> AppResult<()> {
             block_launch(game, transaction, &self.id)?;
-            #[cfg(test)]
-            if let Some(action) = DURING_PUBLICATION.take() { action(); }
+            crate::test_points::at(game, "batch-publication");
             for step in moves {
                 step.execute(self, &mut rename)?;
                 if undo && !step.park { self.restored += 1; }
@@ -390,7 +393,7 @@ impl Batch {
             self.refresh_links();
             self.selected = None;
             self.status = if self.items.iter().all(|item| item.undone) { "rolledBack" } else { "committed" }.into();
-            self.verify_live(game, false)?;
+            self.verify_live(game, false, &|| Ok(()))?;
             self.save(transaction)?;
             Ok(())
         };
@@ -421,9 +424,9 @@ struct Transfer {
 }
 
 impl Transfer {
-    fn verify(&self, batch: &Batch, path: &Path) -> AppResult<()> {
+    fn verify(&self, batch: &Batch, path: &Path, checkpoint: &dyn Fn() -> Result<(), String>) -> AppResult<()> {
         checked_absolute(path)?;
-        if !path.try_exists().map_err(unavailable)? || sha256(path).map_err(unavailable)? != self.hash {
+        if !path.try_exists().map_err(unavailable)? || sha256_controlled(path, checkpoint).map_err(unavailable)? != self.hash {
             return Err(batch.conflict(BTreeSet::from([self.relative.clone()])));
         }
         Ok(())
@@ -435,14 +438,14 @@ impl Transfer {
         checked_absolute(to)?;
         fs::create_dir_all(to.parent().ok_or(INVALID)?).map_err(unavailable)?;
         checked_absolute(to)?;
-        self.verify(batch, from)?;
+        self.verify(batch, from, &|| Ok(()))?;
         if let Err(error) = rename(from, to) {
             if error.kind() == io::ErrorKind::AlreadyExists {
                 return Err(batch.conflict(BTreeSet::from([self.relative.clone()])));
             }
             return Err(unavailable(error));
         }
-        if let Err(error) = self.verify(batch, to) {
+        if let Err(error) = self.verify(batch, to, &|| Ok(())) {
             // A concurrent edit travelled with the file. Never replace a new
             // occupant of the original path, even during compensation.
             let _ = move_file(to, from);
@@ -457,7 +460,7 @@ pub(crate) fn rollback(game: &Path, id: &str, selected: Option<usize>) -> AppRes
     require_idle(game)?;
     let (mut batch, transaction) = Batch::read(game, id)?;
     if batch.status != "committed" { return Err(INVALID.into()); }
-    batch.apply(game, &transaction, selected, |_| Ok(()), || Ok(()), move_file)?;
+    batch.apply(game, &transaction, selected, |_| Ok(()), &|| Ok(()), || Ok(()), move_file)?;
     Ok(batch)
 }
 
