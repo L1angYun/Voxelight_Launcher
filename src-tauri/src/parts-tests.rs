@@ -1223,10 +1223,10 @@ fn a_segment_that_breaks_off_is_finished_after_the_segments() {
     use range_server::{RangeServer, Scripted};
     let whole = big(32 * MIB);
     let root = Root::new();
-    // Every segment answers late and closes after 1 MiB of its 8 MiB; by
-    // then the first answer has stopped at its piece (its neighbours were
-    // taken), so what is missing comes in one more stream.
-    let broken = Scripted::ranged(&whole, "\"v\"").accepting_ranges().delayed(Duration::from_millis(300)).cut(MIB);
+    // Let the first stream stop at 8 MiB before the others release their
+    // ranges. Otherwise it can finish the file without a fifth request.
+    let stopped = range_server::RequestGate::new();
+    let broken = Scripted::ranged(&whole, "\"v\"").accepting_ranges().hold_headers_until(&stopped).cut(MIB);
     let server = RangeServer::repeating(vec![
         Scripted::ranged(&whole, "\"v\"").accepting_ranges().hold_body_until_next_request(),
         broken.clone(),
@@ -1234,7 +1234,7 @@ fn a_segment_that_breaks_off_is_finished_after_the_segments() {
         broken,
         Scripted::ranged(&whole, "\"v\"").accepting_ranges(),
     ]);
-    let hooks = Limited::new(4);
+    let hooks = Limited { first_stopped: Some(stopped), ..Limited::new(4) };
     let mut slot = root.store().open(&big_key(&whole), whole.len() as u64).unwrap();
     let (result, seen) = segmented_once(&server, &mut slot, whole.len() as u64, &hooks);
     result.unwrap();
