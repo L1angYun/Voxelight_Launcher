@@ -1852,8 +1852,14 @@ fn launcher_actions_behind_waiting_writes_ask_for_the_lock_before_anything_else(
     for (source, signature) in actions {
         let body = &source[source.find(signature).expect(signature)..];
         let first_await = body.find(".await").expect(signature);
+        let first = &body[..first_await];
+        // The toggle guard queues on exactly the same mutex when the
+        // waiting-write wrapper already holds the exclusive operation lock.
+        let local_toggle = signature.contains("fn toggle_")
+            && first.contains("state.local_game_operation(|| {")
+            && first.ends_with("})");
         assert!(
-            body[..first_await].ends_with("state.operation.lock()"),
+            first.ends_with("state.operation.lock()") || local_toggle,
             "{signature} must ask for the operation lock before it awaits anything else"
         );
     }
