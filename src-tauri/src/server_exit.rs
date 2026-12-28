@@ -35,13 +35,51 @@ pub(crate) struct ExitReport {
     pub(crate) message: String,
 }
 
+/// The files published for this child. A later launch can reuse both names,
+/// even with the same launcher PID and creation time in its reservation.
+pub(crate) struct MonitoredRecord {
+    pub(crate) path: PathBuf,
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) pending: Option<crate::launch_files::FileStamp>,
+}
+
+impl MonitoredRecord {
+    fn retire(&self) {
+        // Recheck ownership on each retry. Never remove a replacement record
+        // or use an unreadable marker as evidence that it belongs to us.
+        #[cfg(any(windows, test))]
+        let _ = crate::storage::retry_transient_io(|| {
+            use crate::{launch_files::file_stamp, process_identity, process_output::scratch_owner::read_marker};
+            if read_marker(&self.path, self.bytes.len() as u64)?.as_deref() != Some(self.bytes.as_slice()) {
+                return Ok(());
+            }
+            if let Some(stamp) = &self.pending {
+                let path = self.path.with_extension("pending");
+                match read_marker(&path, 1024) {
+                    Ok(Some(bytes)) => {
+                        let owner = serde_json::from_slice::<process_identity::Identity>(&bytes).ok();
+                        if owner.is_some() && owner == process_identity::current()
+                            && file_stamp(&path, 1024).is_some_and(|now| stamp.unchanged(&now))
+                        {
+                            fs::remove_file(path)?;
+                        }
+                    }
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+                    _ => {}
+                }
+            }
+            fs::remove_file(&self.path)
+        });
+    }
+}
+
 /// Retires the process record only for a confirmed exit. A failed query keeps
 /// the record so the still-running or unknown process stays visible.
-pub(crate) fn finish_monitored_exit(outcome: &ExitOutcome, record: Option<&Path>) -> ExitReport {
+pub(crate) fn finish_monitored_exit(outcome: &ExitOutcome, record: Option<&MonitoredRecord>) -> ExitReport {
     match outcome {
         ExitOutcome::Exited(exit) => {
-            if let Some(path) = record {
-                let _ = fs::remove_file(path);
+            if let Some(record) = record {
+                record.retire();
             }
             ExitReport {
                 status: if exit.success { "stopped" } else { "error" },

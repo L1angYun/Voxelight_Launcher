@@ -1536,22 +1536,33 @@ fn query_failed_exit_reports_error_and_keeps_the_process_record() {
     let dir = fixture_directory();
     let record = dir.join("server.json");
     fs::write(&record, b"{}").unwrap();
+    #[cfg(windows)]
+    let marker = crate::processes::spawn_reservation::reserve(&dir, "server").unwrap();
+    let owned = MonitoredRecord {
+        path: record.clone(),
+        bytes: b"{}".to_vec(),
+        pending: crate::launch_files::file_stamp(&record.with_extension("pending"), 1024),
+    };
     let report = finish_monitored_exit(
         &ExitOutcome::QueryFailed(std::io::Error::other("fixture query failure")),
-        Some(&record),
+        Some(&owned),
     );
     assert_eq!(report.status, "error");
     assert_eq!(report.exit_code, None);
     assert!(report.message.contains("fixture query failure"));
     assert!(record.exists(), "a failed exit query lost the process record");
+    #[cfg(windows)]
+    assert!(marker.exists(), "a failed exit query lost the reservation");
 
     let exited = finish_monitored_exit(
         &ExitOutcome::Exited(ChildExit { code: Some(0), success: true }),
-        Some(&record),
+        Some(&owned),
     );
     assert_eq!(exited.status, "stopped");
     assert_eq!(exited.exit_code, Some(0));
     assert!(!record.exists(), "a confirmed exit kept the process record");
+    #[cfg(windows)]
+    assert!(!marker.exists(), "a confirmed exit kept the reservation");
     fs::remove_dir_all(dir).unwrap();
 }
 
@@ -1605,7 +1616,7 @@ fn old_monitor_finishing_after_replacement_writes_nothing_to_new_session() {
         let old = Arc::new(OwnedServer {
             pid: 1,
             binding: server_binding(&ServerSettings::default(), 25565),
-            record: Some(record.clone()),
+            record: Some(MonitoredRecord { path: record.clone(), bytes: b"record".to_vec(), pending: None }),
             alive: AtomicBool::new(true),
             stdin: tokio::sync::Mutex::new(None),
             kill,
@@ -1911,6 +1922,117 @@ fn forced_stop_targets_only_the_fixture_child_owned_by_this_registry() {
         assert!(!dir.join("eula.txt").exists());
         assert!(registry.stop("not-owned", true, &None, None).await.is_err());
         cleanup(&dir);
+    });
+}
+
+#[cfg(windows)]
+fn spawn_with_locked_server_reservation(
+    registry: &Arc<ServerRegistry>, state: &LauncherState, value: &ServerDefinition,
+) -> PathBuf {
+    use std::os::windows::fs::OpenOptionsExt;
+    let records = server_records(state).unwrap();
+    let marker = records.join(format!("{}.pending", value.id));
+    let mut command = Command::new("powershell.exe");
+    command.args(["-NoLogo", "-NoProfile", "-NonInteractive", "-Command",
+        "if ([Console]::ReadLine() -ne 'stop') { exit 1 }"]);
+    let mut lock = None;
+    registry.spawn_owned(
+        value.id.clone(), server_directory(state, &value.id).unwrap(), &records,
+        server_binding(&value.settings, value.settings.port), command, None, || {
+            // Allow reads and writes, but deny deletion through every startup retry.
+            lock = Some(fs::OpenOptions::new().read(true).share_mode(3).open(&marker).unwrap());
+            Ok(())
+        },
+    ).unwrap();
+    drop(lock);
+    assert!(marker.is_file() && marker.with_extension("json").is_file());
+    marker
+}
+
+#[cfg(windows)]
+#[test]
+fn server_reservation_allows_restart_and_settings_after_confirmed_exit() {
+    run(async {
+        let (_, state, mut value) = settings_fixture();
+        let registry = Arc::new(ServerRegistry::default());
+        let marker = spawn_with_locked_server_reservation(&registry, &state, &value);
+        registry.stop(&value.id, false, &None, None).await.unwrap();
+        wait_for(|| !registry.running(&value.id)).await;
+        assert_eq!(*registry.process(&value.id).unwrap().unwrap().exit_code.lock().unwrap(), Some(0));
+        assert_eq!(check_previous_server(&state, &value.id), Ok(()));
+        assert!(!marker.exists());
+        value.settings.port = 25570;
+        let saved = update_managed_server_inner(
+            &state, &registry, value.id.clone(), value.settings.clone(), None,
+        ).await.unwrap();
+        assert_eq!(saved.settings.port, 25570);
+        spawn_with_locked_server_reservation(&registry, &state, &value);
+        registry.stop(&value.id, false, &None, None).await.unwrap();
+        wait_for(|| !registry.running(&value.id)).await;
+        assert!(!registry.any_running_with_records(&state));
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn server_reservation_keeps_a_replacement_even_from_the_same_launcher() {
+    run(async {
+        let (_, state, value) = settings_fixture();
+        let registry = Arc::new(ServerRegistry::default());
+        let marker = spawn_with_locked_server_reservation(&registry, &state, &value);
+        fs::rename(&marker, marker.with_extension("old")).unwrap();
+        crate::processes::spawn_reservation::reserve(&server_records(&state).unwrap(), &value.id).unwrap();
+        registry.stop(&value.id, false, &None, None).await.unwrap();
+        wait_for(|| !registry.running(&value.id)).await;
+        assert_eq!(check_previous_server(&state, &value.id).unwrap_err(), PROCESS_UNVERIFIED);
+        assert!(marker.is_file());
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn server_reservation_keeps_an_unverified_owner_after_exit() {
+    run(async {
+        let (_, state, value) = settings_fixture();
+        let registry = Arc::new(ServerRegistry::default());
+        let marker = spawn_with_locked_server_reservation(&registry, &state, &value);
+        fs::write(&marker, b"{").unwrap();
+        registry.stop(&value.id, false, &None, None).await.unwrap();
+        wait_for(|| !registry.running(&value.id)).await;
+        assert_eq!(check_previous_server(&state, &value.id).unwrap_err(), PROCESS_UNVERIFIED);
+        assert_eq!(fs::read(&marker).unwrap(), b"{");
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
+    });
+}
+
+#[cfg(windows)]
+#[test]
+fn server_reservation_keeps_an_unverified_replacement_process_record() {
+    run(async {
+        let (_, state, value) = settings_fixture();
+        let registry = Arc::new(ServerRegistry::default());
+        let marker = spawn_with_locked_server_reservation(&registry, &state, &value);
+        let path = marker.with_extension("json");
+        let mut replacement: ServerRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        replacement.created = 0;
+        let bytes = serde_json::to_vec(&replacement).unwrap();
+        fs::write(&path, &bytes).unwrap();
+        registry.stop(&value.id, false, &None, None).await.unwrap();
+        wait_for(|| !registry.running(&value.id)).await;
+        assert_eq!(check_previous_server(&state, &value.id).unwrap_err(), PROCESS_UNVERIFIED);
+        assert_eq!(fs::read(path).unwrap(), bytes);
+        assert!(marker.is_file());
+        let root = state.data_dir.clone();
+        drop(state);
+        fs::remove_dir_all(root).unwrap();
     });
 }
 
