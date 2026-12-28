@@ -6,7 +6,7 @@ use crate::{
     instance_guards::{backup_folder, normalized_folder_identity, pending_conversions, read_intent, require_no_pending_conversion, require_no_pending_restore_for},
     instance_profiles::validate_name,
     instance_records::{set_version_directory, version_instance_id},
-    loader_switch::release_loader_parent,
+    loader_switch::{recover_loader_switches, release_loader_parent},
     models::{Instance, matches_version_folder, same_version_folder},
     state::LauncherState,
     storage::{safe_join, validate_id},
@@ -106,9 +106,14 @@ pub(crate) fn scan_folders_once(
     make_id: impl Fn(&str, &str) -> String,
 ) -> Result<Option<InstanceScanReport>, String> {
     let mut snapshot = state.snapshot()?;
-    if !snapshot.pending_managed_deletions.is_empty() {
+    if !snapshot.pending_managed_deletions.is_empty() || !snapshot.pending_loader_switches.is_empty() {
         if let Ok(_operation) = state.operation.try_lock() {
             crate::instance_removal::recover_managed_deletions(state, &snapshot)?;
+            // A reconnected drive can finish a switch missed at startup. Only
+            // retry between operations, before scanning with profile ownership.
+            if !snapshot.pending_loader_switches.is_empty() {
+                state.update(|data| Ok(recover_loader_switches(data)))?;
+            }
             snapshot = state.snapshot()?;
         }
     }

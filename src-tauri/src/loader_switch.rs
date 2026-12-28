@@ -1,4 +1,4 @@
-//! Finishing a loader change that the last run did not, before the first scan.
+//! Finishing an interrupted loader change at startup or when a game drive returns.
 
 use crate::{models::Persisted, storage::{safe_join, sha256_bytes}};
 use std::path::Path;
@@ -29,7 +29,7 @@ pub(crate) fn set_loader_parent(data: &mut Persisted, index: usize, derived_from
     }
 }
 
-/// Run under the profile lock before the first scan. Never grant ownership
+/// Run at startup or under the operation lock during refresh. Never grant ownership
 /// to an external edit, or infer a switch from just the folder name.
 pub(crate) fn recover_loader_switches(data: &mut Persisted) -> bool {
     let mut changed = false;
@@ -46,7 +46,7 @@ pub(crate) fn recover_loader_switches(data: &mut Persisted) -> bool {
             .filter(|path| owned_profile_key(path) == intent.profile)
             .and_then(|path| crate::storage::read_local_profile(&path, folder).ok());
         let Some(bytes) = live else {
-            // An offline game folder can be checked on a later start.
+            // An offline game folder can be checked on the next refresh.
             data.pending_loader_switches.insert(id, intent);
             continue;
         };
