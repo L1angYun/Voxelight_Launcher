@@ -292,6 +292,67 @@ describe("SizeGlide", () => {
     expect(box().style.height).toBe("");
   });
 
+  // Inner content can cross the dialog's animated height while it closes.
+  // offsetHeight rounds that content even though the outer height is fractional.
+  async function catchUpDuringResize() {
+    await render("Login", { width: 510, height: 440 });
+    await frame();
+    await render("Cancelled", { width: 510, height: 320 });
+    const ms = glideSeconds(120) * 1000;
+    clock.advance(ms / 4);
+    const shown = height();
+    expect(shown).toBeGreaterThan(320);
+    expect(shown).toBeLessThan(440);
+    given = { width: 510, height: Math.round(shown) };
+    for (const observer of [...observers]) observer.deliver();
+    return shown;
+  }
+
+  it("keeps the measured box intact during resize delivery and releases it on the next frame", async () => {
+    const shown = await catchUpDuringResize();
+    expect(height()).toBe(shown);
+    expect(box().hasAttribute("data-glide-clip")).toBe(true);
+    await frame();
+    expect(box().style.height).toBe("");
+    expect(box().hasAttribute("data-glide-clip")).toBe(false);
+    await frame();
+    expect(box().style.height).toBe("");
+  });
+
+  it("cancels that release if the content changes again before the frame", async () => {
+    const shown = await catchUpDuringResize();
+    await render("Retry", { width: 510, height: 520 });
+    expect(height()).toBe(shown);
+    await frame();
+    expect(height()).toBeGreaterThan(shown);
+    expect(height()).toBeLessThan(520);
+    await frame(1000);
+    expect(box().style.height).toBe("");
+    expect(box().hasAttribute("data-glide-clip")).toBe(false);
+  });
+
+  it("releases a settled width next frame while the height keeps gliding", async () => {
+    const slots = (text: string, size: Size) => show(<SizeGlide clock={clock} axis="both"><p>{text}</p></SizeGlide>, size);
+    await slots("Slots", { width: 320, height: 40 });
+    await frame();
+    await slots("More slots", { width: 440, height: 160 });
+    const ms = glideSeconds(120) * 1000;
+    clock.advance(ms / 4);
+    const shown = Number.parseFloat(box().style.width);
+    expect(shown).toBeGreaterThan(320);
+    expect(shown).toBeLessThan(440);
+    given = { width: Math.round(shown), height: 160 };
+    for (const observer of [...observers]) observer.deliver();
+    expect(Number.parseFloat(box().style.width)).toBe(shown);
+    await frame();
+    expect(box().style.width).toBe("");
+    expect(height()).toBeLessThan(160);
+    expect(box().hasAttribute("data-glide-clip")).toBe(true);
+    await frame(ms);
+    expect(box().style.height).toBe("");
+    expect(box().hasAttribute("data-glide-clip")).toBe(false);
+  });
+
   it("follows what no content change brought, such as a part inside that glides on its own", async () => {
     await render("Content", { width: 300, height: 40 });
     await frame();

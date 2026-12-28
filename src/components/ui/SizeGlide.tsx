@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type H
 import { MOTION, type MotionTier } from "../../design/motion";
 import { useMotionTier } from "../../design/useMotionTier";
 import { cn } from "../../lib/utils";
-import { Glide, type GlideClock } from "./glide";
+import { Glide, type GlideClock, type GlideSource } from "./glide";
 import "./size-glide.css";
 
 export type SizeGlideAxis = "height" | "width" | "both";
@@ -143,10 +143,10 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
     // box does not shrink toward the content without it, so a quick answer that is
     // taller never makes it go down first and back up. Growth goes on as usual.
     const waitsForAnswer = () => content.querySelector("[data-loading] > [data-waiting]") !== null;
-    const follow = (glide: Glide, next: number) => {
+    const follow = (glide: Glide, next: number, source: GlideSource) => {
       const shown = glide.length;
       if (shown !== null && next < shown - .5 && waitsForAnswer()) glide.hold();
-      else glide.to(next);
+      else glide.to(next, source);
     };
     const held = () => moving.some(glide => glide.held);
     const live = () => tierRef.current === "full" && document.visibilityState !== "hidden";
@@ -163,8 +163,8 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
       if (unseen(next)) {
         for (const glide of moving) glide.release();
       } else {
-        follow(height, next.height);
-        follow(width, next.width);
+        follow(height, next.height, "content");
+        follow(width, next.width, "content");
       }
       last = next;
     };
@@ -196,8 +196,8 @@ export function SizeGlide({ children, axis = "height", swapKey, className, conte
         for (const glide of moving) glide.releaseSoon();
         return;
       }
-      follow(height, next.height);
-      follow(width, next.width);
+      follow(height, next.height, "resize");
+      follow(width, next.width, "resize");
     });
     observer.observe(content);
     observer.observe(box);

@@ -70,6 +70,8 @@ export function curveFrom(slope: number): Curve {
   return [Math.max(.02, y1 / slope), y1, x2, y2];
 }
 
+export type GlideSource = "content" | "resize";
+
 export interface GlideClock {
   now(): number;
   frame(callback: (time: number) => void): number;
@@ -89,9 +91,8 @@ interface Run { from: number; to: number; start: number; ms: number; curve: Curv
  * React. `pin` holds the length where it is on screen before the layout takes
  * new content; `to` then glides it from there, or hands it back at once when
  * the new length is the same, and a new target mid-way starts from the length
- * on screen and keeps its speed. `to` itself never writes a different length,
- * so a ResizeObserver that calls it never resizes anything inside its own
- * callback. `write(null)` hands the length back to the layout.
+ * on screen and keeps its speed. A resize report can only schedule the
+ * handoff. `write(null)` lets layout set the length again.
  */
 export class Glide {
   private run: Run | null = null;
@@ -138,7 +139,7 @@ export class Glide {
   }
 
   /** Glides a held length to `target`; a length nothing holds is already where the layout puts it. */
-  to(target: number): void {
+  to(target: number, source: GlideSource): void {
     const from = this.shown;
     if (from === null) return;
     this.cancelReleaseSoon();
@@ -149,9 +150,13 @@ export class Glide {
       speed = (run.to - run.from) * easeSlope(run.curve, clamp01((this.shownAt - run.start) / run.ms)) / run.ms;
     } else start = this.clock.now();
     const distance = target - from;
-    // Already there: the layout's own length is the same, so it takes over in this frame.
+    // The target is rounded. Releasing even a fraction of a pixel can resize
+    // an ancestor that the browser already measured in this delivery.
     if (Math.abs(distance) < .5) {
-      this.release();
+      if (source === "resize") {
+        this.hold();
+        this.releaseSoon();
+      } else this.release();
       return;
     }
     const ms = glideSeconds(distance) * 1000;
