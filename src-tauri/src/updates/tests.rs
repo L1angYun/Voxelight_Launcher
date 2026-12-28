@@ -917,6 +917,59 @@ fn auto_prefers_a_release_over_no_stable_release_and_both_over_errors() {
 }
 
 #[test]
+fn auto_beta_uses_the_public_gitee_release_page_while_github_is_slow() {
+    let (_dir, state) = preference_fixture("auto");
+    let service = UpdateService::default();
+    set_preferences_with(&state, &service, true, "auto", Some("beta")).unwrap();
+
+    let beta = "v99.0.0-beta.8";
+    let fake = Fake::with(vec![
+        (API_RELEASES, delayed(status(503), 60_000)),
+        (GITEE_RELEASES, status(403)),
+        (GITEE_LIST_PAGE, gitee_list_data(&["v0.7.4", beta, "v99.0.0-beta.7"])),
+        (&gitee_manifest_url(beta), ok(release_json(beta, SHA, 10))),
+    ]);
+    let view = run(check_with(&state, &service, &fake, chrono::Utc::now())).unwrap();
+    assert_eq!((view.status, view.source, view.latest_version.as_str()), ("newer", Source::Gitee, "99.0.0-beta.8"));
+    assert!(view.prerelease);
+    assert_eq!(view.installer_size, Some(10));
+    assert_eq!(view.release_url, gitee_tag_page(beta));
+    fake.done(); // No request to releases/latest when the page names the beta.
+}
+
+#[test]
+fn auto_beta_waits_for_github_when_gitee_latest_only_names_the_old_stable_release() {
+    let (_dir, state) = preference_fixture("auto");
+    let service = UpdateService::default();
+    set_preferences_with(&state, &service, true, "auto", Some("beta")).unwrap();
+    let check = |github| {
+        let fake = Fake::with(vec![
+            (API_RELEASES, github),
+            (GITEE_RELEASES, status(403)),
+            (GITEE_LIST_PAGE, status(502)),
+            (GITEE_LATEST_PAGE, moved(&gitee_tag_page("v0.7.4"))),
+        ]);
+        let result = run(check_with(&state, &service, &fake, chrono::Utc::now()));
+        fake.done();
+        result
+    };
+
+    // A stable-only redirect cannot start Auto's one-second window or establish a watermark.
+    let beta = release_json("v99.0.0-beta.8", SHA, 10);
+    let view = check(delayed(ok(json!([beta])), 1400)).unwrap();
+    assert_eq!((view.status, view.source, view.latest_version.as_str()), ("newer", Source::GitHub, "99.0.0-beta.8"));
+    assert!(view.prerelease);
+    assert!(service.check.lock().unwrap().offered.is_some());
+    assert_eq!(state.snapshot().unwrap().update_highest_seen, None);
+
+    // Neither source can confirm the beta now. Do not report "current" or keep an old offer.
+    assert!(check(delayed(status(503), 10)).is_err());
+    let cached = service.check.lock().unwrap();
+    assert!(cached.last.is_none() && cached.offered.is_none());
+    assert_eq!(state.snapshot().unwrap().update_highest_seen_beta.as_deref(), Some("99.0.0-beta.8"));
+}
+
+#[test]
 fn aurora_auto_waits_for_a_known_beta_when_the_fast_mirror_is_below_the_watermark() {
     let (_dir, state) = preference_fixture("github");
     let service = UpdateService::default();
