@@ -4,12 +4,16 @@ use crate::{
     content::{copy_content, game_root, hash, reject_path_links},
     errors::{AppResult, content::{RESOURCE_EXISTS_SUFFIX, RESOURCE_NOT_ZIP_SUFFIX, RESOURCE_TYPE_UNKNOWN_SUFFIX}, expected},
     instance_guards::stopped_game_root, path_grants::PathGrants, state::LauncherState,
-    storage::{publish_archive_file, retry_transient_io, safe_join, validate_id},
+    storage::{publish_archive_file, safe_join, validate_id},
 };
 use serde::Serialize;
 use std::{collections::HashSet, fs, path::{Path, PathBuf}, sync::Arc};
 use tauri::State;
 use zip::ZipArchive;
+
+mod journal;
+mod owned;
+pub(crate) use journal::{recover, require_idle};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -19,7 +23,10 @@ pub struct ImportedResource {
     pub size_bytes: u64,
 }
 
-#[cfg(all(test, windows))]
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
 thread_local! {
     pub(crate) static PUBLISHED: std::cell::RefCell<Option<Box<dyn FnOnce(&Path)>>> = const { std::cell::RefCell::new(None) };
 }
@@ -44,66 +51,68 @@ pub(crate) fn import_verified_files_checked<T>(
 ) -> Result<Vec<T>, (String, Vec<String>)> {
     let mut staged = Vec::with_capacity(plan.len());
     let mut published = 0;
+    let mut journal = None;
     let result = (|| -> Result<Vec<T>, String> {
         let mut entries = Vec::with_capacity(plan.len());
         for item in plan {
             let expected = hash(state, &item.source)?;
-            fs::create_dir_all(item.destination.parent().ok_or("文件名无效")?).map_err(|e| e.to_string())?;
+            let folder = item.destination.parent().ok_or("文件名无效")?;
+            reject_path_links(folder)?;
+            fs::create_dir_all(folder).map_err(|e| e.to_string())?;
             let temporary = item.destination.with_file_name(format!(".{kind}-import-{}.part", uuid::Uuid::new_v4()));
-            let mut output = fs::File::create_new(&temporary).map_err(|e| e.to_string())?;
-            staged.push((temporary.clone(), expected.clone()));
             let input = fs::File::open(&item.source).map_err(|e| e.to_string())?;
-            copy_content(state, input, &mut output)?;
-            output.sync_all().map_err(|e| e.to_string())?;
+            let mut output = owned::open(&temporary, true, false).map_err(|e| e.to_string())?;
+            let copied = (|| {
+                copy_content(state, input, &mut output)?;
+                output.sync_all().map_err(|e| e.to_string())?;
+                owned::identity(&output).map_err(|e| e.to_string())
+            })();
+            let identity = copied.inspect_err(|_| { let _ = owned::remove(&temporary, &output); })?;
             drop(output);
+            // The final write time becomes available once the writer closes.
+            let modified = fs::symlink_metadata(&temporary).and_then(|m| m.modified()).map_err(|e| e.to_string())?;
+            staged.push((temporary.clone(), owned::CopyStamp { identity, modified, sha256: expected.clone() }));
             if hash(state, &temporary)? != expected || hash(state, &item.source)? != expected {
                 return Err("复制期间源资源发生变化，现有资源未覆盖".into());
             }
             entries.push(inspect(item, &temporary)?);
         }
-        for (item, (temporary, _)) in plan.iter().zip(&staged) {
+        let record = journal.insert(journal::Journal::begin(plan, &staged, kind)?);
+        for (item, (temporary, copy)) in plan.iter().zip(&staged) {
             crate::file_inventory::sync_checkpoint(state)?;
             // Resuming from a pause may have changed the destination.
             before_publish()?;
-            crate::storage::publish_archive_file(temporary, &item.destination).map_err(|e| {
+            copy.check_source(temporary)?;
+            publish_archive_file(temporary, &item.destination).map_err(|e| {
                 if item.destination.exists() { exists(&item.name) } else { e.to_string() }
             })?;
             published += 1;
-            #[cfg(all(test, windows))]
+            #[cfg(test)]
             if let Some(action) = PUBLISHED.take() { action(&item.destination); }
         }
+        record.finish()?;
         Ok(entries)
     })();
     result.map_err(|error| {
         let mut remaining = Vec::new();
-        for (index, (item, (temporary, digest))) in plan.iter().zip(staged).enumerate() {
-            if index < published {
-                // A retry may pick up a different file. Take it out of the live
-                // namespace without replacement and verify what actually moved.
-                if reject_path_links(&item.destination).is_err() {
-                    remaining.push(item.name.clone());
-                    continue;
-                }
-                if let Err(error) = retry_transient_io(|| publish_archive_file(&item.destination, &temporary)) {
-                    if error.kind() != std::io::ErrorKind::NotFound {
-                        remaining.push(item.name.clone());
-                    }
-                    continue;
-                }
-                if reject_path_links(&temporary).is_err() || crate::storage::sha256(&temporary) != Ok(digest) {
-                    remaining.push(item.name.clone());
-                    if retry_transient_io(|| publish_archive_file(&temporary, &item.destination)).is_err() {
-                        remaining.push(temporary.file_name().unwrap().to_string_lossy().into_owned());
-                    }
-                    continue;
+        let mut retry = false;
+        for (index, (item, (temporary, copy))) in plan.iter().zip(staged).enumerate() {
+            let live = index < published;
+            let path = if live { &item.destination } else { &temporary };
+            match copy.reclaim(path) {
+                Ok(owned::Removal::Removed | owned::Removal::Missing) => continue,
+                Ok(owned::Removal::Changed) => {}
+                Err(e) => {
+                    retry = true;
+                    eprintln!("[voxelight/content] could not remove {kind} import: {e}");
                 }
             }
-            if let Err(e) = retry_transient_io(|| fs::remove_file(&temporary)) {
-                if index < published && e.kind() != std::io::ErrorKind::NotFound {
-                    remaining.push(temporary.file_name().unwrap().to_string_lossy().into_owned());
-                }
-                eprintln!("[voxelight/content] could not remove {kind} import: {e}");
+            if live {
+                remaining.push(item.name.clone());
             }
+        }
+        if !retry {
+            if let Some(record) = journal { let _ = record.finish(); }
         }
         (error, remaining)
     })
@@ -234,15 +243,16 @@ pub async fn import_local_resources(
             let _guard = state.operation.lock().await;
             let (root, instance_id) = game_root(&state, &version_id, instance_id.as_deref())?;
             let root = stopped_game_root(&state, &root, instance_id.as_deref())?;
-            for folder in folders {
-                let directory = safe_join(&root, folder)?;
-                crate::resource_transactions::require_no_pending(&directory)?;
-            }
             let task = state
                 .control
                 .begin("local-resource-import", &version_id, "导入本地资源")?;
             let shared = state.inner().clone();
             let result = tokio::task::spawn_blocking(move || {
+                recover(&shared, &root)?;
+                for folder in folders {
+                    let directory = safe_join(&root, folder)?;
+                    crate::resource_transactions::require_no_pending(&directory)?;
+                }
                 let plan = plan_local_imports(&root, &paths, &resource_type)?;
                 copy_local_imports(&shared, plan)
             })

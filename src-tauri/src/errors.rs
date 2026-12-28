@@ -54,6 +54,7 @@ pub(crate) const RESOURCE_RECOVERY_RUNNING: &str = "resource.recoveryRunning";
 pub(crate) const RESOURCE_RECOVERY_CONFLICT: &str = "resource.recoveryConflict";
 pub(crate) const RESOURCE_RECOVERY_INCOMPLETE: &str = "resource.recoveryIncomplete";
 pub(crate) const RESOURCE_RECOVERY_NOT_NEEDED: &str = "resource.recoveryNotNeeded";
+pub(crate) const LOCAL_IMPORT_PENDING: &str = "resource.importInterrupted";
 pub(crate) const RESOURCE_RECOVERY_REQUIRED: &str = "存在未完成的资源事务，请先在更新历史中恢复。";
 pub(crate) const RESOURCE_HISTORY_UNREADABLE_PREFIX: &str = "无法读取资源事务记录：";
 pub(crate) const RESOURCE_PLAN_CHANGED: &str = "待更新资源已改变，请重新检查更新";
@@ -277,6 +278,7 @@ pub fn expected(detail: impl Into<String>) -> AppError {
             | INSTANCE_ISOLATION_UNSUPPORTED
             | INSTANCE_ISOLATION_COPY_ONLY
             | INSTANCE_WORLD_COPY_CONFLICT
+            | LOCAL_IMPORT_PENDING
             | content::SCREENSHOT_INVALID
             | content::SCREENSHOT_TOO_LARGE
             | assistant::ASSISTANT_REPLY_TRUNCATED

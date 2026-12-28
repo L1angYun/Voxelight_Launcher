@@ -412,6 +412,7 @@
     "renderer.unavailable": "3D preview is unavailable. Check your graphics driver and hardware acceleration.",
     "skin.loadFailed": "The skin could not be loaded. Try again.",
     "cape.loadFailed": "The cape could not be loaded. Try again.",
+    "resource.importInterrupted": "A local import is unfinished. Check the instance folder, then restart the launcher or retry the import.",
     "resource.recoveryRequired": "A resource change was interrupted. Open Update history to recover it before continuing.",
     "resource.historyUnreadable": "Changes are blocked because the update record in {{path}} could not be read. Check the folder and try again.",
     "resource.planChanged": "The installed file changed while the update was being prepared. Check for updates again.",

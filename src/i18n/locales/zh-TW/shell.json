@@ -411,6 +411,7 @@
     "renderer.unavailable": "無法啟用 3D 預覽，請檢查顯示卡驅動程式與硬體加速。",
     "skin.loadFailed": "外觀載入失敗，請重試。",
     "cape.loadFailed": "披風載入失敗，請重試。",
+    "resource.importInterrupted": "本機匯入尚未完成。請檢查實例資料夾，再重新啟動啟動器或重新匯入。",
     "resource.recoveryRequired": "偵測到中斷的資源作業。請開啟更新歷史，先復原該作業。",
     "resource.historyUnreadable": "無法讀取 {{path}} 中的更新記錄，已阻止變更。請檢查該資料夾後再試。",
     "resource.planChanged": "準備更新時，已安裝的檔案發生變更。請重新檢查更新。",

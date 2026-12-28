@@ -182,6 +182,9 @@ pub(crate) fn recover_interrupted_deletions(state: &LauncherState) {
             continue;
         }
         let _ = recover_game_deletions(state, &game);
+        if let Err(error) = crate::local_import::recover(state, &game) {
+            deletion_warning(&state.data_dir.join("logs"), &format!("{}: {error}", game.display()));
+        }
         remove_empty_stages(&game);
     }
 }

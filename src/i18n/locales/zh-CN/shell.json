@@ -411,6 +411,7 @@
     "renderer.unavailable": "无法启用 3D 预览，请检查显卡驱动和硬件加速。",
     "skin.loadFailed": "皮肤加载失败，请重试。",
     "cape.loadFailed": "披风加载失败，请重试。",
+    "resource.importInterrupted": "本地导入尚未完成。请检查实例文件夹，再重启启动器或重新导入。",
     "resource.recoveryRequired": "资源操作中断。请打开“更新历史”，先恢复中断的操作。",
     "resource.historyUnreadable": "无法读取 {{path}} 中的更新记录，已阻止更改。请检查该文件夹后重试。",
     "resource.planChanged": "准备更新时，已安装的文件发生了变化。请重新检查更新。",
