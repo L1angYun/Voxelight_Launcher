@@ -95,7 +95,7 @@ test("Discover keeps its filters on screen when the search fails", async ({ page
 test("the create dialog explains itself in full", async ({ page }) => {
   await open(page, { theme: "dark" });
   await go(page, "library");
-  await page.getByRole("button", { name: "Create instance" }).first().click();
+  await page.locator('[data-page-stage="library"]').getByRole("button", { name: "Create instance", exact: true }).click();
   const text = page.locator(".vx-create-dialog .vx-dialog__header p");
   await expect(text).toBeVisible();
   expect(await clipped(text)).toEqual([]);
