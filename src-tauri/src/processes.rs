@@ -345,16 +345,16 @@ fn recover_each_record(
     };
     let mut settled = true;
     let mut seen = std::collections::HashSet::new();
+    let mut reservations = Vec::new();
+    let mut verified = std::collections::HashSet::new();
     for entry in entries {
         let Ok(entry) = entry else {
             settled = false;
             continue;
         };
         let path = entry.path();
-        if path.extension().is_some_and(|ext| ext == "pending")
-            && path.file_stem().and_then(|s| s.to_str()).is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
-        {
-            settled &= !spawn_reservation::pending(&path);
+        if path.extension().is_some_and(|ext| ext == "pending") {
+            reservations.push(path);
             continue;
         }
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
@@ -364,9 +364,13 @@ fn recover_each_record(
         // the record and finish between the read and the ownership check.
         if let Some(id) = path.file_stem().and_then(|s| s.to_str()) {
             let watched = state.games.watched_records.lock().unwrap_or_else(|e| e.into_inner()).contains(id);
+            if watched {
+                verified.insert(id.to_owned());
+                continue;
+            }
             // A delayed startup retry must not collect a stale record while
             // this session still owns its more recent final checkpoint.
-            if watched || state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
+            if state.games.final_checkpoints.lock().unwrap_or_else(|e| e.into_inner()).contains_key(id) {
                 continue;
             }
         }
@@ -389,6 +393,7 @@ fn recover_each_record(
                     if let Err(error) = credit_playtime(state, &game, elapsed) {
                         eprintln!("[voxelight/game] cannot save resumed play time: {error}");
                     }
+                    verified.insert(game.game_id.clone());
                     watch(game.game_id, game.pid, process);
                     continue;
                 }
@@ -407,6 +412,17 @@ fn recover_each_record(
             }
         }
         let _ = crate::storage::retry_transient_io(|| std::fs::remove_file(&path));
+    }
+    // A crash can leave both files in either directory order. The verified
+    // child itself keeps the parent-PID check positive for its own launch.
+    for path in reservations {
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else { continue };
+        if uuid::Uuid::parse_str(id).is_err() { continue; }
+        if verified.contains(id) {
+            spawn_reservation::clear(&path);
+        } else {
+            settled &= !spawn_reservation::pending(&path);
+        }
     }
     settled
 }
