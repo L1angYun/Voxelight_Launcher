@@ -9,6 +9,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.8.0-beta.9] - 2026-12-28
+
+### Changed
+
+- **Batch mod updates no longer copy the same folder for each update.** While downloads run, you can toggle mods and view update history in other instances with separate game folders.
+- **While importing data packs into a world, you can manage another instance’s data packs.** If it uses a separate game folder, you can enable, disable or delete its packs.
+
+### Fixed
+
+- **Copies skip folder names already registered to other instances.** If you temporarily move an instance folder away, a new copy gets a different folder name. Each instance keeps its own settings when you put the folder back.
+- **A successful retry clears the previous error for that copy.** Notifications for other actions stay visible.
+- **Refresh the Library after reconnecting your game drive to see a completed loader switch.** If Voxelight exited during the switch, you no longer need another restart once the drive is back at its original path.
+- **You can retry an interrupted Java installation** even if both a backup and an incomplete Java folder are still present.
+- **You can launch another independent instance after reopening Voxelight on Windows.** Once Voxelight recognizes the running game, it still prevents a second launch of that same instance.
+- **You can save settings and restart a managed server after a normal shutdown.** A brief file lock during startup could previously block both actions.
+- **Reloading the window after choosing Install in Discover no longer leaves a task stuck in the queue.** If the install request never arrives, Voxelight cancels the task on the first check after 2 minutes so you can update the launcher.
+- **You can retry an interrupted import of local resources or world data packs after restarting Voxelight.** Voxelight rolls back the unfinished batch and keeps any new files you added under the same names.
+- **If a world import is interrupted on Windows, select the same archive again.** Voxelight checks the existing files and can finish the copy under its original name without overwriting your changes.
+- **If Voxelight exits just after creating an instance in Discover, choose Retry to continue the installation.** Voxelight uses the instance it just created so the existing folder no longer blocks the retry.
+- **After an interrupted loader installation, Voxelight checks the affected libraries the next time it starts.** It tries to restore the original files so vanilla Minecraft and other instances that share them can launch.
+
 ## [0.8.0-beta.8] - 2026-12-27
 
 ### Added
