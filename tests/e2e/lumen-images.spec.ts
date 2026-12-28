@@ -1,6 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-only
-import { expect, test } from "@playwright/test";
+import { expect, test, type Page } from "@playwright/test";
 import { installLauncherFixture } from "./fixtures";
+
+// A page navigation bypasses the launcher's close guard. Check the committed
+// rows before reloading, since the transcript renders while its write is pending.
+function savedHistory(page: Page) {
+  return page.evaluate(() => new Promise<{ roles: string[]; images: number; pendingImage: boolean }>((resolve, reject) => {
+    const open = indexedDB.open("voxelight-lumen-images");
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const read = db.transaction("messages").objectStore("messages").getAll();
+      read.onerror = () => reject(read.error);
+      read.onsuccess = () => resolve({
+        roles: read.result.map(row => row.role),
+        images: read.result.reduce((total, row) => total + (row.images?.length ?? 0), 0),
+        pendingImage: read.result.some(row => row.pending && row.images?.length),
+      });
+      db.close();
+    };
+  }));
+}
 
 for (const theme of ["dark", "light"] as const) {
   test(`Aurora pastes, previews, removes and sends images in both Lumen views (${theme})`, async ({ page }, info) => {
@@ -97,6 +117,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(dialog).not.toBeVisible();
     await page.keyboard.press("Control+Shift+K");
     await expect(sent.locator("img")).toBeVisible();
+    await expect.poll(() => savedHistory(page)).toEqual({ roles: ["user", "assistant"], images: 1, pendingImage: false });
     await open();
     await page.keyboard.press("Control+Shift+K");
     await expect(sent.locator("img")).toBeVisible();
@@ -114,6 +135,7 @@ for (const theme of ["dark", "light"] as const) {
       await expect(dialog.getByRole("tab")).toHaveCount(0);
     }
     await expect(sent).toHaveCount(0);
+    await expect.poll(() => savedHistory(page)).toEqual({ roles: [], images: 0, pendingImage: false });
     await open();
     await page.keyboard.press("Control+Shift+K");
     await expect(field).toBeVisible();
@@ -202,6 +224,7 @@ for (const outcome of ["pending", "boundary", "refusal", "reset"] as const) {
       await dialog.getByRole("button", { name: "Send text only" }).click();
       await expect(dialog.locator(".vx-assistant-message--assistant")).toBeVisible();
       await expect(sent).toHaveCount(0);
+      await expect.poll(() => savedHistory(page)).toEqual({ roles: [], images: 0, pendingImage: false });
     } else if (outcome === "reset") {
       await expect(dialog.getByRole("log").getByText("Aurora final answer")).toBeVisible();
       await page.keyboard.press("Escape");
@@ -214,16 +237,10 @@ for (const outcome of ["pending", "boundary", "refusal", "reset"] as const) {
       await expect(restore).not.toBeVisible();
     } else if (outcome === "boundary") {
       await expect(dialog.getByRole("log").getByText("Aurora final answer")).toBeVisible();
+      await expect.poll(() => savedHistory(page)).toEqual({ roles: ["user", "assistant", "boundary"], images: 1, pendingImage: false });
     } else {
       await expect(field).toBeDisabled();
-      await expect.poll(() => page.evaluate(() => new Promise<boolean>(resolve => {
-        const open = indexedDB.open("voxelight-lumen-images");
-        open.onsuccess = () => {
-          const read = open.result.transaction("messages").objectStore("messages").getAll();
-          read.onsuccess = () => resolve(read.result.some(row => row.pending && row.images?.length));
-          open.result.close();
-        };
-      }))).toBe(true);
+      await expect.poll(() => savedHistory(page)).toEqual({ roles: ["user"], images: 1, pendingImage: true });
     }
     await open();
     await expect(sent).toHaveCount(outcome === "refusal" || outcome === "reset" ? 0 : 1);
