@@ -19,7 +19,7 @@ export function useInstanceWork(instanceId: string, kind: "backup" | "copy") {
     pending.add(key);
     listeners.forEach((listener) => listener());
     try {
-      await run(label, task);
+      await run(label, task, kind === "copy" ? key : undefined);
     } finally {
       pending.delete(key);
       listeners.forEach((listener) => listener());

@@ -279,10 +279,11 @@ export function useLauncherController(): LauncherContextValue {
       kind: LauncherNotice["kind"] = "info",
       params?: Record<string, unknown>,
       error?: LauncherNotice["error"],
+      retryKey?: string,
     ) => {
       // The notification that shows it decides when it ends: a timer here would
       // take it away from someone reading it or about to press Retry.
-      setNotice({ code, kind, params, error });
+      setNotice({ code, kind, params, error, retryKey });
     },
     [],
   );
@@ -364,12 +365,14 @@ export function useLauncherController(): LauncherContextValue {
     [],
   );
 
-  const run = useCallback(async <T,>(labelKey: string, action: () => Promise<T>): Promise<T | undefined> => {
+  const run = useCallback(async <T,>(labelKey: string, action: () => Promise<T>, retryKey?: string): Promise<T | undefined> => {
     try {
-      return await trackOperation(labelKey, action);
+      const result = await trackOperation(labelKey, action);
+      if (retryKey) setNotice(current => current?.retryKey === retryKey ? null : current);
+      return result;
     } catch (error) {
       const normalized = normalizeError(error);
-      showNotice(normalized.code, "error", normalized.params, normalized);
+      showNotice(normalized.code, "error", normalized.params, normalized, retryKey);
       return undefined;
     }
   }, [showNotice, trackOperation]);

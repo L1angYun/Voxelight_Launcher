@@ -19,6 +19,8 @@ export interface LauncherNotice {
   code: string;
   params?: Record<string, unknown>;
   error?: LauncherError;
+  /** A successful retry may withdraw only the error with this same key. */
+  retryKey?: string;
 }
 
 export interface LauncherContextValue {
@@ -84,6 +86,6 @@ export interface LauncherContextValue {
   /** Stops this instance's game, or without one the selected instance's (else the last launched) game. */
   stop(instanceId?: string): Promise<void>;
   cancelPreparation(): Promise<void>;
-  run<T>(labelKey: string, action: () => Promise<T>): Promise<T | undefined>;
+  run<T>(labelKey: string, action: () => Promise<T>, retryKey?: string): Promise<T | undefined>;
   dismissNotice(): void;
 }

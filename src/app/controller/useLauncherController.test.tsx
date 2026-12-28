@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { I18nextProvider } from "react-i18next";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InstanceLogs } from "../../features/library/InstanceLogs";
+import { useInstanceWork } from "../../features/library/useInstanceWork";
 import { createLauncherI18n } from "../../i18n";
 import { GlassProvider } from "../../visual/glass/GlassSystem";
 import { AppearanceProvider } from "../AppearanceProvider";
@@ -176,6 +177,36 @@ afterEach(async () => {
 });
 
 describe("launcher controller", () => {
+  it("clears only the same instance's copy error after a successful retry", async () => {
+    let first!: ReturnType<typeof useInstanceWork>;
+    let other!: ReturnType<typeof useInstanceWork>;
+    function Copies() {
+      first = useInstanceWork("fixture-world", "copy");
+      other = useInstanceWork("other", "copy");
+      return null;
+    }
+    await act(async () => {
+      root.render(createElement(LauncherProvider, null, createElement(Harness), createElement(Copies)));
+    });
+    const conflict = async () => { throw new LauncherError("instance.folderNameTaken"); };
+    const success = async () => {};
+    await act(async () => first.start("instance.clone", conflict));
+    const failure = current.notice;
+    expect(failure?.code).toBe("instance.folderNameTaken");
+    await act(async () => other.start("instance.clone", success));
+    expect(current.notice).toBe(failure);
+    await act(async () => first.start("instance.clone", success));
+    expect(current.notice).toBeNull();
+
+    // The same error from a different operation can arrive while the retry runs.
+    await act(async () => first.start("instance.clone", conflict));
+    const unrelated = new LauncherError("instance.folderNameTaken");
+    await act(async () => first.start("instance.clone", async () => {
+      await current.run("instance.create", async () => { throw unrelated; });
+    }));
+    expect(current.notice?.error).toBe(unrelated);
+  });
+
   it("refreshes the Library when Aurora receives a late pack icon", async () => {
     await render();
     const updated = { ...bootstrap.instances[0], iconPath: "D:\\Aurora\\icon.png" };
