@@ -527,7 +527,7 @@ pub struct DownloadControl {
     #[cfg(test)]
     progress_stages: Mutex<Vec<String>>,
     limit_kib: watch::Sender<u64>,
-    next_slot: tokio::sync::Mutex<Instant>,
+    next_slot: tokio::sync::Mutex<tokio::time::Instant>,
     journal: Option<PathBuf>,
     retry_folder: Mutex<Option<String>>,
     /// Milliseconds without data before a transfer fails; 0 is the default.
@@ -543,7 +543,7 @@ impl Default for DownloadControl {
             #[cfg(test)]
             progress_stages: Mutex::new(Vec::new()),
             limit_kib: watch::channel(0).0,
-            next_slot: tokio::sync::Mutex::new(Instant::now()),
+            next_slot: tokio::sync::Mutex::new(tokio::time::Instant::now()),
             journal: None,
             retry_folder: Mutex::new(None),
             stall_ms: AtomicU64::new(0),
@@ -1896,12 +1896,12 @@ impl DownloadControl {
                 }
                 let rate = limit.saturating_mul(1024);
                 let count = (remaining as u64).min(rate / 4) as usize;
-                let now = Instant::now();
+                let now = tokio::time::Instant::now();
                 // A Windows timer can fire more than 15 ms late. Make up for it across
                 // short chunks, without banking idle time.
                 let start = if now.duration_since(*slot) <= Duration::from_millis(50) { *slot } else { now };
                 let end = start + Duration::from_secs_f64(count as f64 / rate as f64);
-                let delay = tokio::time::sleep_until(end.into());
+                let delay = tokio::time::sleep_until(end);
                 let changed = limits.changed();
                 pin_mut!(delay, changed);
                 match futures_util::future::select(delay, changed).await {
@@ -1910,7 +1910,7 @@ impl DownloadControl {
                         count
                     }
                     Either::Right(_) => {
-                        *slot = Instant::now();
+                        *slot = tokio::time::Instant::now();
                         count.min((slot.duration_since(start).as_secs_f64() * rate as f64) as usize)
                     }
                 }

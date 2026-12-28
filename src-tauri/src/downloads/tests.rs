@@ -397,15 +397,18 @@ fn reserve_launch_task_runs_its_journal_write_off_the_ui_thread() {
 
 #[test]
 fn concurrent_bandwidth_slices_share_the_limit_and_observe_a_raise() {
-    tokio::runtime::Runtime::new().unwrap().block_on(async {
+    let clock = tokio::runtime::Builder::new_current_thread().enable_time().start_paused(true).build().unwrap();
+    clock.block_on(async {
         let control = DownloadControl::default();
         control.set_limit(1);
-        let start = Instant::now();
+        // Idle time before the first two requests must not bank any quota.
+        tokio::time::advance(Duration::from_secs(2)).await;
+        let start = tokio::time::Instant::now();
         let foreground = async { control.throttle(512).await.unwrap(); start.elapsed() };
         let preview = async { control.throttle_preview(512).await.unwrap(); start.elapsed() };
         let (a, b) = futures_util::future::join(foreground, preview).await;
         assert!(a.min(b) >= Duration::from_millis(700), "both tasks get a slice before either finishes");
-        assert!((0.91..=1.11).contains(&a.max(b).as_secs_f64()));
+        assert!((0.91..=1.11).contains(&a.max(b).as_secs_f64()), "foreground {a:?}, preview {b:?}");
         let raised = control.throttle(1024);
         pin_mut!(raised);
         assert!(futures_util::poll!(&mut raised).is_pending());
