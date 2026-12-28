@@ -33,6 +33,6 @@ fn c9_resource_parts_live_outside_the_stage_and_publish_without_replacing() {
     let part = body(&curseforge, "async fn download_part(");
     assert!(part.contains("crate::parts::Reporting{hooks:&control,report:&report,}"), "CurseForge part downloads report byte progress");
     assert!(part.contains("crate::part_store::publish_new_off_task(part,temporary)"), "the part never replaces a file");
-    let replace = body(&curseforge, "async fn replace_with_file(");
+    let replace = body(&curseforge, "async fn replace_with_file<");
     assert!(replace.contains("crate::resource_downloads::resource_parts(state,directory)"), "found from the live folder, not next/");
 }

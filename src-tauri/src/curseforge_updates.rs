@@ -84,9 +84,9 @@ pub(crate) async fn curseforge_updates(
 /// journaled replace; a disabled file stays disabled. The current file must
 /// still be the one CurseForge identifies; the new one must belong to the same
 /// mod, pass the same checks as a pinned install and fit the instance.
-pub(crate) async fn update_one(
+pub(crate) async fn update_one<'a>(
     state: &Arc<LauncherState>,
-    directory: &Path,
+    target: impl Into<crate::resource_transactions::InstallTarget<'a>>,
     minecraft: &str,
     loader: Option<&str>,
     detected: Option<&str>,
@@ -100,6 +100,8 @@ pub(crate) async fn update_one(
     if !(1..=u64::from(u32::MAX)).contains(&new_file_id) {
         return Err("CurseForge 文件标识无效".into());
     }
+    let target = target.into();
+    let directory = target.path;
     crate::resource_transactions::require_no_pending(directory)?;
     if !safe_join(directory, file_name)?.is_file() {
         return Err("待更新资源不存在".into());
@@ -128,7 +130,7 @@ pub(crate) async fn update_one(
     let game_dir = directory.parent().ok_or("目标游戏目录无效")?;
     let kept = check_dependencies(state, &client, &key, &file, game_dir, minecraft, detected, live_game).await?;
     let local = locals.first().ok_or("待更新资源不存在")?;
-    let mut install = replace_with_file(state, directory, kind, &project, &file, local, enabled).await?;
+    let mut install = replace_with_file(state, target, kind, &project, &file, local, enabled).await?;
     install.kept_files = kept;
     Ok(install)
 }

@@ -6,7 +6,7 @@ use crate::{
     file_inventory::{FileRecord, REMOVED_UPDATE, collect_files},
     modrinth_api::{Version, api_json, client, compatible, modrinth_api, primary_file, project_versions, published_later, send_modrinth},
     resource_catalog::{ResourceInstall, ResourceProgress, local_resource_without_metadata},
-    resource_downloads::{download_verified_progress, file_sha512, resource_sha512, same_name_error},
+    resource_downloads::{download_verified_progress, file_sha512, resource_sha512_checked, same_name_error},
     resource_history::{Journal, decode_journal, history_root, hold, journal_path, read_journal, save_journal},
     resource_request::{ResourceKind, identifier},
     resource_tasks::task_metadata, state::LauncherState,
@@ -22,6 +22,9 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
+
+mod batch_stage;
+pub(crate) use batch_stage::{InstallTarget, WorkingFolder};
 
 #[derive(Clone)]
 struct LocalEntry {
@@ -214,8 +217,9 @@ async fn scan(
     api: &reqwest::Client,
     directory: &Path,
     kind: ResourceKind,
+    hashes: Option<&mut HashMap<String, String>>,
 ) -> Result<Vec<LocalEntry>, String> {
-    let mut entries = local_entries(state, directory, kind).await?;
+    let mut entries = local_entries(state, directory, kind, hashes).await?;
     identify_entries(state, api, &mut entries).await?;
     Ok(entries)
 }
@@ -225,29 +229,40 @@ async fn local_entries(
     state: &LauncherState,
     directory: &Path,
     kind: ResourceKind,
+    hashes: Option<&mut HashMap<String, String>>,
 ) -> Result<Vec<LocalEntry>, String> {
     if !directory.exists() {
         return Ok(Vec::new());
     }
     checked_absolute(directory)?;
-    let mut entries = Vec::new();
-    for entry in fs::read_dir(directory).map_err(|_| "无法读取本地资源目录")? {
-        state.control.checkpoint().await?;
-        let path = entry.map_err(|_| "读取资源文件失败")?.path();
-        let Some((resource, _)) = local_resource_without_metadata(path.clone(), kind)? else {
-            continue;
-        };
-        let file = match fs::File::open(&path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(_) => return Err("无法读取本地资源文件".into()),
-        };
-        entries.push(LocalEntry {
-            file_name: resource.file_name,
-            hash: resource_sha512(file)?,
-            enabled: resource.enabled,
-            version: None,
-        });
+    let directory = directory.to_owned();
+    let check = state.control.blocking_checkpoint();
+    let cache = hashes.as_deref().cloned().unwrap_or_default();
+    let entries = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let mut entries = Vec::new();
+        for entry in fs::read_dir(directory).map_err(|_| "无法读取本地资源目录")? {
+            check()?;
+            let path = entry.map_err(|_| "读取资源文件失败")?.path();
+            let Some((resource, _)) = local_resource_without_metadata(path.clone(), kind)? else {
+                continue;
+            };
+            let hash = if let Some(hash) = cache.get(&resource.file_name) {
+                hash.clone()
+            } else {
+                let file = match fs::File::open(&path) {
+                    Ok(file) => file,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(_) => return Err("无法读取本地资源文件".into()),
+                };
+                crate::test_points::at(&path, "resource-identity");
+                resource_sha512_checked(file, &check)?
+            };
+            entries.push(LocalEntry { file_name: resource.file_name, hash, enabled: resource.enabled, version: None });
+        }
+        Ok(entries)
+    }).await.map_err(|error| error.to_string())??;
+    if let Some(hashes) = hashes {
+        hashes.extend(entries.iter().map(|entry| (entry.file_name.clone(), entry.hash.clone())));
     }
     Ok(entries)
 }
@@ -573,9 +588,9 @@ pub(crate) struct StagedFile {
 /// Installs every entry in one staged, journaled transaction, so any failure
 /// rolls back the main file and all dependencies together.
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn install_entries<T, F, Fut>(
+pub(crate) async fn install_entries<'a, T, F, Fut>(
     state: &Arc<LauncherState>,
-    directory: &Path,
+    target: impl Into<InstallTarget<'a>>,
     name: &str,
     source: InstallSource,
     root_destination: String,
@@ -591,6 +606,8 @@ where
     F: Fn(T, PathBuf, PathBuf) -> Fut,
     Fut: Future<Output = Result<StagedFile, String>>,
 {
+    let target = target.into();
+    let directory = target.path;
     let dependency_count = entries.len().saturating_sub(1);
     if entries
         .iter()
@@ -611,9 +628,10 @@ where
         });
     }
     let entries = entries.as_slice();
+    let target = target.with_destinations(entries.iter().filter(|entry| entry.keep.is_none()).map(|entry| entry.destination.clone()));
     let (id, (changed, replaced)) = stage_commit_checked(
         state,
-        directory,
+        target,
         name,
         projects,
         progress,
@@ -1439,7 +1457,7 @@ pub(super) async fn install(
     }
     require_no_pending(directory)?;
     let api = client(state, false)?;
-    let locals = scan(state, &api, directory, kind).await?;
+    let locals = scan(state, &api, directory, kind, None).await?;
     let source = ModrinthSource {
         state,
         api: &api,
@@ -1447,13 +1465,13 @@ pub(super) async fn install(
         loader,
         locals: &locals,
     };
-    install_from_scan(state, directory, source, name, selected, kind, enabled, progress).await
+    install_from_scan(state, directory.into(), source, name, selected, kind, enabled, progress).await
 }
 
 #[allow(clippy::too_many_arguments)]
 async fn install_from_scan(
     state: &Arc<LauncherState>,
-    directory: &Path,
+    target: InstallTarget<'_>,
     source: ModrinthSource<'_>,
     name: &str,
     selected: Version,
@@ -1461,6 +1479,7 @@ async fn install_from_scan(
     enabled: bool,
     progress: Option<&ResourceProgress>,
 ) -> Result<ResourceInstall, String> {
+    let directory = target.path;
     let root_project = selected.project_id.clone();
     let (nodes, mut batch_plan) = resolve_with_constraints(
         state, &source, selected, enabled, source.minecraft, source.loader, kind,
@@ -1580,7 +1599,7 @@ async fn install_from_scan(
     }).collect();
     let mut install = install_entries(
         state,
-        directory,
+        target,
         name,
         InstallSource::Modrinth,
         root_destination,
@@ -1613,9 +1632,9 @@ fn rename_staged(from: &Path, to: &Path, reuse: Option<&crate::part_store::Reuse
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(crate) async fn stage_commit_checked<T, F, Fut>(
+pub(crate) async fn stage_commit_checked<'a, T, F, Fut>(
     state: &Arc<LauncherState>,
-    directory: &Path,
+    target: impl Into<InstallTarget<'a>>,
     name: &str,
     projects: Vec<String>,
     progress: Option<&ResourceProgress>,
@@ -1627,6 +1646,11 @@ where
     F: FnOnce(PathBuf, PathBuf) -> Fut,
     Fut: std::future::Future<Output = Result<T, String>>,
 {
+    let InstallTarget { path: directory, working, destinations } = target.into();
+    if let Some(working) = working {
+        return working.apply(state, directory, destinations, projects, matches_plan, apply).await
+            .inspect_err(|_| if let Some(reuse) = reuse { reuse.restore() });
+    }
     // An older committed batch may still be waiting for a scanner to
     // release a staged file. Never include its transient stage in either hash.
     crate::resource_deletion::recover_game_deletions(state, directory.parent().ok_or("资源目录无效")?)?;
@@ -1721,7 +1745,7 @@ pub(super) async fn updates(
 ) -> Result<(Vec<ResourceUpdate>, HashSet<String>, Option<String>), String> {
     require_no_pending(directory)?;
     let api = client(state, false)?;
-    let mut locals = local_entries(state, directory, kind).await?;
+    let mut locals = local_entries(state, directory, kind, None).await?;
     let mut results = Vec::new();
     // Every file Modrinth identified, updatable or not: CurseForge skips them.
     let identification = identify_entries(state, &api, &mut locals).await;
@@ -1804,9 +1828,9 @@ fn modrinth_failed(
     Ok((results, identified, Some(error)))
 }
 
-pub(super) async fn update_one(
+pub(super) async fn update_one<'a>(
     state: &Arc<LauncherState>,
-    directory: &Path,
+    target: impl Into<InstallTarget<'a>>,
     minecraft: &str,
     loader: Option<&str>,
     kind: ResourceKind,
@@ -1815,9 +1839,12 @@ pub(super) async fn update_one(
 ) -> Result<ResourceInstall, String> {
     validate_id(file_name)?;
     identifier(new_id)?;
+    let mut target = target.into();
+    let directory = target.path;
     require_no_pending(directory)?;
     let api = client(state, false)?;
-    let locals = scan(state, &api, directory, kind).await?;
+    let hashes = target.working.as_deref_mut().map(|working| &mut working.hashes);
+    let locals = scan(state, &api, directory, kind, hashes).await?;
     let current = locals
         .iter()
         .find(|entry| entry.file_name == file_name)
@@ -1842,7 +1869,7 @@ pub(super) async fn update_one(
     };
     install_from_scan(
         state,
-        directory,
+        target,
         ModrinthSource { state, api: &api, minecraft, loader, locals: &locals },
         &name,
         new,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::file_inventory::collect_files;
 use crate::staging::StagingDirectory;
 use crate::storage::publish_archive_file;
 use crate::file_inventory::collect_instance_files_controlled;
@@ -35,12 +36,12 @@ impl Aurora {
             let after = collect_files(&work.join(folder)).unwrap();
             batch.record(folder, old, name, vec![name.into()], Default::default(), vec![], &before, &after).unwrap();
         }
-        batch.prepare(&transaction).unwrap();
+        batch.prepare(&transaction, &|| Ok(())).unwrap();
         Self { _root: root, game, transaction, batch }
     }
 
     fn publish(&mut self) {
-        self.batch.publish(&self.game, &self.transaction, require_no_pending, || Ok(())).unwrap();
+        self.batch.publish(&self.game, &self.transaction, require_no_pending, &|| Ok(()), || Ok(())).unwrap();
     }
 
     fn check(&self, updated: bool) {
@@ -109,7 +110,7 @@ fn aurora_every_interrupted_move_recovers_and_cannot_be_cleared_or_skipped_in_a_
             let transaction = &fixture.transaction;
             let mut moves = 0;
             let stopped = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                fixture.batch.apply(game, transaction, None, require_no_pending, || Ok(()), |source, target| {
+                fixture.batch.apply(game, transaction, None, require_no_pending, &|| Ok(()), || Ok(()), |source, target| {
                     if stop == 0 { panic!("Aurora before the first move"); }
                     publish_archive_file(source, target)?;
                     moves += 1;
@@ -140,7 +141,7 @@ fn aurora_failed_undo_reverses_completed_moves_without_losing_the_entry() {
     let mut fixture = Aurora::new();
     fixture.publish();
     let mut calls = 0;
-    let result = fixture.batch.apply(&fixture.game, &fixture.transaction, None, require_no_pending, || Ok(()), |from, to| {
+    let result = fixture.batch.apply(&fixture.game, &fixture.transaction, None, require_no_pending, &|| Ok(()), || Ok(()), |from, to| {
         calls += 1;
         if calls == 4 { return Err(io::ErrorKind::PermissionDenied.into()); }
         publish_archive_file(from, to)
@@ -249,7 +250,7 @@ fn aurora_review_late_edit_is_preserved_while_earlier_moves_are_reversed() {
         if undo { fixture.publish(); }
         let edit = fixture.game.join(if undo { "resourcepacks/Sky.zip" } else { "resourcepacks/Night.zip" });
         let mut count = 0;
-        let error = fixture.batch.apply(&fixture.game, &fixture.transaction, None, require_no_pending, || Ok(()), |from, to| {
+        let error = fixture.batch.apply(&fixture.game, &fixture.transaction, None, require_no_pending, &|| Ok(()), || Ok(()), |from, to| {
             publish_archive_file(from, to)?;
             count += 1;
             if count == 1 { fs::write(&edit, b"player")?; }
@@ -292,10 +293,10 @@ fn aurora_review_restore_interrupted_batch_from_zip_without_empty_folders() {
             fs::rename(fixture.game.join(dir), game.join(dir)).unwrap();
         }
         let transaction = batch_root(game).unwrap().join(&fixture.batch.id);
-        if undo { fixture.batch.publish(game, &transaction, require_no_pending, || Ok(())).unwrap(); }
+        if undo { fixture.batch.publish(game, &transaction, require_no_pending, &|| Ok(()), || Ok(())).unwrap(); }
         let mut moved = 0;
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            fixture.batch.apply(game, &transaction, None, require_no_pending, || Ok(()), |source, target| {
+            fixture.batch.apply(game, &transaction, None, require_no_pending, &|| Ok(()), || Ok(()), |source, target| {
                 publish_archive_file(source, target)?;
                 moved += 1;
                 if moved == stop { panic!("Aurora interrupted"); }
@@ -325,7 +326,7 @@ fn aurora_commit_survives_a_locked_launch_marker_and_offers_cleanup() {
     let id = fixture.batch.id.clone();
     let guard = guard_path(game, &id).unwrap();
     let mut held = None;
-    fixture.batch.apply(game, &fixture.transaction, None, require_no_pending, || Ok(()), |from, to| {
+    fixture.batch.apply(game, &fixture.transaction, None, require_no_pending, &|| Ok(()), || Ok(()), |from, to| {
         if held.is_none() {
             held = Some(fs::File::options().read(true).share_mode(1).open(&guard).unwrap());
         }

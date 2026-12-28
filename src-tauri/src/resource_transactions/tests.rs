@@ -81,7 +81,7 @@ fn scan_skips_a_file_removed_after_enumeration() {
     tauri::async_runtime::block_on(async {
         let task = state.control.begin("resource-check", "test", "test").unwrap();
         state.control.set_paused(&task, true);
-        let mut pending = std::pin::pin!(scan(&state, &api, &directory, ResourceKind::Mod));
+        let mut pending = std::pin::pin!(scan(&state, &api, &directory, ResourceKind::Mod, None));
         assert!(futures_util::poll!(&mut pending).is_pending());
         fs::remove_file(&path).unwrap();
         state.control.set_paused(&task, false);
@@ -305,13 +305,13 @@ fn c1_staging_is_kept_once_the_journal_is_saved() {
     let (_, install) = source.split_once("async fn install_from_scan(").unwrap();
     let (install, _) = install.split_once("\n}").unwrap();
     assert!(
-        strip(install).contains("install_entries(state,directory,name,InstallSource::Modrinth,root_destination,projects,entries,kind,progress,reuse,download,)"),
+        strip(install).contains("install_entries(state,target,name,InstallSource::Modrinth,root_destination,projects,entries,kind,progress,reuse,download,)"),
         "the Modrinth install forwards progress and reuse through install_entries"
     );
     let (_, entries) = source.split_once("pub(crate) async fn install_entries<").unwrap();
     let (entries, _) = entries.split_once("\n}").unwrap();
     assert!(
-        strip(entries).contains("stage_commit_checked(state,directory,name,projects,progress,reuse,"),
+        strip(entries).contains("stage_commit_checked(state,target,name,projects,progress,reuse,"),
         "the shared install forwards progress and reuse to stage_commit"
     );
     let (_, body) = source.split_once("async fn stage_commit_checked<").unwrap();

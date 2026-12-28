@@ -143,10 +143,10 @@ fn a4_resource_writers_take_the_operation_lock_and_check_running_before_the_writ
     for (source, command, lock, writer) in [
         (modrinth, "async fn install_modrinth(", "with_reserved_resource_task(", "resource_transactions::install("),
         (modrinth, "pub(crate) async fn update_resource_for_state(", LOCK, "update_file("),
-        (modrinth, "pub(crate) async fn update_resources_for_state(", LOCK, "stage_updates("),
+        (modrinth, "pub(crate) async fn update_resources_for_state(", "let operation = state.operation.clone().lock_owned().await;", "stage_updates("),
         (modrinth, "pub async fn rollback_resource_update(", LOCK, "resource_transactions::rollback("),
         (modrinth, "pub async fn clear_resource_update_history(", LOCK, "resource_history::clear("),
-        (modrinth, "pub async fn toggle_resource(", LOCK, "move_toggled_resource(&source, &target)"),
+        (modrinth, "pub async fn toggle_resource(", "let _operation = state.local_game_operation(", "move_toggled_resource(&source, &target)"),
         (modrinth, "async fn delete_local_resources_inner(", LOCK, "delete_batch_using("),
         (modrinth, "async fn delete_local_resources_inner(", LOCK, "fs::remove_file("),
         (curseforge, "pub(crate) async fn install_curseforge(", "with_reserved_resource_task(", "let key = service_key("),
@@ -2483,11 +2483,11 @@ fn aurora_one_update_selection_keeps_only_successes_and_undoes_them_together() {
     let endpoints = Endpoints::set(&state, &api, &cdn);
     let runtime = c8_runtime();
     let during = state.clone();
-    crate::resource_history::batch::DURING_PUBLICATION.set(Some(Box::new(move || {
+    crate::test_points::hook(directory.parent().unwrap(), "batch-publication", move || {
         let task = during.control.list().into_iter().find(|job| job.kind == "resource-update").unwrap();
         during.control.set_paused(&task.id, true);
         during.control.cancel(&task.id);
-    })));
+    });
     let requests = [("Aurora.jar", "bright"), ("Sky.jar", "unknown"), ("Night.jar.disabled", "dark")];
     let updates = requests.iter().map(|(file, id)| serde_json::from_value(serde_json::json!({
         "fileName": file, "resourceType": "mod", "newVersionId": id, "source": "modrinth",
@@ -2516,6 +2516,8 @@ fn aurora_one_update_selection_keeps_only_successes_and_undoes_them_together() {
     drop(state);
     cleanup_fixture(root);
 }
+
+mod batch_staging;
 
 fn aurora_request(file: &str, version: &str) -> crate::resource_updates::UpdateRequest {
     serde_json::from_value(serde_json::json!({

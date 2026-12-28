@@ -66,7 +66,9 @@ pub(crate) async fn toggle_resource_for_state(
     let kind = ResourceKind::parse(&resource_type)?;
     validate_id(&file_name)?;
     let target = {
-        let _operation = state.operation.lock().await;
+        let _operation = state.local_game_operation(|| {
+            crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())
+        }).await;
         require_resource_stopped(state, &version_id, instance_id.as_deref())
             .map_err(|error| error.detail.unwrap_or(error.code))?;
         let directory = resource_directory(
@@ -182,7 +184,9 @@ pub async fn toggle_resource(
             let kind = ResourceKind::parse(&resource_type)?;
             validate_id(&file_name)?;
             let target = {
-                let _operation = state.operation.lock().await;
+                let _operation = state.local_game_operation(|| {
+                    crate::version_context::resource_game(&state.snapshot()?, &version_id, instance_id.as_deref())
+                }).await;
                 // Enabling or disabling is a write to the game directory.
                 require_resource_stopped(&state, &version_id, instance_id.as_deref())?;
                 let directory = resource_directory(
