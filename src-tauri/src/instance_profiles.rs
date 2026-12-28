@@ -525,6 +525,36 @@ pub(crate) fn replace_profile_bytes(directory: &Path, folder: &str, bytes: &[u8]
     Ok(())
 }
 
+/// A scan may see a published copy or import before it is registered. Keep
+/// missing folders and loader parents reserved so their old settings stay put.
+pub(crate) fn version_folder_name_registered(instances: &[Instance], owner: &str, name: &str) -> bool {
+    // Match the scanner's case folding before the new directory exists.
+    let same_name = |saved: &str| saved.chars().flat_map(char::to_uppercase)
+        .eq(name.chars().flat_map(char::to_uppercase));
+    instances.iter().any(|instance| {
+        ((instance.is_version_folder() && same_name(&instance.version_id))
+            || instance.derived_from.as_deref().is_some_and(same_name))
+            && same_game_folder_path(&instance.game_folder, owner)
+    })
+}
+
+pub(crate) fn unique_unreserved_version_folder_name(
+    state: &LauncherState,
+    instances: &[Instance],
+    owner: &str,
+    root: &Path,
+    desired: &str,
+    fallback: &str,
+) -> String {
+    unique_version_folder_name_unless(root, desired, fallback, |name| {
+        version_folder_name_registered(instances, owner, name)
+            // An unfinished restore or conversion can also hold a missing name.
+            || crate::instance_guards::require_version_available(state, root, name).is_err_and(|error| {
+                matches!(error.as_str(), crate::errors::RESTORE_PENDING | crate::errors::CONVERSION_PENDING)
+            })
+    })
+}
+
 /// Turn a pack or instance display name into a safe, unique version folder name.
 pub(crate) fn unique_version_folder_name(root: &Path, desired: &str, fallback: &str) -> String {
     unique_version_folder_name_unless(root, desired, fallback, |_| false)

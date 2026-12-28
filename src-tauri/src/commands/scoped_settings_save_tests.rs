@@ -2048,53 +2048,73 @@ fn preserve_appearance_keeps_saved_ambient_and_background_settings_on_nonvisual_
 }
 
 #[test]
-fn a_stale_record_does_not_duplicate_a_copied_instance_id() {
-    let (_holder, root, state) = version_fixture();
-    write_test_version(&root, "1.21.1-copy-me", false, json!({
-        "id": "1.21.1-copy-me", "inheritsFrom": "1.21.1",
-        "mainClass": "net.minecraft.client.main.Main"
-    }));
+fn copy_reservations_reject_explicit_names_and_follow_the_source_owner() {
+    let (holder, root, state) = version_fixture();
     crate::instance_scan::sync_version_instances(&state).unwrap();
-    let source = state
-        .snapshot()
-        .unwrap()
-        .instances
-        .iter()
-        .find(|instance| instance.version_id == "1.21.1-copy-me")
-        .unwrap()
-        .clone();
-    let name = "Copied World";
+    let source = state.snapshot().unwrap().instances.remove(0);
+    let name = "Copied É";
     let id = crate::instance_records::version_instance_id(&source.game_folder, name);
-    state
-        .update(|data| {
-            data.instances.push(Instance {
-                id: id.clone(),
-                name: "Stale".into(),
-                version_id: name.into(),
-                kind: "version".into(),
-                game_folder: source.game_folder.clone(),
-                folder_missing_since: Some("2026-01-01T00:00:00Z".into()),
-                ..Default::default()
-            });
-            Ok(())
-        })
-        .unwrap();
+    let other = holder.path().join("other");
+    fs::create_dir_all(other.join("versions")).unwrap();
+    state.update(|data| {
+        data.config.game_directory = other.to_string_lossy().into_owned();
+        data.config.normalize_game_folders();
+        data.instances.push(Instance {
+            id: id.clone(), name: "Stale".into(), version_id: name.into(), kind: "version".into(),
+            game_folder: source.game_folder.clone(), game_directory: source.game_folder.clone(),
+            folder_missing_since: Some(chrono::Utc::now().to_rfc3339()),
+            ..Default::default()
+        });
+        let default_name = format!("{} Copy", source.name);
+        data.instances.push(Instance {
+            id: crate::instance_records::version_instance_id(&data.config.game_directory, &default_name),
+            name: default_name.clone(), version_id: default_name, kind: "version".into(),
+            game_folder: data.config.game_directory.clone(),
+            folder_missing_since: Some(chrono::Utc::now().to_rfc3339()),
+            ..Default::default()
+        });
+        Ok(())
+    }).unwrap();
     let runtime = tokio::runtime::Runtime::new().unwrap();
-    let copied = runtime
-        .block_on(copy_instance_inner(&state, &source.id, Some(name)))
-        .unwrap();
-    assert_eq!(copied.version_id, name);
-    let matching: Vec<_> = state
-        .snapshot()
-        .unwrap()
-        .instances
-        .iter()
-        .filter(|instance| instance.id == id)
-        .cloned()
-        .collect();
-    assert_eq!(matching.len(), 1, "one record for one folder");
-    assert_eq!(matching[0].folder_missing_since, None);
-    assert!(root.join("versions/Copied World/Copied World.json").is_file());
+    for requested in [name, "copied é"] {
+        let result = runtime.block_on(copy_instance_inner(&state, &source.id, Some(requested)));
+        assert_eq!(result.unwrap_err(), crate::errors::INSTANCE_FOLDER_NAME_TAKEN);
+        assert!(!root.join("versions").join(requested).exists());
+    }
+    let copied = runtime.block_on(copy_instance_inner(&state, &source.id, None)).unwrap();
+    assert_eq!(copied.version_id, format!("{} Copy", source.name));
+    assert_eq!(copied.game_folder, source.game_folder);
+    let data = state.snapshot().unwrap();
+    let mut matching = data.instances.iter().filter(|instance| instance.id == id);
+    assert!(matching.next().unwrap().folder_missing_since.is_some());
+    assert!(matching.next().is_none());
+}
+
+#[test]
+fn copy_reservations_skip_missing_loader_parents_and_case_variants() {
+    let (_holder, root, state) = version_fixture();
+    write_test_version(&root, "Étoile", false, json!({"id":"Étoile", "inheritsFrom":"1.21.1"}));
+    crate::instance_scan::sync_version_instances(&state).unwrap();
+    let source = state.snapshot().unwrap().instances.into_iter().find(|item| item.version_id == "Étoile").unwrap();
+    state.update(|data| {
+        data.instances.push(Instance {
+            id: uuid::Uuid::new_v4().to_string(), version_id: "étoile COPY".into(),
+            game_folder: source.game_folder.clone(), kind: "version".into(), hidden: true,
+            folder_missing_since: Some(chrono::Utc::now().to_rfc3339()),
+            ..Default::default()
+        });
+        data.instances.push(Instance {
+            id: uuid::Uuid::new_v4().to_string(), version_id: "1.21.1".into(),
+            game_folder: source.game_folder.clone(), kind: "managed".into(),
+            derived_from: Some("étoile Copy-2".into()),
+            ..Default::default()
+        });
+        Ok(())
+    }).unwrap();
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let copied = runtime.block_on(copy_instance_inner(&state, &source.id, None)).unwrap();
+    assert_eq!(copied.version_id, "Étoile Copy-3");
+    assert!(root.join("versions/Étoile Copy-3/Étoile Copy-3.json").is_file());
 }
 
 #[test]

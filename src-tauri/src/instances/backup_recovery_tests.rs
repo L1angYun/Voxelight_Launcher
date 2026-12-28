@@ -4487,6 +4487,56 @@ fn conversion_keeps_the_chain_to_a_complete_custom_base() {
 }
 
 #[test]
+fn copy_reservations_keep_a_converted_folder_separate_after_refresh_and_retry() {
+    let id = Uuid::new_v4().to_string();
+    let (holder, root, _, state) = conversion_fixture(&id, "1.21.1");
+    let runtime = runtime();
+    let state = Arc::new(state);
+    let worker = state.clone();
+    let old = blocking(&runtime, move || {
+        convert_managed_instance_inner(&worker, &id, Some("Aurora Copy"))
+    }).unwrap();
+    crate::instance_isolation::set_instance_isolation_inner(&state, &old.id, false, false).unwrap();
+    let away = holder.path().join("away");
+    let original = root.join("versions/Aurora Copy");
+    fs::rename(&original, &away).unwrap();
+    write_version(&root, &json!({"id": "Aurora", "inheritsFrom": "1.21.1"}));
+    sync_version_instances(&state).unwrap();
+    let before = state.snapshot().unwrap();
+    assert!(current(&state, &old.id).folder_missing_since.is_some());
+    let source = before.instances.iter().find(|item| item.version_id == "Aurora").unwrap().id.clone();
+    let copy = runtime.block_on(crate::instance_creation::copy_instance_inner(&state, &source, None)).unwrap();
+    assert_eq!(copy.version_id, "Aurora Copy-2");
+    assert!(!original.exists());
+    sync_version_instances(&state).unwrap();
+    assert!(current(&state, &old.id).folder_missing_since.is_some());
+
+    // A crash after publication but before registration leaves the new files
+    // on disk with only the pre-copy state. A scan must not revive Shared.
+    drop(state);
+    let restarted = Arc::new(LauncherState::test_fixture(
+        holder.path().join("restart"), before, crate::storage::test_client(),
+    ));
+    sync_version_instances(&restarted).unwrap();
+    assert!(current(&restarted, &copy.id).isolated);
+    assert!(current(&restarted, &old.id).folder_missing_since.is_some());
+    let retry = runtime.block_on(crate::instance_creation::copy_instance_inner(&restarted, &source, None)).unwrap();
+    assert_eq!(retry.version_id, "Aurora Copy-3");
+    fs::rename(&away, &original).unwrap();
+    sync_version_instances(&restarted).unwrap();
+    let restored = current(&restarted, &old.id);
+    assert!(restored.folder_missing_since.is_none());
+    assert!(!restored.isolated);
+    assert_eq!(fs::read(original.join("saves/World/level.dat")).unwrap(), b"level");
+    for record in [restored, copy, retry] {
+        let snapshot = restarted.snapshot().unwrap();
+        let mut matches = snapshot.instances.iter().filter(|item| item.version_id == record.version_id);
+        assert_eq!(matches.next().unwrap().id, record.id);
+        assert!(matches.next().is_none());
+    }
+}
+
+#[test]
 fn a_managed_instance_converts_with_a_backup_and_moves_its_game_data() {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let (_holder, root, source, state) = conversion_fixture("managed", "1.21.1");
