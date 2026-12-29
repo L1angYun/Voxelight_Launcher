@@ -1,0 +1,6 @@
+@layer features {
+/* Align the header action with the close control on the first title line. */
+.vx-project-details .vx-dialog__header-actions {
+  margin-block-start: calc((var(--lh-title) - var(--control-sm)) / 2);
+}
+}

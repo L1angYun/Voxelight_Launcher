@@ -5,7 +5,8 @@ import { command, type Instance, type ResourceProject } from "../../lib/launcher
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useInstanceProfileRevision } from "../../lib/useInstanceGameVersion";
 import { normalizeError, type LauncherError } from "../../lib/errors";
-import type { DiscoverType, ResourceContext, ResourceCreateRequest, ResourceInstallResult, ResourceInstanceResult, ResourceProjectDetails, ResourceSource, ResourceTargetFlow, ResourceTargetPlan, ResourceTaskTarget, ResourceVersionPage, TargetRow } from "./types";
+import { withModSupport } from "./modSupport";
+import type { DiscoverType, ModSupportRow, ResourceContext, ResourceCreateRequest, ResourceInstallResult, ResourceInstanceResult, ResourceProjectDetails, ResourceSource, ResourceTargetFlow, ResourceTargetPlan, ResourceTaskTarget, ResourceVersionPage, TargetRow } from "./types";
 import { matchesProjectFilters, modLoader, projectTargetFit, type FittableInstance } from "./versionFits";
 
 const targetErrors = new Set(["resource.loaderRequired", "resource.noCompatibleVersion", "resource.versionMissing"]);
@@ -286,6 +287,24 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
     updateMatchInstance(false);
     updateLoader(next);
   }, [loaderNeedsVersion, matchInstance, preferredLoader]);
+  const applyModFilter = useCallback((nextVersion: string, nextLoader: DiscoverLoaderFilter,
+    support?: { project: ResourceProject; rows: readonly ModSupportRow[] }) => {
+    const version = nextVersion.trim();
+    if (!version || bound || callbacks.boundInstanceId || resourceType !== "mod" || latestContext.current !== contextKey) return;
+    restartSearch();
+    updateMatchInstance(false);
+    updateGameVersion(version);
+    updateLoader(nextLoader);
+    if (support && saved?.some(item => item.project_id === support.project.project_id)) {
+      setFavorites(previous => ({
+        ...previous,
+        [shelf]: previous[shelf].map(item => item.project_id === support.project.project_id
+          ? withModSupport(item, support.rows) : item),
+      }));
+    }
+    // Reapplying the same pair must also close the drawer and start at page one.
+    setRetryNonce(nonce => nonce + 1);
+  }, [bound, callbacks.boundInstanceId, contextKey, resourceType, saved, shelf]);
   const clearFilters = useCallback(() => {
     if (bound || (!matchInstance && !gameVersion && !loader)) return;
     restartSearch();
@@ -779,7 +798,7 @@ export function useDiscover(callbacks: DiscoverOptions = {}) {
 
   return { queue, canUseProject, saved, favorite, favoritesOnly, setFavoritesOnly, source, setSource, resourceType, setResourceType, query, setQuery, search, setSearch,
     sorts, sort, setSort, matchInstance, setMatchInstance, gameVersion, setGameVersion: setGameVersionFilter,
-    loader, loaderNeedsVersion, setLoader: setLoaderFilter, clearFilters,
+    loader, loaderNeedsVersion, setLoader: setLoaderFilter, applyModFilter, clearFilters,
     resources, loading, loadingMore, loadMore, loadMoreError, hasMore, total, focusId, clearFocus,
     stale, resultKey: result.key, error, notice, feedback, clearFeedback, context,
     filters: stale ? undefined : result.filters, matchedTarget: stale ? undefined : result.matchedTarget,

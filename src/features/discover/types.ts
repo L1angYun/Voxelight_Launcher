@@ -4,6 +4,18 @@ import type { Loader } from "../../lib/loaderTypes";
 
 export type { ResourceSource };
 
+/** Game versions declared by a mod's files, independent of the install target. */
+export interface ModSupportRow {
+  gameVersion: string;
+  loaders: string[];
+}
+
+export interface ModSupportPage {
+  versions: ModSupportRow[];
+  nextOffset: number | null;
+  limited: boolean;
+}
+
 export interface ResourceVersion {
   id: string;
   name: string;

@@ -4,7 +4,7 @@ import { appearanceFields, type Instance, type ResourceProject } from "../../src
 import type { FoundPlace, LocalWeather, WeatherPlace } from "../../src/lib/localWeather";
 import type { DownloadTask } from "../../src/features/downloads/useDownloadTasks";
 import type { Diagnosis, LocalResource } from "../../src/features/library/types";
-import type { ResourceProjectDetails, ResourceVersionPage } from "../../src/features/discover/types";
+import type { ModSupportPage, ResourceProjectDetails, ResourceSource, ResourceVersionPage } from "../../src/features/discover/types";
 import { ASSISTANT_PRESETS, DEFAULT_BASE_URL } from "../../src/features/settings/assistantPresets";
 import type {
   AssistantConfigV2, AssistantConnectionReport, AssistantModelList, AssistantPermission, AssistantProvider,
@@ -26,6 +26,54 @@ type ProfileChange =
   ));
 
 export const fixtureInstanceIcon = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+const supportProject: ResourceProject = {
+  project_id: "sodium", slug: "sodium", title: "Sodium", description: "Rendering optimization",
+  icon_url: null, downloads: 1200, author: "Author", project_type: "mod",
+  versions: ["1.21.1", "1.20.4", "24w14a"],
+};
+const curseforgeSupportProject = { ...supportProject, project_id: "900001", versions: [] };
+
+/** Synthetic file declarations, deliberately distinct from the search preview and install target. */
+export const modSupportFixture = {
+  modrinthSearch: { hits: [supportProject], totalHits: 1 },
+  curseforgeSearch: { hits: [curseforgeSupportProject], totalHits: 1 },
+  curseforgeConfigured: true,
+  modSupportPages: [
+    {
+      source: "modrinth", projectId: supportProject.project_id, offset: 0,
+      page: {
+        versions: [
+          { gameVersion: "1.21.1", loaders: ["fabric", "quilt"] },
+          { gameVersion: "1.20.4", loaders: ["forge"] },
+          { gameVersion: "24w14a", loaders: [] },
+        ],
+        nextOffset: null, limited: false,
+      },
+    },
+    {
+      source: "curseforge", projectId: curseforgeSupportProject.project_id, offset: 0,
+      page: {
+        versions: [
+          { gameVersion: "1.21.1", loaders: ["fabric"] },
+          { gameVersion: "1.20.4", loaders: ["forge"] },
+        ],
+        // CurseForge advances by raw files, not by the number of distinct games.
+        nextOffset: 50, limited: false,
+      },
+    },
+    {
+      source: "curseforge", projectId: curseforgeSupportProject.project_id, offset: 50,
+      page: {
+        versions: [
+          { gameVersion: "1.21.1", loaders: ["neoforge"] },
+          { gameVersion: "1.19.2", loaders: ["forge"] },
+        ],
+        nextOffset: null, limited: false,
+      },
+    },
+  ],
+} satisfies NonNullable<Parameters<typeof installLauncherFixture>[1]>;
 
 export async function installLauncherFixture(
   page: Page,
@@ -95,6 +143,9 @@ export async function installLauncherFixture(
     /** Discover search pages answered through the Tauri command. */
     modrinthSearch?: { hits: ResourceProject[]; totalHits?: number; nextOffset?: number };
     curseforgeSearch?: { hits: ResourceProject[]; totalHits?: number; nextOffset?: number };
+    curseforgeConfigured?: boolean;
+    /** Support is independent of the selected instance and of the details drawer's pagination. */
+    modSupportPages?: { source: ResourceSource; projectId: string; offset: number; page: ModSupportPage }[];
     /** Answers Discover searches after this many milliseconds, like a real network round trip. */
     searchDelayMs?: number;
     /** Fail Discover searches from one source with a mapped network code. */
@@ -943,6 +994,18 @@ export async function installLauncherFixture(
               nextOffset: page?.nextOffset ?? hits.length,
             };
           }
+          if (name === "get_mod_support") {
+            const { source, projectId, offset } = args ?? {};
+            if ((source !== "modrinth" && source !== "curseforge") || typeof projectId !== "string" ||
+              typeof offset !== "number" || !Number.isSafeInteger(offset) || offset < 0 ||
+              Object.keys(args ?? {}).some(key => !["source", "projectId", "offset"].includes(key))) {
+              throw new Error("get_mod_support expects only source, projectId and a raw file offset");
+            }
+            const match = options.modSupportPages?.find(item =>
+              item.source === source && item.projectId === projectId && item.offset === offset);
+            if (!match) throw { code: "discover.projectNotFound" };
+            return structuredClone(match.page);
+          }
           const projectFallback = (resourceType: unknown, projectId: unknown): ResourceProject => ({
             project_id: String(projectId ?? ""),
             slug: String(projectId ?? ""),
@@ -1299,7 +1362,7 @@ export async function installLauncherFixture(
               versions: [],
             };
           if (name === "get_service_status")
-            return { curseforgeConfigured: false, microsoftConfigured: false };
+            return { curseforgeConfigured: options.curseforgeConfigured ?? false, microsoftConfigured: false };
           if (name === "get_launcher_background")
             return config.customBackground?.startsWith("data:") ? config.customBackground : config.customBackground ? "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==" : null;
           if (name === "read_instance_icon") {

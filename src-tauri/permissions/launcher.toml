@@ -159,6 +159,7 @@ identifier = "launcher-discover"
 description = "Allow the launcher discover commands in the local main window."
 commands.allow = [
   "get_resource_context",
+  "get_mod_support",
   "get_modrinth_project_details",
   "get_modrinth_project_versions",
   "get_curseforge_project_details",

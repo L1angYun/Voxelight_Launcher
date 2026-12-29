@@ -1,6 +1,6 @@
 import { useTranslation } from "react-i18next";
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, Check, Download } from "lucide-react";
+import { ArrowDownToLine, Check, Download, List } from "lucide-react";
 import { ExternalLink } from "../../components/ui/ExternalLink";
 import type { ResourceProject } from "../../lib/launcher";
 import type { ResourceProjectDetails, ResourceSource, ResourceVersion, TargetRow } from "./types";
@@ -18,6 +18,7 @@ import { formatDate, formatNumber } from "../../i18n/format";
 import { errorText, loaderDisplayName } from "../../lib/formatters";
 import { ProjectArt } from "./ProjectCard";
 import "./discover.css";
+import "./projectDetailsSupport.css";
 
 export function ProjectDetailsDrawer({
   project,
@@ -27,6 +28,7 @@ export function ProjectDetailsDrawer({
   onInstall,
   onInstallVersion,
   onLoadMoreVersions,
+  onShowSupport,
   onRetry,
   onClose,
   source,
@@ -47,6 +49,7 @@ export function ProjectDetailsDrawer({
   onInstall: () => void;
   onInstallVersion: (versionId: string) => void;
   onLoadMoreVersions: () => void;
+  onShowSupport?: () => void;
   onRetry: () => void;
   onClose: () => void;
   source: ResourceSource;
@@ -87,6 +90,8 @@ export function ProjectDetailsDrawer({
   const view = current ?? snapshot.current;
   if (!view) return null;
   const shown = view.project;
+  const showSupport = shown.project_type === "mod" ? onShowSupport : undefined;
+  const supportName = showSupport ? t("discover:support.open", { name: shown.title }) : undefined;
   const projectKey = `${view.source}:${shown.project_id}`;
   const hasPinnedInstall = shown.project_type !== "modpack";
   const onlyFitting = hasPinnedInstall && fittingProject === projectKey;
@@ -119,6 +124,12 @@ export function ProjectDetailsDrawer({
       open={Boolean(project)}
       onOpenChange={(open) => { if (!open) { setFittingProject(undefined); onClose(); } }}
       title={shown.title}
+      headerActions={showSupport ? (
+        <Button variant="secondary" size="sm" icon={<List size={ICON.sm} />} data-mod-support="details"
+          aria-haspopup="dialog" aria-label={supportName} title={supportName} onClick={() => showSupport()}>
+          {t("discover:support.label")}
+        </Button>
+      ) : null}
       closeLabel={t("common:actions.close")}
       className="vx-project-details"
       footer={<><ExternalLink url={external} variant="ghost">{t("discover:external")}</ExternalLink>{added ? installedAction : noneFits && targetFixed ? <Button variant="secondary" disabled title={errorText("resource.noCompatibleVersion", t)}>{t("discover:noCompatibleVersion")}</Button> : <Button variant="primary" icon={<Download size={ICON.md} />} disabled={view.loading || held} title={heldTitle} aria-label={installName} onClick={onInstall}>{installLabel}</Button>}</>}

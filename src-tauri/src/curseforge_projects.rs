@@ -203,6 +203,87 @@ pub(crate) async fn curseforge_details_for_state(
     })
 }
 
+const SUPPORT_FILE_LIMIT: u32 = crate::resource_catalog::SEARCH_INDEX_LIMIT as u32;
+
+fn support_page_size(offset: u32) -> u32 {
+    SUPPORT_FILE_LIMIT.saturating_sub(offset).min(50)
+}
+
+/// CurseForge mixes Minecraft IDs, loader names and unrelated category tags in one list.
+fn support_tags(file: CfFile) -> (Vec<String>, Vec<String>) {
+    static GAME_ID: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)^(?:[0-9]+\.(?:[0-9]|rv-)|[0-9]{2}w[0-9]{2}|[abc][0-9]\.|",
+            r"(?:rd|inf)-[0-9]|(?:alpha|beta|classic|combat test) [0-9]|3d shareware v[0-9])",
+        ))
+        .expect("Minecraft version ID prefixes")
+    });
+    let mut games = Vec::new();
+    let mut loaders = Vec::new();
+    for tag in file.game_versions {
+        if GAME_ID.is_match(tag.trim()) {
+            games.push(tag);
+        } else if matches!(
+            tag.trim().to_ascii_lowercase().as_str(),
+            "forge" | "fabric" | "quilt" | "neoforge" | "liteloader" | "rift"
+        ) {
+            loaders.push(tag);
+        }
+    }
+    (games, loaders)
+}
+
+fn support_page(
+    mut files: Vec<CfFile>,
+    offset: u32,
+    total: Option<u64>,
+) -> crate::resource_support::ModSupportPage {
+    // Advance by raw files even when a whole page has no usable client versions.
+    let size = support_page_size(offset);
+    files.truncate(size as usize);
+    let end = crate::resource_catalog::next_search_offset(offset, size, files.len());
+    let more = total.map_or(files.len() == size as usize, |count| u64::from(end) < count);
+    let next_offset = (more && end > offset && end < SUPPORT_FILE_LIMIT).then_some(end);
+    let limited = total.is_some_and(|count| count > u64::from(SUPPORT_FILE_LIMIT))
+        || (more && next_offset.is_none());
+    crate::resource_support::ModSupportPage {
+        versions: crate::resource_support::support_rows(
+            files.into_iter().filter(client_file).map(support_tags),
+        ),
+        next_offset,
+        limited,
+    }
+}
+
+/// Discover selects Minecraft mods by classId. The files endpoint verifies the project
+/// ID on every page, and client_file checks availability, game and server-pack status.
+pub(crate) async fn curseforge_mod_support(
+    state: &LauncherState,
+    project_id: &str,
+    offset: u32,
+) -> AppResult<crate::resource_support::ModSupportPage> {
+    let refused = |error| discover_error(DiscoverSource::CurseForge, error);
+    let source = curseforge_source(state, project_id, None, None, "mod")
+        .await
+        .map_err(refused)?;
+    let size = support_page_size(offset);
+    if size == 0 {
+        return Ok(support_page(Vec::new(), offset, None));
+    }
+    let (files, total) = files_page_with_total(
+        &source.client,
+        &source.key,
+        source.id,
+        "",
+        None,
+        offset as usize,
+        size,
+    )
+    .await
+    .map_err(|error| refused(expected(error)))?;
+    Ok(support_page(files, offset, total))
+}
+
 pub(crate) fn version_scan_exhausted(
     fetched: usize,
     raw_index: u64,
@@ -314,4 +395,118 @@ pub async fn get_curseforge_project_versions(
         offset,
     )
     .await
+}
+
+#[cfg(test)]
+mod support_tests {
+    use super::*;
+
+    fn file(tags: &[&str]) -> CfFile {
+        serde_json::from_value(serde_json::json!({
+            "id": 21, "modId": 42, "gameId": 432, "isAvailable": true,
+            "fileName": "test.jar", "fileLength": 1, "hashes": [], "gameVersions": tags
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn raw_file_offsets_survive_an_empty_mapped_page_and_the_details_scan_limit() {
+        let mut server = file(&["1.21.1", "Fabric"]);
+        server.is_server_pack = true;
+        let empty = support_page(vec![server; 50], 500, Some(551));
+        assert!(empty.versions.is_empty());
+        assert_eq!(empty.next_offset, Some(550));
+        assert!(!empty.limited);
+
+        let old = support_page(vec![file(&["1.7.10", "Forge"])], 550, Some(551));
+        assert_eq!(old.versions[0].game_version, "1.7.10");
+        assert_eq!(old.versions[0].loaders, ["forge"]);
+        assert_eq!(old.next_offset, None);
+        assert!(!old.limited);
+    }
+
+    #[test]
+    fn mixed_tags_keep_releases_snapshots_and_legacy_versions_without_guessing_loaders() {
+        let page = support_page(
+            vec![
+                file(&[
+                    "1.21.1", "24w14a", "1.21-pre1", "26.1-snapshot-1", "b1.7.3",
+                    "Java 17", "Java 21", "Client", "Server", "Adventure", "Fabric API",
+                    "16x", "64x64", "OptiFine", "Iris", "Quilt",
+                ]),
+                file(&["1.12.2", "Java 8"]),
+            ],
+            0,
+            None,
+        );
+        let versions: Vec<_> = page.versions.iter().map(|row| row.game_version.as_str()).collect();
+        assert_eq!(
+            versions,
+            ["1.21.1", "24w14a", "1.21-pre1", "26.1-snapshot-1", "b1.7.3", "1.12.2"]
+        );
+        assert!(page.versions[..5].iter().all(|row| row.loaders == ["quilt"]));
+        assert!(page.versions[5].loaders.is_empty());
+        assert_eq!(page.next_offset, None);
+    }
+
+    #[test]
+    fn only_available_minecraft_client_files_contribute_their_own_loader_pairs() {
+        let mut unavailable = file(&["1.20.1", "Forge"]);
+        unavailable.is_available = false;
+        let mut other_game = file(&["1.21.1", "Fabric"]);
+        other_game.game_id = 7;
+        let mut server = file(&["1.21.1", "Quilt"]);
+        server.is_server_pack = true;
+        let page = support_page(
+            vec![
+                unavailable,
+                other_game,
+                server,
+                file(&["1.20.1", "Fabric"]),
+                file(&["1.21.1", "NeoForge"]),
+                file(&["1.21.1", "FORGE"]),
+            ],
+            0,
+            Some(6),
+        );
+        assert_eq!(page.versions.len(), 2);
+        assert_eq!(page.versions[0].loaders, ["fabric"]);
+        assert_eq!(page.versions[1].loaders, ["neoforge", "forge"]);
+    }
+
+    #[test]
+    fn pagination_uses_received_files_even_for_a_short_page_or_duplicate_versions() {
+        let mut files = vec![file(&["1.21", "Fabric"]); 30];
+        files.push(file(&["1.16.5", "Forge"]));
+        let first = support_page(files, 0, Some(70));
+        assert_eq!(first.versions.len(), 2);
+        assert_eq!(first.versions[1].game_version, "1.16.5");
+        assert_eq!(first.next_offset, Some(31));
+        assert!(!first.limited);
+
+        assert_eq!(support_page_size(9_990), 10);
+        for offset in [10_000, u32::MAX] {
+            assert_eq!(support_page_size(offset), 0);
+            let capped = support_page(Vec::new(), offset, None);
+            assert!(capped.versions.is_empty());
+            assert_eq!(capped.next_offset, None);
+            assert!(capped.limited);
+        }
+    }
+
+    #[test]
+    fn distinguish_exhaustion_from_truncated_or_missing_pagination() {
+        let full = vec![file(&["1.21"]); 50];
+        assert_eq!(support_page(full.clone(), 0, None).next_offset, Some(50));
+        assert_eq!(support_page(full.clone(), 0, Some(50)).next_offset, None);
+        assert!(!support_page(full.clone(), 9_950, Some(10_000)).limited);
+        for total in [None, Some(10_001)] {
+            let capped = support_page(full.clone(), 9_950, total);
+            assert_eq!(capped.next_offset, None);
+            assert!(capped.limited);
+        }
+        let stalled = support_page(Vec::new(), 50, Some(60));
+        assert_eq!(stalled.next_offset, None);
+        assert!(stalled.limited);
+    }
 }

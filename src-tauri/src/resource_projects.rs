@@ -147,6 +147,59 @@ pub(crate) async fn modrinth_details_source(
     Ok((project, versions, context))
 }
 
+/// Modrinth returns the complete project history in one request. Keep each
+/// version's own loader declarations, independent of the installation target.
+pub(crate) async fn modrinth_mod_support(
+    state: &LauncherState,
+    project_id: &str,
+    offset: u32,
+) -> AppResult<crate::resource_support::ModSupportPage> {
+    use crate::{
+        errors::{DiscoverSource, discover_failure},
+        resource_support::{ModSupportPage, support_rows},
+    };
+
+    #[derive(serde::Deserialize)]
+    struct SupportProject {
+        #[serde(flatten)]
+        project: Project,
+        client_side: Option<String>,
+    }
+
+    let failed = |detail: String| discover_failure(DiscoverSource::Modrinth, detail);
+    if offset != 0 {
+        return Err(failed(invalid_request("Modrinth 支持版本不分页")));
+    }
+    identifier(project_id).map_err(invalid_request).map_err(failed)?;
+    let api = client(state, false).map_err(failed)?;
+    let SupportProject { project, client_side } =
+        api_json(&api, &format!("project/{project_id}"), &[]).await.map_err(failed)?;
+    if project.project_type != ResourceKind::Mod.project_type() {
+        return Err(failed("Modrinth 项目不是模组".into()));
+    }
+    if identifier(&project.id).is_err()
+        || (project.id != project_id && project.slug.as_deref() != Some(project_id))
+    {
+        return Err(failed("Modrinth 项目标识与请求不一致".into()));
+    }
+
+    let versions = if client_side.as_deref() == Some("unsupported") {
+        Vec::new()
+    } else {
+        all_project_versions(&api, &project.id).await.map_err(failed)?
+    };
+    let files = versions
+        .into_iter()
+        .filter(|v| !v.files.is_empty())
+        .filter(|v| !matches!(v.environment.as_str(), "server_only" | "dedicated_server_only"))
+        .map(|v| (v.game_versions, v.loaders));
+    Ok(ModSupportPage {
+        versions: support_rows(files),
+        next_offset: None,
+        limited: false,
+    })
+}
+
 pub(crate) async fn modrinth_details_for_state(
     state: &LauncherState,
     project_id: String,
@@ -273,5 +326,125 @@ pub(crate) fn version_lite(version: &Version) -> crate::resource_targets::Versio
         loaders: version.loaders.clone(),
         version_type: version.version_type.clone(),
         date_published: version.date_published.clone(),
+    }
+}
+
+#[cfg(test)]
+mod mod_support_tests {
+    use super::*;
+    use crate::{
+        modrinth_api::{TEST_ENDPOINTS, TestEndpoints},
+        parts::range_server::{RangeServer, Scripted},
+        state::SameRootFixture,
+    };
+    use serde_json::{Value, json};
+    use tokio::runtime::Runtime;
+
+    fn response(value: Value) -> Scripted {
+        Scripted::ok(value.to_string().as_bytes(), "\"support\"")
+    }
+
+    fn with_api(replies: Vec<Scripted>, test: impl FnOnce(&LauncherState, &RangeServer, &Runtime)) {
+        struct Restore(Option<TestEndpoints>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                TEST_ENDPOINTS.set(self.0.take());
+            }
+        }
+
+        let fixture = SameRootFixture::new();
+        fixture.state.update(|data| {
+            data.config.proxy_mode = "none".into();
+            Ok(())
+        }).unwrap();
+        let api = RangeServer::new(replies);
+        let _restore = Restore(TEST_ENDPOINTS.replace(Some(TestEndpoints {
+            modrinth_api: format!("http://{}", api.address),
+            curseforge_api: format!("http://{}", api.address),
+            cdn: api.address.parse().unwrap(),
+            prepared_version: None,
+        })));
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        test(&fixture.state, &api, &runtime);
+    }
+
+    #[test]
+    fn modrinth_support_keeps_old_files_and_snapshots_with_their_own_loaders() {
+        let project = json!({"id":"project", "slug":"slug", "title":"Example", "project_type":"mod"});
+        let files = json!([{"filename":"mod.jar", "url":"https://example.invalid/mod.jar",
+                            "primary":true, "size":1, "hashes":{"sha512":"0".repeat(128)}}]);
+        let mut versions: Vec<_> = (0..PROJECT_VERSION_PAGE).map(|n| json!({
+            "id":format!("new-{n}"), "project_id":"project", "game_versions":["1.21.4"],
+            "loaders":["fabric"], "environment":"client_only", "files":files
+        })).collect();
+        versions.extend([
+            json!({"id":"empty", "project_id":"project", "game_versions":["1.10.2"],
+                   "loaders":["forge"], "files":[]}),
+            json!({"id":"old", "project_id":"project", "game_versions":["1.20.1", "1.8.9"],
+                   "loaders":["forge"], "files":files}),
+            json!({"id":"preview", "project_id":"project", "game_versions":["24w14a", "1.20.1"],
+                   "loaders":["quilt"], "version_type":"alpha", "files":files}),
+            json!({"id":"unlabelled", "project_id":"project", "game_versions":["b1.7.3"], "files":files}),
+            json!({"id":"server", "project_id":"project", "game_versions":["1.21.4", "1.8"],
+                   "environment":"server_only", "loaders":["forge"], "files":files}),
+            json!({"id":"dedicated", "project_id":"project", "game_versions":["1.7.10"],
+                   "environment":"dedicated_server_only", "loaders":["forge"], "files":files}),
+        ]);
+        with_api(vec![response(project), response(Value::Array(versions))], |state, api, rt| {
+            let page = rt.block_on(modrinth_mod_support(state, "slug", 0)).unwrap();
+            assert_eq!(api.count(), 2);
+            assert_eq!(
+                api.header(1, ":path").as_deref(),
+                Some("/project/project/version?include_changelog=false")
+            );
+            assert_eq!(serde_json::to_value(page).unwrap(), json!({
+                "versions":[
+                    {"gameVersion":"1.21.4", "loaders":["fabric"]},
+                    {"gameVersion":"1.20.1", "loaders":["forge","quilt"]},
+                    {"gameVersion":"1.8.9", "loaders":["forge"]},
+                    {"gameVersion":"24w14a", "loaders":["quilt"]},
+                    {"gameVersion":"b1.7.3", "loaders":[]}
+                ],
+                "nextOffset":null, "limited":false
+            }));
+        });
+    }
+
+    #[test]
+    fn modrinth_support_rejects_invalid_requests_and_unrelated_metadata() {
+        let project = json!({"id":"project", "title":"Example", "project_type":"mod"});
+        let replies = vec![
+            response(json!({"id":"project", "title":"Pack", "project_type":"modpack"})),
+            response(json!({"id":"other", "title":"Other", "project_type":"mod"})),
+            response(json!({"id":"bad/id", "slug":"project", "title":"Other", "project_type":"mod",
+                            "client_side":"unsupported"})),
+            response(project),
+            response(json!([{"id":"v", "project_id":"other", "game_versions":["1.8.9"], "files":[]}])),
+            Scripted::status(404),
+        ];
+        with_api(replies, |state, api, rt| {
+            let error = |id: &str, offset| {
+                rt.block_on(modrinth_mod_support(state, id, offset)).unwrap_err().code
+            };
+            assert_eq!(error("project", 1), "discover.requestInvalid");
+            assert_eq!(error("bad/id", 0), "discover.requestInvalid");
+            assert_eq!(api.count(), 0);
+            for count in [1, 2, 3, 5] {
+                assert_eq!(error("project", 0), "discover.modrinthFailed");
+                assert_eq!(api.count(), count);
+            }
+            assert_eq!(error("project", 0), "discover.projectNotFound");
+        });
+    }
+
+    #[test]
+    fn modrinth_support_excludes_a_server_only_project_before_fetching_versions() {
+        let server = json!({"id":"project", "project_type":"mod", "title":"Server", "client_side":"unsupported"});
+        with_api(vec![response(server)], |state, api, rt| {
+            let page = rt.block_on(modrinth_mod_support(state, "project", 0)).unwrap();
+            assert!(page.versions.is_empty());
+            assert!(page.next_offset.is_none() && !page.limited);
+            assert_eq!(api.count(), 1);
+        });
     }
 }

@@ -9,10 +9,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [0.8.0-beta.9] - 2026-12-28
+## [0.8.0-beta.9] - 2026-12-29
 
 ### Changed
 
+- **Check which game versions a mod supports before choosing an install target.** In Discover, open Supported versions on a mod card or in its details. Search by game version or loader, then choose Apply filter. If your instance narrows the results, choose Browse all versions to keep your install target and clear the filters.
 - **Batch mod updates no longer copy the same folder for each update.** While downloads run, you can toggle mods and view update history in other instances with separate game folders.
 - **While importing data packs into a world, you can manage another instance’s data packs.** If it uses a separate game folder, you can enable, disable or delete its packs.
 

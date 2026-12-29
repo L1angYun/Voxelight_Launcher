@@ -639,6 +639,124 @@ it("unlocks the game version and loader filters and applies each to a fresh firs
   expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ gameVersion: undefined, loader: undefined, offset: 0 })]);
 });
 
+it.each(["modrinth", "curseforge"] as const)("applies a supported mod pair in one %s search without changing the destination", async source => {
+  await render();
+  await act(async () => {
+    current.setSource(source);
+    current.setQuery(" Aurora ");
+    current.setSearch("Aurora");
+    current.setSort("updated");
+  });
+  const entry = queueItem(project, source, "mod")!;
+  await act(async () => { current.favorite(project); current.queue.toggle(entry); });
+  expect(current.matchInstance).toBe(true);
+  searchMock.mockClear();
+  vi.mocked(command).mockClear();
+
+  await act(async () => current.applyModFilter(" 1.20.4 ", "forge"));
+
+  expect(searchMock.mock.calls).toEqual([["search_" + source, {
+    query: "Aurora", resourceType: "mod", sort: "updated", offset: 0, limit: 20,
+    gameVersion: "1.20.4", loader: "forge",
+  }]]);
+  expect(current).toMatchObject({
+    query: " Aurora ", search: "Aurora", source, matchInstance: false, gameVersion: "1.20.4",
+    loader: "forge", loaderNeedsVersion: false, saved: [project],
+    context: { gameVersion: "1.21.1", loader: "fabric" },
+  });
+  expect(current.matchedTarget).toBeUndefined();
+  expect(current.queue.instance?.id).toBe("fixture");
+  expect(current.queue.items).toEqual([entry]);
+  expect(vi.mocked(command).mock.calls.map(([name]) => name)).toEqual(["get_resource_context", "search_" + source]);
+});
+
+it("applies a CurseForge version and loader together even when the loader control is disabled", async () => {
+  await render();
+  await act(async () => { current.setSource("curseforge"); current.clearFilters(); });
+  expect(current.loaderNeedsVersion).toBe(true);
+  searchMock.mockClear();
+  await act(async () => current.applyModFilter("1.20.4", "neoforge"));
+  expect(searchMock).toHaveBeenCalledOnce();
+  expect(lastSearch()).toEqual(["search_curseforge", expect.objectContaining({ gameVersion: "1.20.4", loader: "neoforge" })]);
+  await act(async () => current.applyModFilter("24w14a", ""));
+  expect(lastSearch()).toEqual(["search_curseforge", expect.objectContaining({ gameVersion: "24w14a", loader: undefined })]);
+  expect(current.loader).toBe("");
+});
+
+it("filters saved mods locally without losing the other favorites", async () => {
+  const recent = { ...project, versions: ["1.21.1"], loaders: ["fabric"] };
+  const older = { ...second, versions: ["1.20.4"], loaders: ["forge"] };
+  searchMock.mockResolvedValue(page([recent, older]));
+  await render();
+  await act(async () => { current.favorite(recent); current.favorite(older); });
+  await act(async () => current.setFavoritesOnly(true));
+  expect(current.resources).toEqual([recent]);
+  searchMock.mockClear();
+  await act(async () => current.applyModFilter("1.20.4", "forge"));
+  expect(current.favoritesOnly).toBe(true);
+  expect(current.resources).toEqual([older]);
+  expect(current.saved).toHaveLength(2);
+  expect(searchMock).not.toHaveBeenCalled();
+});
+
+it.each(["blank", "bound", "unresolved bound", "non-mod"] as const)("leaves the current view intact for %s mod filter requests", async mode => {
+  if (mode === "bound") options = { boundInstance: { id: "Aurora", versionId: "1.21.1" } as Instance };
+  if (mode === "unresolved bound") options = { boundInstanceId: "Aurora" };
+  await render();
+  if (mode === "non-mod") await act(async () => current.setResourceType("resourcepack"));
+  await act(async () => current.loadProject(project));
+  searchMock.mockClear();
+  await act(async () => current.applyModFilter(mode === "blank" ? "  " : "1.20.4", "forge"));
+  expect(current.matchInstance).toBe(true);
+  expect(current.selectedProject).toBe(project);
+  expect(current.canUseProject(project)).toBe(true);
+  expect(searchMock).not.toHaveBeenCalled();
+});
+
+it("ignores a support action left over from browsing before an instance was bound", async () => {
+  await render();
+  const previous = current;
+  options = { boundInstance: { id: "Aurora", versionId: "1.21.1" } as Instance };
+  await render();
+  searchMock.mockClear();
+  await act(async () => previous.applyModFilter("1.20.4", "forge"));
+  expect(current.canUseProject(project)).toBe(true);
+  expect(current.gameVersion).toBe("");
+  expect(current.loader).toBe("");
+  expect(searchMock).not.toHaveBeenCalled();
+});
+
+it("resets paging and closes details even when reapplying the same supported mod pair", async () => {
+  searchMock.mockResolvedValue(page([project], 40, 20));
+  detailsMock.mockResolvedValueOnce(projectDetails(project, [version("v1")], true));
+  await render();
+  await act(async () => current.setMatchInstance(false));
+  await act(async () => current.loadProject(project));
+  const latePage = deferredPage();
+  const lateVersions = deferredVersions();
+  searchMock.mockImplementationOnce(() => latePage.promise).mockResolvedValueOnce(page([fresh], 1));
+  versionsMock.mockImplementationOnce(() => lateVersions.promise);
+  let pending!: Promise<void[]>;
+  act(() => { pending = Promise.all([current.loadMore(), current.loadMoreVersions()]); });
+  expect(current.loadingMore && current.versionsLoading).toBe(true);
+
+  await act(async () => current.applyModFilter("1.21.1", "fabric"));
+  expect(lastSearch()).toEqual(["search_modrinth", expect.objectContaining({ offset: 0, gameVersion: "1.21.1", loader: "fabric" })]);
+  expect(current.selectedProject).toBeUndefined();
+  expect(current.details).toBeUndefined();
+  expect(current.loadingMore || current.versionsLoading).toBe(false);
+  await act(async () => {
+    latePage.resolve(page([more], 40, 40));
+    lateVersions.reject({ code: "discover.modrinthUnreachable" });
+    await pending;
+  });
+  expect(current.resources).toEqual([fresh]);
+  expect(current.canUseProject(fresh)).toBe(true);
+  expect(current.hasMore).toBe(false);
+  expect(current.focusId).toBeUndefined();
+  expect(current.versionsError).toBe("");
+});
+
 it("installs a bound instance's row directly and remembers it as added", async () => {
   options = { boundInstance: {
     id: "fixture", name: "Fixture", versionId: "1.21.1", gameDirectory: "C:\\Fixture",

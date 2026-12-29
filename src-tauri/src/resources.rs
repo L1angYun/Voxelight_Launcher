@@ -7,6 +7,7 @@ use crate::{
     resource_deletion::require_resource_stopped,
     resource_projects::{all_project_versions, version_lite},
     resource_request::{ResourceKind, ResourceRequest, ResourceSource, ResourceTarget as ReservedTarget, identifier, validate_resource_request},
+    resource_support::ModSupportPage,
     resource_targets::{ResourceInstanceResult, create_resource_instance_then_install, manifest_releases, prepared_version, resource_create_folder, target_candidates, with_free_folder_name},
     resource_tasks::{task_metadata, with_reserved_resource_task},
     state::LauncherState,
@@ -26,6 +27,24 @@ pub async fn get_resource_context(
     tokio::task::spawn_blocking(move || resource_context(&shared, &version_id, instance_id.as_deref()))
         .await
         .unwrap_or_else(|error| Err(crate::errors::expected(error.to_string())))
+}
+
+#[tauri::command]
+pub(crate) async fn get_mod_support(
+    state: tauri::State<'_, Arc<LauncherState>>,
+    source: ResourceSource,
+    project_id: String,
+    offset: Option<u32>,
+) -> AppResult<ModSupportPage> {
+    let offset = offset.unwrap_or(0);
+    match source {
+        ResourceSource::Modrinth => {
+            crate::resource_projects::modrinth_mod_support(&state, &project_id, offset).await
+        }
+        ResourceSource::Curseforge => {
+            crate::curseforge_projects::curseforge_mod_support(&state, &project_id, offset).await
+        }
+    }
 }
 
 fn require_modrinth(source: &str) -> AppResult<()> {

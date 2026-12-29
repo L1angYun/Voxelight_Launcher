@@ -1,0 +1,42 @@
+@layer features {
+/* The row's arrival animation can put the body and the actions in separate
+   stacking contexts. Keep this grid item above the stretched Details link. */
+.vx-project-card__body:has(.vx-project-card__support) {
+  z-index: 1;
+  cursor: pointer;
+}
+.vx-project-card__support {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  align-self: center;
+  gap: var(--space-1);
+  flex: none;
+  margin-inline-start: auto;
+  max-inline-size: 50%;
+  min-block-size: var(--lh-subhead);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-sm);
+  color: var(--accent-ink-on-glass);
+  font: var(--type-caption-strong);
+  white-space: nowrap;
+}
+.vx-project-card__support > span {
+  min-inline-size: 0;
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.vx-project-card__support > span:first-child { flex: none; }
+.vx-project-card__support-preview {
+  font: var(--type-meta);
+  font-variant-numeric: tabular-nums;
+}
+@media (hover: hover) and (pointer: fine) {
+  .vx-project-card__support:hover {
+    text-decoration: underline;
+    text-underline-offset: var(--space-half);
+  }
+}
+}

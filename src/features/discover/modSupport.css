@@ -1,0 +1,81 @@
+@layer features {
+.vx-mod-support { width: min(var(--dialog-width-lg), calc(100vw - var(--space-6))); }
+.vx-mod-support[open] { display: flex; flex-direction: column; }
+.vx-mod-support .vx-dialog__header h2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+.vx-mod-support .vx-dialog__body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  min-height: 0;
+}
+.vx-mod-support__filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  gap: var(--space-3);
+}
+.vx-mod-support__filters > * { min-width: 0; width: 100%; }
+.vx-mod-support__status,
+.vx-mod-support__loaders,
+.vx-mod-support__local {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  color: var(--text-secondary);
+  font: var(--type-meta);
+}
+.vx-mod-support__list {
+  overflow: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  padding: 0;
+  margin: 0;
+  /* Size from the unfiltered page so typing leaves the search field in place. */
+  block-size: calc(var(--vx-support-rows) * (var(--control-lg) + 1px) + var(--space-4));
+  min-height: var(--control-lg);
+  border-block: 1px solid var(--border-subtle);
+}
+.vx-mod-support__empty {
+  padding: var(--space-4) var(--space-2);
+  text-align: center;
+  color: var(--text-secondary);
+  font: var(--type-body);
+}
+.vx-mod-support__row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-2);
+  overflow-wrap: anywhere;
+}
+.vx-mod-support__row + .vx-mod-support__row { border-block-start: 1px solid var(--border-subtle); }
+.vx-mod-support__row > strong {
+  font: var(--type-body-strong);
+  font-variant-numeric: tabular-nums;
+}
+.vx-mod-support__loaders { font: var(--type-body); }
+.vx-mod-support__loaders .is-selected {
+  font: var(--type-body-strong);
+  color: var(--text-primary);
+}
+.vx-mod-support__local {
+  gap: var(--space-1);
+  color: var(--accent-ink-on-glass);
+  margin-block-start: var(--space-1);
+}
+@media (max-width: 560px) {
+  .vx-mod-support__filters { grid-template-columns: minmax(0, 1fr); }
+  .vx-mod-support__row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    row-gap: var(--space-1);
+  }
+  .vx-mod-support__metadata { grid-column: 1; }
+  .vx-mod-support__row > button { grid-column: 2; grid-row: 1 / 3; }
+}
+}

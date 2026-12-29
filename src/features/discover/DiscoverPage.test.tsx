@@ -235,6 +235,117 @@ async function chooseFilter(label: string, value: string) {
   await act(async () => document.querySelector<HTMLElement>(`[role="option"][data-value="${value}"]`)!.click());
 }
 
+describe("Discover mod support", () => {
+  const modal = () => container.querySelector<HTMLDialogElement>(".vx-mod-support[open]")!;
+  const row = (game: string) => modal().querySelector<HTMLElement>('[data-game-version="' + game + '"]')!;
+  async function openSupport() {
+    const button = container.querySelector<HTMLButtonElement>('[data-mod-support="card"]');
+    expect(button).toBeTruthy();
+    await act(async () => button!.click());
+    expect(modal()).toBeTruthy();
+  }
+  const page = {
+    versions: [
+      { gameVersion: "1.21.1", loaders: ["fabric", "quilt"] },
+      { gameVersion: "1.20.4", loaders: ["forge"] },
+      { gameVersion: "24w14a", loaders: [] },
+    ],
+    nextOffset: null, limited: false,
+  };
+
+  it("shows every declared combination before changing filters and never guesses a local match", async () => {
+    mockLauncher.selectedVersionId = fabricVersion;
+    mockLauncher.data.instances[0].versionId = fabricVersion;
+    await render();
+    await submitSearch("sodium");
+    const searches = searchMock.mock.calls.length;
+    expect(commandMock.mock.calls.some(([name]) => name === "get_mod_support")).toBe(false);
+    commandMock.mockResolvedValueOnce(page);
+    await openSupport();
+    expect(commandMock).toHaveBeenCalledWith("get_mod_support", { source: "modrinth", projectId: "sodium", offset: 0 });
+    expect(row("1.21.1").textContent).toContain("本机有匹配实例");
+    expect(row("1.20.4").textContent).not.toContain("本机有匹配实例");
+    expect(row("24w14a").textContent).toContain("未标注加载器");
+    await act(async () => modal().querySelector<HTMLButtonElement>('[role="combobox"]')!.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="quilt"]')!.click());
+    expect(row("1.21.1").textContent).not.toContain("本机有匹配实例");
+    expect(row("1.20.4")).toBeNull();
+    expect(searchMock).toHaveBeenCalledTimes(searches);
+    await act(async () => row("1.21.1").querySelector<HTMLButtonElement>("[data-apply-version]")!.click());
+    expect(searchMock).toHaveBeenCalledTimes(searches + 1);
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      query: "sodium", offset: 0, gameVersion: "1.21.1", loader: "quilt",
+    }));
+    expect(mockLauncher.selectInstance).not.toHaveBeenCalled();
+    expect(mockLauncher.selectVersion).not.toHaveBeenCalled();
+  });
+
+  it("keeps an unlisted snapshot selected even before choosing a target", async () => {
+    mockLauncher.selectedInstance = undefined;
+    mockLauncher.selectedVersionId = "";
+    await render();
+    commandMock.mockResolvedValueOnce(page);
+    await openSupport();
+    await act(async () => row("24w14a").querySelector<HTMLButtonElement>("[data-apply-version]")!.click());
+    expect(combobox("游戏版本").textContent).toBe("24w14a");
+    expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
+      gameVersion: "24w14a", loader: undefined, offset: 0,
+    }));
+    expect(commandMock.mock.calls.some(([name]) => name === "resolve_resource_targets")).toBe(false);
+  });
+
+  it("keeps a favorite found through older files visible without inferring another loader", async () => {
+    mockLauncher.selectedVersionId = fabricVersion;
+    searchMock.mockResolvedValue(searchPage([{ ...project, loaders: ["fabric"] }]));
+    await render(true, "en-US");
+    await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label="Star Sodium"]')!.click());
+    await act(async () => container.querySelector<HTMLButtonElement>(".vx-queue-favorites")!.click());
+    searchMock.mockClear();
+    commandMock.mockResolvedValueOnce(page);
+    await openSupport();
+    await act(async () => modal().querySelector<HTMLButtonElement>('[role="combobox"]')!.click());
+    await act(async () => document.querySelector<HTMLElement>('[role="option"][data-value="forge"]')!.click());
+    await act(async () => row("1.20.4").querySelector<HTMLButtonElement>("[data-apply-version]")!.click());
+    const saved = () => container.querySelector('[data-project-id="sodium"]');
+    expect(saved()).toBeTruthy();
+    expect(saved()?.querySelector(".vx-project-card__support-preview")?.textContent).toContain("1.20.4");
+    await chooseFilter("Loader", "fabric");
+    expect(saved()).toBeNull();
+    await chooseFilter("Game version", "1.21.1");
+    expect(saved()).toBeTruthy();
+    expect(searchMock).not.toHaveBeenCalled();
+  });
+
+  it("lets a bound instance inspect other versions without unlocking the target", async () => {
+    await render(true, "zh-CN", { boundInstanceId: "fixture-world" });
+    commandMock.mockResolvedValueOnce(page);
+    await openSupport();
+    expect(row("1.20.4").textContent).toContain("Forge");
+    expect(modal().querySelector("[data-apply-version]")).toBeNull();
+    expect(container.querySelector("[data-mod-browse-all]")).toBeNull();
+    expect(combobox("游戏版本").disabled).toBe(true);
+  });
+
+  it("retries first and subsequent pages, including an empty file page, with an explicit partial state", async () => {
+    await render();
+    commandMock.mockRejectedValueOnce({ code: "resource.versionMissing" })
+      .mockResolvedValueOnce({ versions: [], nextOffset: 50, limited: false })
+      .mockRejectedValueOnce({ code: "resource.versionMissing" })
+      .mockResolvedValueOnce({ ...page, limited: true });
+    await openSupport();
+    const retry = () => [...modal().querySelectorAll("button")].find(button => button.textContent === "重试")!;
+    await act(async () => retry().click());
+    expect(modal().textContent).toContain("当前列表可能不完整");
+    expect(modal().textContent).not.toContain("来源没有提供游戏版本信息");
+    await act(async () => modal().querySelector<HTMLButtonElement>("[data-support-more]")!.click());
+    await act(async () => retry().click());
+    expect(row("1.20.4").textContent).toContain("Forge");
+    expect(modal().textContent).toContain("来源只返回了部分文件");
+    expect(commandMock.mock.calls.filter(([name]) => name === "get_mod_support").map(([, args]) => args?.offset))
+      .toEqual([0, 0, 50, 50]);
+  });
+});
+
 describe("Aurora Discover filters", () => {
   const match = () => container.querySelector<HTMLInputElement>(".vx-discover-match input")!;
   const badge = () => container.querySelector<HTMLElement>(".vx-project-card__compatibility");
@@ -1245,7 +1356,7 @@ describe("DiscoverPage", () => {
     expect(chips.textContent).not.toContain("Sort:");
   });
 
-  it("renders only the target compatibility mark instead of the full version snapshot", async () => {
+  it("keeps the target compatibility mark separate from the two-version support preview", async () => {
     instanceContexts["fixture-world"] = { versionId: "1.21.1", context: { gameVersion: "1.21.1", loader: "fabric" } };
     searchMock.mockResolvedValue(searchPage([{ ...project, versions: ["1.21.1", "1.20.1", "1.19.4", "1.18.2"], loaders: ["fabric"] }]));
     await render(true, "en-US");
@@ -1254,7 +1365,9 @@ describe("DiscoverPage", () => {
     expect(badge.textContent).toContain("Fits 合成测试世界");
     expect(badge.getAttribute("data-compatible")).toBe("true");
     expect(badge.querySelector(".vx-status-mark")?.getAttribute("data-state")).toBe("ok");
-    expect(card.textContent).not.toContain("1.20.1");
+    expect(badge.textContent).not.toContain("1.20.1");
+    expect(card.querySelector(".vx-project-card__support-preview")?.textContent).toBe("1.21.1, 1.20.1…");
+    expect(card.textContent).not.toContain("1.19.4");
     expect(card.querySelector(".vx-project-card__versions")).toBeNull();
     expect(card.querySelector(".lucide-arrow-down-to-line")).not.toBeNull();
     expect(card.querySelector(".vx-project-card__details .lucide-info")).not.toBeNull();

@@ -127,6 +127,7 @@ mod resource_projects;
 mod resource_recovery;
 mod resource_request;
 mod resource_search;
+mod resource_support;
 mod resource_targets;
 mod resource_tasks;
 mod resource_transactions;
@@ -478,6 +479,7 @@ pub fn run() {
             resources::resolve_resource_targets,
             resources::create_instance_for_resource,
             resources::get_resource_context,
+            resources::get_mod_support,
             resource_projects::get_modrinth_project_details,
             resource_projects::get_modrinth_project_versions,
             curseforge_projects::get_curseforge_project_details,

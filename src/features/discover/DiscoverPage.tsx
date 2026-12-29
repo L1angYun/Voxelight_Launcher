@@ -1,7 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowLeft, Box, Folder, Layers3, Lock, Package, Sparkles, Star } from "lucide-react";
-import { command, type Instance } from "../../lib/launcher";
+import { command, type Instance, type ResourceProject } from "../../lib/launcher";
 import { useLauncher } from "../../app/controller/LauncherProvider";
 import { useOverture } from "../../visual/overture/OvertureProvider";
 import { Button } from "../../components/ui/Button";
@@ -33,6 +33,7 @@ import { useQueueFlight } from "./useQueueFlight";
 import { queueItem } from "./installQueue";
 import { ProjectCard } from "./ProjectCard";
 import { ProjectDetailsDrawer } from "./ProjectDetailsDrawer";
+import { ModSupportDialog } from "./ModSupportDialog";
 import { CreateInstanceDialog } from "../library/CreateInstanceDialog";
 import { DISCOVER_PAGE_SIZE, DISCOVER_RESULT_LIMIT, useDiscover, type DiscoverLoaderFilter, type DiscoverSort } from "./useDiscover";
 import { InstallTargetDialog } from "./InstallTargetDialog";
@@ -157,6 +158,17 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     : "";
   const filterSummary = [filters?.gameVersion, filters?.loader && loaderDisplayName(filters.loader, t)].filter(Boolean).join(" + ");
   const supportsLoader = resourceType === "mod";
+  const [support, setSupport] = useState<{ project: ResourceProject; key: string }>();
+  const supportProject = support && supportsLoader && !stale && support.key === resultKey && resources.includes(support.project)
+    ? support.project : undefined;
+  useEffect(() => {
+    if (support && !supportProject) setSupport(undefined);
+  }, [support, supportProject]);
+  function showSupport(project: ResourceProject) {
+    if (supportsLoader && project.project_type === "mod" && discover.canUseProject(project)) {
+      setSupport({ project, key: resultKey });
+    }
+  }
   const loader = supportsLoader ? discover.loader : "";
   const chips = matchInstance || resourceType === "modpack" ? [] : [
     gameVersion ? t("discover:filter.gameVersion", { value: gameVersion }) : "",
@@ -226,11 +238,14 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
       seen.add(version.id);
       options.push({ value: version.id, label: version.id });
     }
-    if (context?.gameVersion && !seen.has(context.gameVersion)) {
-      options.push({ value: context.gameVersion, label: context.gameVersion });
+    // A file can name a snapshot or an older release outside the local manifest.
+    for (const value of [context?.gameVersion, gameVersion]) {
+      if (!value || seen.has(value)) continue;
+      seen.add(value);
+      options.push({ value, label: value });
     }
     return options;
-  }, [context?.gameVersion, manifest?.versions, t]);
+  }, [context?.gameVersion, gameVersion, manifest?.versions, t]);
   const loaderOptions = [
     { value: "", label: t("discover:anyLoader") },
     ...MOD_LOADERS.map(value => ({ value, label: loaderDisplayName(value, t) })),
@@ -302,6 +317,10 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         <input type="checkbox" checked={matchInstance} disabled={!targetVersionId} onChange={(event) => setMatchInstance(event.target.checked)} />
         <span>{t(!selectedInstance && targetVersionId ? "discover:matchVersion" : "discover:matchInstance")}</span>
       </label>
+      {supportsLoader && matchInstance && !boundInstanceId ?
+        <Button data-mod-browse-all size="sm" title={t("discover:support.browseHint")} onClick={clearFilters}>
+          {t("discover:support.browse")}
+        </Button> : null}
     </div>
   );
 
@@ -431,6 +450,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                     if (art && !queued.has(key)) flight.start(key, art);
                     queue.toggle(entry);
                   }}
+                  onShowSupport={supportsLoader ? () => showSupport(project) : undefined}
                   onOpen={() => void loadProject(project)} onInstall={() => void installProject(project)} />;
               })}
             </SectionPanel>
@@ -458,8 +478,15 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         error={detailsError ? errorText(detailsError, t) : ""} targetName={targetName} targetKind={targetInstance ? "instance" : targetVersionId ? "version" : undefined} targetFixed={Boolean(boundInstance)}
         instances={fittableInstances} versionsHasMore={versionsHasMore} versionsLoading={versionsLoading} versionsError={versionsError}
         added={selectedProject ? Boolean(boundInstance) && isInstalled(selectedProject) : false} waiting={installingKey !== undefined}
+        onShowSupport={supportsLoader && selectedProject ? () => showSupport(selectedProject) : undefined}
         onLoadMoreVersions={() => void loadMoreVersions()} onRetry={() => selectedProject && void loadProject(selectedProject)} onInstall={() => selectedProject && installProject(selectedProject)}
         onInstallVersion={versionId => { if (selectedProject) void installProject(selectedProject, versionId); }} onClose={closeProject} />
+      <ModSupportDialog source={source} project={supportProject} instances={fittableInstances} onClose={() => setSupport(undefined)}
+        onApply={boundInstanceId ? undefined : (version, selectedLoader, rows) => {
+          if (!supportProject || !discover.canUseProject(supportProject)) return;
+          setSupport(undefined);
+          discover.applyModFilter(version, selectedLoader, { project: supportProject, rows });
+        }} />
       <InstallTargetDialog flow={targetFlow} boundInstanceId={boundInstance?.id} onClose={closeTarget} onInstall={installInto} onCreate={createAndInstall} onCancel={cancelInstall}
         onCreateInstance={() => setCreating(true)} onDownloads={onDownloads} />
       <CreateInstanceDialog

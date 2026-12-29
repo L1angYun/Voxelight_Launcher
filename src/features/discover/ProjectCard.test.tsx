@@ -62,9 +62,10 @@ async function render(
   gameVersion?: string,
   targetLoader?: string | null,
   instances: readonly FittableInstance[] = [],
-  extra: { bound?: boolean; added?: boolean; installing?: boolean; landed?: boolean } = {},
+  extra: { bound?: boolean; added?: boolean; installing?: boolean; landed?: boolean; filterSummary?: string; onShowSupport?: () => void } = {},
+  language: "en-US" | "zh-CN" = "en-US",
 ) {
-  const i18n = createLauncherI18n("en-US", "en-US"); await i18n.initPromise;
+  const i18n = createLauncherI18n(language, language); await i18n.initPromise;
   await act(async () => root.render(<I18nextProvider i18n={i18n}><ProjectCard project={value} gameVersion={gameVersion} targetLoader={targetLoader}
     instances={instances} targetName="Fixture world" selected={selected} onOpen={open} onInstall={install} {...extra} /></I18nextProvider>));
 }
@@ -163,6 +164,66 @@ it("keeps the install action separate from the full-card details link", async ()
   await act(async () => installButton.click());
   expect(install).toHaveBeenCalledOnce();
   expect(open).not.toHaveBeenCalled();
+});
+
+it("opens supported versions from its own focusable control above the card's stretched Details link", async () => {
+  const onShowSupport = vi.fn();
+  const value = { ...project, versions: ["1.9", "1.20.1", "1.21.1", "1.20.1"], loaders: ["fabric"] };
+  await render(false, value, "1.9", "fabric", [], { onShowSupport, filterSummary: "1.9 + Fabric" }, "zh-CN");
+  const button = container.querySelector<HTMLButtonElement>('button[data-mod-support="card"]')!;
+  expect(button).not.toBeNull();
+  expect(button.type).toBe("button");
+  expect(button.getAttribute("aria-haspopup")).toBe("dialog");
+  expect(button.getAttribute("aria-label")).toBe("查看 Fixture project 支持的游戏版本");
+  expect(button.title).toBe(button.getAttribute("aria-label"));
+  expect(button.textContent).toContain("支持版本");
+  expect(button.textContent).toContain("1.21.1、1.20.1…");
+  expect(button.textContent).not.toContain("1.9");
+  expect(document.getElementById(button.getAttribute("aria-describedby")!)?.textContent).toBe("1.21.1、1.20.1…");
+  expect(container.querySelector(".vx-project-card__compatibility")?.textContent).toContain("1.9 + Fabric");
+  expect(container.querySelector(".vx-project-card__actions")?.contains(button)).toBe(false);
+  expect(button.tabIndex).toBe(0);
+  await act(async () => button.focus());
+  expect(document.activeElement).toBe(button);
+  expect(onShowSupport).not.toHaveBeenCalled();
+  const css = readFileSync("src/features/discover/projectSupportLink.css", "utf8");
+  sheet.textContent += isolatedStylesheetCss(css, ["features"]);
+  expect(getComputedStyle(button).position).toBe("relative");
+  expect(getComputedStyle(button).zIndex).toBe("1");
+  expect(getComputedStyle(button.closest(".vx-project-card__body")!).zIndex).toBe("1");
+  expect(getComputedStyle(button).maxInlineSize).toBe("50%");
+  expect(getComputedStyle(button.lastElementChild!).textOverflow).toBe("ellipsis");
+  await act(async () => button.querySelector("span")!.click());
+  expect(onShowSupport.mock.calls).toEqual([[]]);
+  expect(open).not.toHaveBeenCalled();
+  expect(install).not.toHaveBeenCalled();
+});
+
+it("keeps the support entry available without search metadata, even for an already added mod", async () => {
+  const onShowSupport = vi.fn();
+  const options = { onShowSupport, bound: true, added: true };
+  await render(true, { ...project, versions: [] }, undefined, undefined, [], options, "zh-CN");
+  const button = container.querySelector<HTMLButtonElement>('button[data-mod-support="card"]')!;
+  expect(button).not.toBeNull();
+  expect(button.textContent).toBe("支持版本");
+  expect(button.hasAttribute("aria-describedby")).toBe(false);
+  expect(button.disabled).toBe(false);
+  await act(async () => button.click());
+  expect(onShowSupport).toHaveBeenCalledOnce();
+  expect(open).not.toHaveBeenCalled();
+  expect(install).not.toHaveBeenCalled();
+  await render(true, { ...project, versions: ["1.9", "1.10", "1.9"] }, undefined, undefined, [], options);
+  expect(button.textContent).toContain("1.10, 1.9");
+  expect(button.textContent).not.toContain("…");
+});
+
+it("only offers support for mods with a support handler", async () => {
+  await render(false);
+  expect(container.querySelector("[data-mod-support]")).toBeNull();
+  for (const project_type of ["resourcepack", "shader", "modpack"] as const) {
+    await render(false, { ...project, project_type }, undefined, undefined, [], { onShowSupport: vi.fn() });
+    expect(container.querySelector("[data-mod-support]")).toBeNull();
+  }
 });
 
 it("carries a passive glow layer without binding a pointer listener on the card", async () => {

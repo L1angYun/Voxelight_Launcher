@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { ArrowDownToLine, Check, Download, Info, ListChecks, ListPlus, Package, Plus, Star } from "lucide-react";
 import type { ResourceProject } from "../../lib/launcher";
@@ -13,6 +13,8 @@ import { cn } from "../../lib/utils";
 import { focusIsLost } from "../../lib/useHeldFocus";
 import { loaderDisplayName } from "../../lib/formatters";
 import { instancesFittingProject, projectDeclaredLoaders, projectTargetFit, type FittableInstance } from "./versionFits";
+import { supportPreview } from "./modSupport";
+import "./projectSupportLink.css";
 
 /** The project's icon over a Package tile. The tile shows while the icon loads and again if it fails; it hides once the icon has loaded so transparent icons do not show it through. */
 export function ProjectArt({ iconUrl, className }: { iconUrl: string | null; className: string }) {
@@ -25,7 +27,7 @@ export function ProjectArt({ iconUrl, className }: { iconUrl: string | null; cla
   );
 }
 
-export function ProjectCard({ project, targetName, filterSummary, gameVersion, targetLoader, instances = [], selected = false, bound = false, added = false, installing = false, landed = false, waiting = false, queued, onQueue, favorite, onFavorite, onOpen, onInstall }: {
+export function ProjectCard({ project, targetName, filterSummary, gameVersion, targetLoader, instances = [], selected = false, bound = false, added = false, installing = false, landed = false, waiting = false, queued, onQueue, favorite, onFavorite, onOpen, onShowSupport, onInstall }: {
   project: ResourceProject;
   targetName: string;
   /** A search match alone does not establish compatibility with an install target. */
@@ -52,6 +54,7 @@ export function ProjectCard({ project, targetName, filterSummary, gameVersion, t
   favorite?: boolean;
   onFavorite?: () => void;
   onOpen: () => void;
+  onShowSupport?: () => void;
   onInstall: () => void;
 }) {
   const { t, i18n } = useTranslation();
@@ -76,6 +79,14 @@ export function ProjectCard({ project, targetName, filterSummary, gameVersion, t
   }, [added, installing]);
   const declaredLoaders = projectDeclaredLoaders(project);
   const listSeparator = /^(?:zh|ja)/i.test(i18n.language) ? "、" : ", ";
+  const showSupport = project.project_type === "mod" && Boolean(onShowSupport);
+  const preview = useMemo(() => {
+    if (!showSupport) return "";
+    const versions = supportPreview(project.versions);
+    return versions.slice(0, 2).join(listSeparator) + (versions.length > 2 ? "…" : "");
+  }, [showSupport, project.versions, listSeparator]);
+  const supportTitle = showSupport ? t("discover:support.open", { name: project.title }) : undefined;
+  const previewId = preview ? `${titleId}-preview` : undefined;
   const loaderNames = declaredLoaders.map(loader => loaderDisplayName(loader, t)).join(listSeparator);
   const fit = isModpack ? { state: "unknown" as const } : projectTargetFit(project, gameVersion, targetLoader);
   const compatibility = (() => {
@@ -123,7 +134,15 @@ export function ProjectCard({ project, targetName, filterSummary, gameVersion, t
       <ProjectArt iconUrl={project.icon_url} className="vx-project-card__art" />
       {landed ? <span className="vx-project-card__landed" data-arrive-skip="" aria-hidden="true"><Check className="vx-check-draw" size={ICON.sm} /></span> : null}
       <div className="vx-project-card__body">
-        <div className="vx-project-card__identity"><h3 id={titleId} title={project.title}>{project.title}</h3>{project.author ? <span title={project.author}>{project.author}</span> : null}</div>
+        <div className="vx-project-card__identity">
+          <h3 id={titleId} title={project.title}>{project.title}</h3>
+          {project.author ? <span title={project.author}>{project.author}</span> : null}
+          {showSupport ? <button type="button" className="vx-project-card__support" data-mod-support="card"
+            aria-haspopup="dialog" aria-label={supportTitle} aria-describedby={previewId} title={supportTitle} onClick={() => onShowSupport?.()}>
+            <span>{t("discover:support.label")}</span>
+            {preview ? <span id={previewId} className="vx-project-card__support-preview">{preview}</span> : null}
+          </button> : null}
+        </div>
         <p className="vx-project-card__description">{project.description || t("discover:noDescription")}</p>
         <div className="vx-project-card__meta">
           <span className="vx-project-card__downloads" title={t("downloads:title")}><ArrowDownToLine size={ICON.xs} aria-hidden="true" />{formatNumber(project.downloads, i18n.language, { notation: "compact" })}</span>
