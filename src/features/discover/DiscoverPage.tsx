@@ -158,6 +158,8 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
     : "";
   const filterSummary = [filters?.gameVersion, filters?.loader && loaderDisplayName(filters.loader, t)].filter(Boolean).join(" + ");
   const supportsLoader = resourceType === "mod";
+  const browseAllVersions = supportsLoader && matchInstance && !boundInstanceId && !boundInstance;
+  const matchRef = useRef<HTMLInputElement>(null);
   const [support, setSupport] = useState<{ project: ResourceProject; key: string }>();
   const supportProject = support && supportsLoader && !stale && support.key === resultKey && resources.includes(support.project)
     ? support.project : undefined;
@@ -314,13 +316,9 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
         ...instanceOptions,
       ]} />
       <label className="vx-discover-match">
-        <input type="checkbox" checked={matchInstance} disabled={!targetVersionId} onChange={(event) => setMatchInstance(event.target.checked)} />
+        <input ref={matchRef} type="checkbox" checked={matchInstance} disabled={!targetVersionId} onChange={(event) => setMatchInstance(event.target.checked)} />
         <span>{t(!selectedInstance && targetVersionId ? "discover:matchVersion" : "discover:matchInstance")}</span>
       </label>
-      {supportsLoader && matchInstance && !boundInstanceId ?
-        <Button data-mod-browse-all size="sm" title={t("discover:support.browseHint")} onClick={clearFilters}>
-          {t("discover:support.browse")}
-        </Button> : null}
     </div>
   );
 
@@ -337,6 +335,13 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
             <SectionPanel selectionKey={resourceType === "modpack" ? "new" : "existing"} order={resourceType === "modpack" ? 0 : 1} axis="y" boxed>
               {targetControl}
             </SectionPanel>
+            {browseAllVersions ?
+              <Button data-mod-browse-all variant="ghost" size="sm" title={t("discover:support.browseHint")} onClick={() => {
+                clearFilters();
+                matchRef.current?.focus({ preventScroll: true });
+              }}>
+                {t("discover:support.browse")}
+              </Button> : null}
           </section>
           <div className="vx-discover-rail-rule" role="presentation" />
           <section className="vx-discover-rail-block">
@@ -391,7 +396,7 @@ export function DiscoverPage({ boundInstanceId, onOpenInstance, onOpenSettings, 
                   aria-describedby={discover.loaderNeedsVersion ? loaderHintId : undefined}
                   onChange={(value) => setLoader(value as DiscoverLoaderFilter)} options={loaderOptions} />
               </div>
-              {boundInstance ? null : <Button variant="ghost" size="sm" disabled={!matchInstance && !gameVersion && !loader} onClick={clearFilters}>{t("discover:clearFilters")}</Button>}
+              {boundInstance || browseAllVersions ? null : <Button variant="ghost" size="sm" disabled={!matchInstance && !gameVersion && !loader} onClick={clearFilters}>{t("discover:clearFilters")}</Button>}
             </section>
           </Collapse>
         </Rail>

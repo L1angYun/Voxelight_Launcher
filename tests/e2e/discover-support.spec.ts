@@ -28,12 +28,14 @@ function activity(page: Page) {
   });
 }
 
-async function open(page: Page, withInstance: boolean) {
-  await installLauncherFixture(page, { ...modSupportFixture, instanceLoader: "fabric",
+async function open(page: Page, withInstance: boolean, searchDelayMs = 0) {
+  await installLauncherFixture(page, { ...modSupportFixture, instanceLoader: "fabric", searchDelayMs,
     noInstances: !withInstance, versionDirectoryCount: withInstance ? 1 : 0 });
   await page.goto("/");
   await page.getByRole("button", { name: "探索", exact: true }).click();
-  const card = page.locator('[data-project-id="sodium"]');
+  // Both searches return Sodium. While the old results leave, their visible
+  // buttons can still be enabled but the grid is inert and cannot take focus.
+  const card = page.locator('.vx-project-grid[aria-busy="false"]:not([inert]) [data-project-id="sodium"]');
   await expect(card).toBeVisible();
   await search(page).fill("sodium");
   await expect.poll(async () => (await activity(page)).searches.at(-1)).toEqual({
@@ -41,6 +43,7 @@ async function open(page: Page, withInstance: boolean) {
     gameVersion: withInstance ? "1.21.1" : "", loader: withInstance ? "fabric" : "",
   });
   await expect(target(page)).toContainText(withInstance ? "合成测试世界" : "安装时再选");
+  await expect(card.locator('[data-mod-support="card"]')).toBeVisible();
   await expect(card.locator('[data-mod-support="card"]')).toBeEnabled();
   expect((await activity(page)).support).toEqual([]);
   return card;
@@ -66,13 +69,16 @@ async function expectNoInstall(page: Page) {
 
 test("keyboard browsing shows versions outside the instance and Escape preserves the search", async ({ page }) => {
   await page.setViewportSize({ width: 1050, height: 720 });
-  const card = await open(page, true);
+  // Keep the first result on screen while the next response is pending.
+  const card = await open(page, true, 750);
   const trigger = card.locator('[data-mod-support="card"]');
   await expect(trigger).toHaveAccessibleName("查看 Sodium 支持的游戏版本");
   await expect(trigger).toBeInViewport({ ratio: 1 });
   await expect(match(page)).toBeChecked();
   const before = await activity(page);
-  await trigger.press("Enter");
+  await trigger.focus();
+  await expect(trigger).toBeFocused();
+  await page.keyboard.press("Enter");
   const dialog = support(page);
   await expect(dialog).toBeVisible();
   await expect(rows(page)).toHaveCount(3);
@@ -84,6 +90,11 @@ test("keyboard browsing shows versions outside the instance and Escape preserves
   await expect(dialog).toBeInViewport({ ratio: 1 });
   expect(await dialog.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   const input = dialog.getByRole("searchbox", { name: "搜索游戏版本" });
+  const loader = dialog.getByRole("combobox", { name: "加载器" });
+  await loader.focus();
+  await expect(loader).toBeFocused();
+  await page.keyboard.press("Control+f");
+  await expect(input).toBeFocused();
   await input.hover();
   const anchor = (await input.boundingBox())!;
   await input.fill("1000.2");
@@ -106,7 +117,15 @@ test("keyboard browsing shows versions outside the instance and Escape preserves
   await expect(filter(page, "加载器")).toContainText("Fabric");
   await expect(search(page)).toHaveValue("sodium");
   expect(await activity(page)).toEqual({ ...before, support: [firstPage] });
-  await page.locator("[data-mod-browse-all]").click();
+  const rail = page.locator(".vx-discover-rail");
+  const browse = rail.locator("[data-mod-browse-all]");
+  const clear = rail.getByRole("button", { name: "清除筛选", exact: true });
+  await expect(browse).toHaveAccessibleName("浏览所有版本");
+  await expect(clear).toHaveCount(0);
+  await browse.press("Enter");
+  await expect(match(page)).toBeFocused();
+  await expect(browse).toHaveCount(0);
+  await expect(clear).toBeDisabled();
   await expectSearch(page, before.searches.length, "", "");
   await expect(target(page)).toContainText("合成测试世界");
   await expectNoInstall(page);
@@ -154,6 +173,7 @@ test("without a target, apply a snapshot alone and page through another source's
   const cf = { source: "curseforge", projectId: "900001", offset: 0 };
   const more = support(page).locator("[data-support-more]");
   await expect(more).toBeVisible();
+  await expect(more).toHaveAccessibleName("加载更多版本信息");
   await expect(rows(page)).toHaveCount(2);
   await expect(row(page, "24w14a")).toHaveCount(0);
   await expect(row(page, "1.21.1")).not.toContainText("Quilt");

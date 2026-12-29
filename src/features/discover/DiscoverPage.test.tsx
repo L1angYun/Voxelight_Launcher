@@ -336,11 +336,12 @@ describe("Discover mod support", () => {
     const retry = () => [...modal().querySelectorAll("button")].find(button => button.textContent === "重试")!;
     await act(async () => retry().click());
     expect(modal().textContent).toContain("当前列表可能不完整");
+    expect(modal().querySelector("[data-support-more]")?.textContent).toBe("加载更多版本信息");
     expect(modal().textContent).not.toContain("来源没有提供游戏版本信息");
     await act(async () => modal().querySelector<HTMLButtonElement>("[data-support-more]")!.click());
     await act(async () => retry().click());
     expect(row("1.20.4").textContent).toContain("Forge");
-    expect(modal().textContent).toContain("来源只返回了部分文件");
+    expect(modal().textContent).toContain("来源只返回了部分文件，可到项目页核对支持的版本。");
     expect(commandMock.mock.calls.filter(([name]) => name === "get_mod_support").map(([, args]) => args?.offset))
       .toEqual([0, 0, 50, 50]);
   });
@@ -1308,12 +1309,17 @@ describe("DiscoverPage", () => {
     searchMock.mockResolvedValue(searchPage([]));
     await render(true, "en-US");
     await submitSearch("older");
+    const rail = container.querySelector<HTMLElement>(".vx-discover-rail")!;
+    expect(rail.querySelector("[data-mod-browse-all]")?.textContent).toBe("Browse all versions");
+    expect(rail.textContent).not.toContain("Clear filters");
     const clear = [...container.querySelectorAll<HTMLButtonElement>(`.vx-discover-${area} button`)]
-      .find(button => button.textContent === "Clear filters")!;
+      .find(button => button.textContent === (area === "rail" ? "Browse all versions" : "Clear filters"))!;
     await act(async () => clear.click());
     expect(searchMock).toHaveBeenLastCalledWith("search_modrinth", expect.objectContaining({
       query: area === "results" ? "" : "older", gameVersion: undefined, loader: undefined,
     }));
+    expect(rail.querySelector("[data-mod-browse-all]")).toBeNull();
+    expect([...rail.querySelectorAll("button")].find(button => button.textContent === "Clear filters")?.disabled).toBe(true);
     expect(container.querySelector<HTMLInputElement>(".vx-discover-match input")!.checked).toBe(false);
     expect(combobox("Game version").textContent).toBe("Any game version");
     expect(combobox("Loader").textContent).toBe("Any loader");

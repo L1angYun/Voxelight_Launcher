@@ -97,6 +97,18 @@ export function useShortcuts(options: UseShortcutsOptions): ShortcutsController 
         return;
       }
       const dialog = document.querySelector("dialog[open]");
+      if (event.ctrlKey && !event.altKey && !event.shiftKey && matchesKey(event, "f")) {
+        // Multiple dialogs can be open, for example a version list over project details.
+        // Keep Find in the one that owns the keyboard, even when it has no search.
+        const scope = dialog || modal ? document.activeElement?.closest("dialog[open]") : drawer ?? document.querySelector("main");
+        if (!scope) return;
+        const search = [...scope.querySelectorAll<HTMLInputElement>('input[type="search"]')].find(input =>
+          input.closest("dialog") === scope.closest("dialog") && !input.matches(":disabled") && isVisible(input));
+        if (!search) return;
+        event.preventDefault();
+        search.focus();
+        return;
+      }
       if (dialog || modal) {
         if (event.ctrlKey && !event.altKey && event.key === "Enter") {
           const focus = document.activeElement;
@@ -162,17 +174,6 @@ export function useShortcuts(options: UseShortcutsOptions): ShortcutsController 
             event.preventDefault();
             form.requestSubmit();
           }
-          return;
-        }
-        if (!event.shiftKey && matchesKey(event, "f")) {
-          // Redirect the browser's find shortcut to the current page's search field.
-          const main = drawer ?? document.querySelector("main");
-          const search = main
-            ? [...main.querySelectorAll<HTMLInputElement>('input[type="search"]')].find((input) => !input.disabled && isVisible(input))
-            : undefined;
-          if (!search) return;
-          event.preventDefault();
-          search.focus();
           return;
         }
         return;

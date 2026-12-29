@@ -255,12 +255,30 @@ describe("useShortcuts", () => {
     expect(navigate).not.toHaveBeenCalled();
   });
 
-  it("ignores shortcuts while a modal dialog is open", async () => {
+  it("ignores page shortcuts and limits Ctrl+F to the dialog that owns focus", async () => {
     const navigate = vi.fn();
     await render(<Harness onNavigate={navigate} />);
     const dialog = document.createElement("dialog");
     dialog.open = true;
     document.body.append(dialog);
+    dialog.innerHTML = '<input type="search">';
+    const top = document.createElement("dialog");
+    top.open = true;
+    top.innerHTML = '<button>Loader</button><input type="search" disabled><input type="search" hidden>';
+    document.body.append(top);
+    const button = top.querySelector("button")!;
+    button.focus();
+    expect((await press({ key: "f", ctrlKey: true })).defaultPrevented).toBe(false);
+    expect(document.activeElement).toBe(button);
+
+    const search = document.createElement("input");
+    search.type = "search";
+    top.append(search);
+    await press({ key: "f", ctrlKey: true, shiftKey: true });
+    expect(document.activeElement).toBe(button);
+    expect((await press({ key: "а", code: "KeyF", ctrlKey: true })).defaultPrevented).toBe(true);
+    expect(document.activeElement).toBe(search);
+    button.focus();
 
     await press({ key: "1", ctrlKey: true });
     await press({ key: "?", shiftKey: true });
