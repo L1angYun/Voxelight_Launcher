@@ -80,14 +80,25 @@ const introReport = (probe: IntroProbe) => probe;
 async function introStarted(page: Page) {
   await page.waitForFunction(() => document.documentElement?.dataset.worldIntro === "on", undefined, { timeout: 15_000 });
 }
+async function advanceIntro(page: Page, stage: "console" | "off", timeout: number) {
+  for (let elapsed = 0; elapsed < timeout; elapsed += 100) {
+    await page.clock.runFor(100);
+    const current = await page.evaluate(() => {
+      const { worldIntro, worldIntroStage } = document.documentElement.dataset;
+      return worldIntro === "off" ? "off" : worldIntroStage;
+    });
+    if (current === stage) return;
+  }
+  throw new Error(`Intro never reached ${stage} within ${timeout} ms`);
+}
 async function pressDuringIntro(page: Page, selector: string) {
-  await introStarted(page);
   const handle = await page.waitForFunction(selector => {
     const control = document.querySelector<HTMLButtonElement>(selector);
     if (document.documentElement?.dataset.worldIntro !== "on" || !control || control.disabled || !control.checkVisibility({ opacityProperty: true })) return null;
     const box = control.getBoundingClientRect();
-    return box.width > 0 && box.height > 0 ? { x: box.x + box.width / 2, y: box.y + box.height / 2 } : null;
-  }, selector, { timeout: 3000 });
+    const x = box.x + box.width / 2, y = box.y + box.height / 2;
+    return box.width > 0 && box.height > 0 && control.contains(document.elementFromPoint(x, y)) ? { x, y } : null;
+  }, selector, { timeout: 3000, polling: 16 });
   const point = await handle.jsonValue();
   expect(point).not.toBeNull();
   await page.mouse.move(point!.x, point!.y);
@@ -159,8 +170,20 @@ test("world intro: plays once on home, keeps navigation usable, and ends within 
 test("world intro: the first launch press skips the intro and keeps the real launch action", async ({ page }, testInfo) => {
   await installLauncherFixture(page, { launchDelay: 10_000 });
   await observeWorldIntro(page);
-  await page.goto("/", { waitUntil: "commit" });
-  await pressDuringIntro(page, "button[data-launch-primary]");
+  // Keep the native press inside the short console stage even when browser
+  // round trips take several frames. The lifecycle test above uses real time.
+  const start = new Date();
+  await page.clock.install({ time: new Date(start.getTime() - 60_000) });
+  await page.clock.pauseAt(start);
+  try {
+    await page.goto("/", { waitUntil: "commit" });
+    await introStarted(page);
+    await advanceIntro(page, "console", 3000);
+    await pressDuringIntro(page, "button[data-launch-primary]");
+    await advanceIntro(page, "off", 1000);
+  } finally {
+    await page.clock.resume();
+  }
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off", { timeout: 1000 });
   await expect(page.locator(".vx-global-scene")).toHaveAttribute("data-world-phase", "idle");
   await page.mouse.up();
@@ -182,6 +205,7 @@ test("world intro: a first navigation press skips without blocking navigation or
   await installLauncherFixture(page);
   await observeWorldIntro(page);
   await page.goto("/", { waitUntil: "commit" });
+  await introStarted(page);
   await pressDuringIntro(page, 'button[data-page="library"]');
   await expect(page.locator("html")).toHaveAttribute("data-world-intro", "off", { timeout: 1000 });
   await expect(page.locator(".vx-app-body")).toHaveAttribute("data-current-page", "home");

@@ -188,7 +188,14 @@ test.describe("queue indicator", () => {
       await page.goto("/");
       await open(page, "discover");
       await page.mouse.move(8, 100);
-      await expect(page.locator(".vx-floating-nav")).toHaveAttribute("data-motion-settled", "true");
+      // Check each rendered frame within the same five-second window.
+      await page.waitForFunction(() => {
+        const bars = document.querySelectorAll(".vx-floating-nav");
+        if (bars.length !== 1 || bars[0].getAttribute("data-motion-settled") !== "true") return false;
+        const active = bars[0].querySelector('[data-page="discover"][aria-current="page"]')?.getBoundingClientRect();
+        const lens = bars[0].querySelector(".vx-floating-nav__indicator-slot")?.getBoundingClientRect();
+        return active && lens && active.width > 0 && Math.abs(lens.left - active.left) < 1 && Math.abs(lens.right - active.right) < 1;
+      }, null, { timeout: 5_000 });
       await expect(page.locator(".vx-discover-page")).toBeVisible();
       const queue = page.locator("[data-layer=downloads]");
       const pulse = page.locator(".vx-window-rim__pulse");

@@ -726,20 +726,54 @@ for (const effects of ["full", "lite"] as const) test(`the drawer's controls wai
   await page.waitForTimeout(800);
   const seen = await page.evaluate(async (card) => {
     const frames: { step: string; sheet: number; body: number; presses: string }[] = [];
-    const watch = async (step: string, ms: number, until = 0) => {
-      for (const end = performance.now() + ms; performance.now() < end;) {
+    const watch = async (step: string, ms: number) => {
+      // A busy compositor may leave a transition pending at time zero.
+      // Bound the CSS timeline separately and keep sampling until it settles.
+      let settled = 0;
+      for (const end = performance.now() + 3000; performance.now() < end;) {
         await new Promise(requestAnimationFrame);
         const sheet = document.querySelector(".vx-detail-drawer"), body = document.querySelector(".vx-detail-drawer__body");
         if (!sheet || !body) continue;
         const shown = Number(getComputedStyle(sheet).opacity);
-        frames.push({ step, sheet: shown, body: Number(getComputedStyle(body).opacity), presses: getComputedStyle(body).pointerEvents });
-        if (shown < until) return;
+        const opacity = Number(getComputedStyle(body).opacity), presses = getComputedStyle(body).pointerEvents;
+        frames.push({ step, sheet: shown, body: opacity, presses });
+        const fades = [...sheet.getAnimations(), ...body.getAnimations()]
+          .filter(a => a instanceof CSSTransition && a.transitionProperty === "opacity");
+        if (fades.some(a => Number(a.effect!.getComputedTiming().endTime) > ms)) {
+          throw new Error(`Drawer ${step} fade exceeds ${ms} ms`);
+        }
+        settled = shown === 1 && opacity === 1 && presses === "auto" && !fades.length ? settled + 1 : 0;
+        if (settled >= 2) return;
       }
+      throw new Error(`Drawer ${step} did not reach its target`);
     };
     const open = () => document.querySelector<HTMLElement>(card)!.click();
     open(); await watch("open", 600);
-    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
-    await watch("close", 300, .6);
+    // The whole 80 ms exit can fit between two paints. Seek both live
+    // transitions on one timeline and reverse them before the drawer unmounts.
+    const sheet = document.querySelector(".vx-detail-drawer")!, body = document.querySelector(".vx-detail-drawer__body")!;
+    const layer = sheet.closest(".vx-detail-drawer-layer")!;
+    await new Promise<void>((resolve, reject) => {
+      const observer = new MutationObserver(() => {
+        if (layer.getAttribute("data-state") !== "closing") return;
+        clearTimeout(timer);
+        observer.disconnect();
+        resolve();
+      });
+      const timer = setTimeout(() => {
+        observer.disconnect();
+        reject(new Error("Drawer did not start closing"));
+      }, 3000);
+      observer.observe(layer, { attributes: true, attributeFilter: ["data-state"] });
+      document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    });
+    const exits = [...sheet.getAnimations(), ...body.getAnimations()].filter(a => a instanceof CSSTransition);
+    for (let t = 0; t <= 300; t += 8) {
+      for (const a of exits) a.currentTime = t;
+      const shown = Number(getComputedStyle(sheet).opacity);
+      frames.push({ step: "close", sheet: shown, body: Number(getComputedStyle(body).opacity), presses: getComputedStyle(body).pointerEvents });
+      if (shown < .6) break;
+    }
     open(); await watch("again", 600);
     return frames;
   }, openCard("fixture-world"));
@@ -750,7 +784,8 @@ for (const effects of ["full", "lite"] as const) test(`the drawer's controls wai
   expect(open.at(-1)).toMatchObject({ sheet: 1, body: 1, presses: "auto" });
   // Closing and opening again in the middle: the text never stands on a sheet that is see-through.
   const turned = seen.filter(({ step }) => step !== "open");
-  expect(turned.some(({ sheet }) => sheet < 1), "it was on its way out").toBe(true);
+  expect(turned.some(({ step, sheet }) => step === "close" && sheet > 0 && sheet < .6), "it was on its way out").toBe(true);
+  expect(turned.filter(({ step }) => step === "close").every(({ presses }) => presses === "none")).toBe(true);
   expect(Math.max(...turned.filter(({ sheet }) => sheet < .6).map(({ body }) => body), 0)).toBeLessThan(.7);
   expect(turned.at(-1)).toMatchObject({ sheet: 1, body: 1, presses: "auto" });
 });
