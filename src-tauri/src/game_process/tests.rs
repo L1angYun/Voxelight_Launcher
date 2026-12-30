@@ -17,7 +17,7 @@ fn close_window_child_fixture() {
             UI::WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, PeekMessageW,
                 PostQuitMessage, RegisterClassW, TranslateMessage, HCURSOR, MSG, PM_REMOVE,
-                WM_CLOSE, WM_DESTROY, WM_QUIT, WNDCLASSW, WS_EX_TOOLWINDOW,
+                SC_CLOSE, WM_CLOSE, WM_DESTROY, WM_QUIT, WM_SYSCOMMAND, WNDCLASSW, WS_EX_TOOLWINDOW,
                 WS_OVERLAPPEDWINDOW, WS_VISIBLE,
             },
         },
@@ -25,9 +25,10 @@ fn close_window_child_fixture() {
 
     unsafe extern "system" fn window(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
         match msg {
-            WM_CLOSE => {
+            WM_CLOSE | WM_SYSCOMMAND if msg == WM_CLOSE || w.0 & 0xfff0 == SC_CLOSE as usize => {
                 if let Some(directory) = std::env::var_os(GUI_FIXTURE_DIR) {
-                    let _ = fs::write(Path::new(&directory).join("close"), b"WM_CLOSE");
+                    let action = if msg == WM_CLOSE { "WM_CLOSE" } else { "SC_CLOSE" };
+                    let _ = fs::write(Path::new(&directory).join("close"), action);
                 }
                 let _ = unsafe { DestroyWindow(hwnd) };
                 LRESULT(0)
@@ -42,6 +43,8 @@ fn close_window_child_fixture() {
 
     let class = match std::env::var(GUI_FIXTURE_CLASS).unwrap().as_str() {
         "GLFW30" => w!("GLFW30"),
+        "LWJGL" => w!("LWJGL"),
+        "LWJGL3" => w!("LWJGL3"),
         "SunAwtFrame" => w!("SunAwtFrame"),
         _ => panic!("unexpected fixture class"),
     };
@@ -87,15 +90,25 @@ fn close_window_child_fixture() {
 
 #[test]
 fn m09_close_requests_are_delivered_to_an_owned_gui_and_allow_normal_exit() {
-    check_owned_window("GLFW30", true);
+    check_owned_window("GLFW30", true, "WM_CLOSE");
 }
 
 #[test]
 fn follow_swing_loader_window_keeps_graphics_retry_armed_and_allows_stop() {
-    check_owned_window("SunAwtFrame", false);
+    check_owned_window("SunAwtFrame", false, "WM_CLOSE");
 }
 
-fn check_owned_window(class: &str, expect_graphics: bool) {
+#[test]
+fn lwjgl2_close_uses_the_system_command_without_disabling_graphics_retry() {
+    check_owned_window("LWJGL", false, "SC_CLOSE");
+}
+
+#[test]
+fn a_similar_class_name_keeps_the_default_close_request() {
+    check_owned_window("LWJGL3", false, "WM_CLOSE");
+}
+
+fn check_owned_window(class: &str, expect_graphics: bool, expected_action: &str) {
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let directory = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("target/process-tests")
@@ -121,17 +134,18 @@ fn check_owned_window(class: &str, expect_graphics: bool) {
         })
         .await
         .unwrap();
+        assert_eq!(visit_window(&actor.child, false), expect_graphics, "{class}");
+        assert!(!directory.join("close").exists(), "observing the window must not close it");
         let wait = tokio::spawn(actor.wait_with(
             request_window_close,
             Duration::from_secs(2),
             REQUESTED_STOP_WINDOW,
         ));
-        assert!(!directory.join("close").exists(), "observing the window must not close it");
         assert_eq!(owner.request(false).await.unwrap(), StopStatus::Stopped);
         let exit = wait.await.unwrap();
         assert!(exit.success());
         assert!(exit.requested_stop);
-        assert_eq!(fs::read(directory.join("close")).unwrap(), b"WM_CLOSE");
+        assert_eq!(fs::read_to_string(directory.join("close")).unwrap(), expected_action, "{class}");
         fs::remove_dir_all(directory).unwrap();
         assert_eq!(graphics.load(Ordering::Acquire), expect_graphics, "{class}");
     });

@@ -422,7 +422,7 @@ fn visit_window(child: &GameChild, close: bool) -> bool {
         },
         UI::WindowsAndMessaging::{
             EnumWindows, GetClassNameW, GetWindowThreadProcessId, IsWindowVisible, PostMessageW,
-            WM_CLOSE,
+            SC_CLOSE, WM_CLOSE, WM_SYSCOMMAND,
         },
     };
 
@@ -454,15 +454,21 @@ fn visit_window(child: &GameChild, close: bool) -> bool {
         if thread == 0 || pid != visit.pid {
             return BOOL(1);
         }
+        let mut class = [0u16; 64];
+        let len = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
+        let class = &class[..len];
         // A loader can show a Swing splash before LWJGL loads. Only a GLFW
-        // window confirms graphics, but all owned windows can receive WM_CLOSE.
-        if !visit.close {
-            let mut class = [0u16; 64];
-            let len = unsafe { GetClassNameW(hwnd, &mut class) } as usize;
-            if !class[..len].iter().copied().eq("GLFW30".encode_utf16()) {
-                return BOOL(1);
-            }
+        // window confirms graphics.
+        if !visit.close && !class.iter().copied().eq("GLFW30".encode_utf16()) {
+            return BOOL(1);
         }
+        // LWJGL 2 sets its close flag on SC_CLOSE. A direct WM_CLOSE can destroy
+        // the window while leaving the game's render loop running.
+        let (message, param) = if class.iter().copied().eq("LWJGL".encode_utf16()) {
+            (WM_SYSCOMMAND, WPARAM(SC_CLOSE as usize))
+        } else {
+            (WM_CLOSE, WPARAM(0))
+        };
         // Access by PID here only checks the window's owner against the actual
         // child handle; a numeric PID is never used for process termination.
         let Ok(owner) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) })
@@ -476,7 +482,7 @@ fn visit_window(child: &GameChild, close: bool) -> bool {
             && unsafe { WaitForSingleObject(visit.source, 0) } == WAIT_TIMEOUT
             && unsafe { GetWindowThreadProcessId(hwnd, Some(&mut checked)) } == thread
             && checked == visit.pid
-            && (!visit.close || unsafe { PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)).is_ok() })
+            && (!visit.close || unsafe { PostMessageW(Some(hwnd), message, param, LPARAM(0)).is_ok() })
         {
             visit.found = true;
         }

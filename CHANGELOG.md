@@ -9,7 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [0.8.0-beta.9] - 2026-12-29
+## [0.8.0-beta.9] - 2026-12-30
 
 ### Changed
 
@@ -23,7 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **A successful retry clears the previous error for that copy.** Notifications for other actions stay visible.
 - **Refresh the Library after reconnecting your game drive to see a completed loader switch.** If Voxelight exited during the switch, you no longer need another restart once the drive is back at its original path.
 - **You can retry an interrupted Java installation** even if both a backup and an incomplete Java folder are still present.
-- **You can launch another independent instance after reopening Voxelight on Windows.** Once Voxelight recognizes the running game, it still prevents a second launch of that same instance.
+- **You can launch another independent instance after reopening Voxelight on Windows.** Once Voxelight recognizes the running game, it still prevents a second launch of that same instance. Stopping older versions such as 1.8.9 from Voxelight now closes the game without leaving Java running in the background.
 - **You can save settings and restart a managed server after a normal shutdown.** A brief file lock during startup could previously block both actions.
 - **Reloading the window after choosing Install in Discover no longer leaves a task stuck in the queue.** If the install request never arrives, Voxelight cancels the task on the first check after 2 minutes so you can update the launcher.
 - **You can retry an interrupted import of local resources or world data packs after restarting Voxelight.** Voxelight rolls back the unfinished batch and keeps any new files you added under the same names.
